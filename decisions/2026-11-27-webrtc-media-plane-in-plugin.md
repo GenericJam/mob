@@ -46,9 +46,25 @@ BEAM as raw pixels or PCM.
   correction for audio (playout drops audio past 500 ms) and B-frame
   reordering for video. Two-way calls on one peer connection, TURN, and a
   production signaling channel are open.
+- Correction (2026-11-28): the line above undersold the playout problem. A
+  500 ms cap was the only bound, so a call kept whatever depth its first
+  second of jitter left: 125–160 ms measured on an iPhone, against a 60 ms
+  prebuffer. The playout ring is now held near 60 ms
+  (`mob_webrtc_playout.h`, host-tested): measured Moto G → iPhone, the
+  iPhone's half of the delay went from 156–192 ms to 121–151 ms with no
+  underruns. A 40 ms target measured 109–145 ms but underran: single packets
+  arrived up to 60 ms late over this Wi-Fi a few times a minute. The depth
+  still floats between 60 and about 105 ms, which is most of the remaining
+  call-to-call spread; a target that follows measured jitter is the next
+  step. A slower sender clock still ends in an underrun and a re-prebuffer,
+  not a correction. The Moto G's `:voice` input preset costs about 79 ms of
+  capture delay against `:performance` (no echo cancellation), measured
+  with no speaker playing; `MobWebrtc.Audio` keeps `:voice` as the default
+  and takes `:mic_preset`.
 - Correction (same day): this record first listed the microphone path as
   unverified on a device. It has since been verified iPhone mic → Moto G
   speaker (`:duplex`, preset `:voice`): about 4,300 packets decoded with no
   underruns, and the user heard their voice clearly, about 100 ms late by ear.
-  The Moto G's microphone has not sent yet.
+  The Moto G's microphone had not sent yet; it has since (Moto G mic →
+  iPhone, heard clearly, 8,617 packets sent and decoded).
 - `MobWebrtc.Audio` is one per device (the NIF's state is global).
