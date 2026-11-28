@@ -43,7 +43,12 @@ BEAM as raw pixels or PCM.
   `webrtc-a9t.6-isolate-symbols`: `isolate_symbols`, and an iOS link check
   that accepts symbols other activated plugins define (`mai_*`).
 - Still missing for a usable call: an adaptive jitter buffer and clock-drift
-  correction for audio (playout drops audio past 500 ms), B-frame reordering
-  for video, and the microphone path verified on a device. Two-way calls on
-  one peer connection, TURN, and a production signaling channel are open.
+  correction for audio (playout drops audio past 500 ms) and B-frame
+  reordering for video. Two-way calls on one peer connection, TURN, and a
+  production signaling channel are open.
+- Correction (same day): this record first listed the microphone path as
+  unverified on a device. It has since been verified iPhone mic → Moto G
+  speaker (`:duplex`, preset `:voice`): about 4,300 packets decoded with no
+  underruns, and the user heard their voice clearly, about 100 ms late by ear.
+  The Moto G's microphone has not sent yet.
 - `MobWebrtc.Audio` is one per device (the NIF's state is global).
