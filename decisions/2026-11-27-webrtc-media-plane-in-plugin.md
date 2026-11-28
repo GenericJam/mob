@@ -61,6 +61,16 @@ BEAM as raw pixels or PCM.
   capture delay against `:performance` (no echo cancellation), measured
   with no speaker playing; `MobWebrtc.Audio` keeps `:voice` as the default
   and takes `:mic_preset`.
+- Update (2026-11-28, later): the target now follows measured arrival
+  jitter from RTP timestamps (spread over 30 s + 10 ms, 20–200 ms; the
+  call's first second ignored; at least 60 ms until 30 s of history). On
+  this Wi-Fi, whose jitter ran 41–89 ms, it settled at 32–97 ms: Moto G →
+  iPhone's receiving half measured 132–152 ms, iPhone → Moto G's 182–201 ms,
+  with one underrun in five calls (a spike above the target; a raised target
+  is only reached at an underrun). The iPhone's `:voice` capture costs about
+  25 ms against `:performance`, the Moto G's about 79 ms. The leg split
+  carries the HyperX's unreported input delay (at least ~45 ms); the sums
+  don't.
 - Correction (same day): this record first listed the microphone path as
   unverified on a device. It has since been verified iPhone mic → Moto G
   speaker (`:duplex`, preset `:voice`): about 4,300 packets decoded with no
