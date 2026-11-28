@@ -10,6 +10,8 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+## [0.9.35] - 2026-11-28
+
 ### Fixed
 - **iOS device: a second mob app on the same phone now says why it can't
   start.** A phone runs one mob development app with distribution at a time:
