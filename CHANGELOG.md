@@ -25,7 +25,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   the iOS send-closure gap; spec-v2 generators; validation and trust).
   Testing, tooling, publishing and troubleshooting drop sections for config
   and NIFs that never existed, date the fixed problems by version, and say
-  that `mix mob.release --android` uploads to Google Play. Stale moduledocs in
+  that `mix mob.publish --android` uploads to Google Play. Stale moduledocs in
   `Mob.Test`, `Mob.Canvas`, `Mob.UI`, `Mob.Files` and `Mob.Permissions` are
   corrected too.
 - **First-Party Packages** lists every first-party plugin on Hex, including

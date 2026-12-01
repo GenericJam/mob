@@ -76,7 +76,11 @@ defmodule Mob.Files do
     * iOS: `CFBundleDocumentTypes` (+ an imported UTI) in `Info.plist`, and an
       `application:openURL:options:` handler that calls `mob_handle_opened_url`.
     * Android: an `<intent-filter>` for `ACTION_VIEW` / `ACTION_SEND` matching
-      the mime type / extension; the Mob activity forwards it automatically.
+      the mime type / extension, and app code that copies the intent's file and
+      hands its JSON to the C export `mob_set_opened_document` (through a JNI
+      function the app adds). Neither the generated `MainActivity` nor
+      `MobBridge` does this yet: `MainActivity` skips `content:` / `file:`
+      intents.
 
   Retrieve it with `take_opened_document/0` from your root screen's `mount/3`.
   """

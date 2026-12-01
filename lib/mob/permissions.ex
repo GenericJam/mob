@@ -21,9 +21,10 @@ defmodule Mob.Permissions do
 
   Capabilities that need *no* permission: haptics, keyboard, clipboard, share sheet, file picker.
 
-  > **Beyond `request/2`**: each capability except `:notifications` also needs
-  > a matching `Info.plist` key (iOS), and each needs its `AndroidManifest.xml` entry (plugins add
-  > theirs at native build). Without the iOS key, a location request is
+  > **Beyond `request/2`**: each capability except `:notifications` also
+  > needs a matching `Info.plist` key (iOS), and each needs its
+  > `AndroidManifest.xml` entry (plugins add theirs at native build).
+  > Without the iOS key, a location request is
   > silently suppressed (no dialog, no event), and a camera, microphone or
   > photo-library request terminates the app. See
   > the [permissions guide](permissions.html) for the per-capability
@@ -52,8 +53,9 @@ defmodule Mob.Permissions do
 
   The capability must be one core handles or one a plugin has registered. A
   capability that needs no permission (haptics, clipboard, share sheet, file
-  picker) — or any other unrecognized atom — returns `badarg` from the NIF,
-  surfacing as an `ArgumentError`; do not call `request/2` for those.
+  picker), or any other unrecognized atom, returns `badarg` from the NIF on
+  iOS (surfacing as an `ArgumentError`); on Android the template answers
+  `{:permission, cap, :denied}`. Do not call `request/2` for those.
   """
   @spec request(Mob.Socket.t(), capability()) :: Mob.Socket.t()
   def request(socket, capability) when is_atom(capability) do
