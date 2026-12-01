@@ -58,7 +58,7 @@ and orthogonal — composition over a fat component library.
 | `<LazyList>` | ✅ | ✓ | ✓ | Virtualised long-list with on_end_reached pagination |
 | `<TabBar>` | ✅ | ✓ | ✓ | Bottom tab bar (Material 3 NavigationBar on Android, SwiftUI Tab on iOS) |
 | `<WebView>` | ✅ | ✓ | ✓ | Inline web view, JS bridge, navigation control |
-| `<CameraPreview>` | 🟡 | ✓ | — | Live preview with frame stream (session API in `mob_camera`). Android accepts the session but renders nothing yet |
+| `<CameraPreview>` | ✅ | ✓ | ✓ | Live camera preview (on Android the component binds CameraX itself); the per-frame stream from `mob_camera` delivers on iOS only |
 | `<Video>` | 🟡 | ✓ | 🟡 | Android: ExoPlayer integration pending |
 | `<GpuView>` | ✅ | ✓ | ✓ | Metal (iOS) / GLES 3.0 (Android) fragment shader surface |
 | Custom views via `<NativeView>` | ✅ | ✓ | ✓ | Register a plugin-defined render-tree node type |
@@ -123,8 +123,8 @@ and orthogonal — composition over a fat component library.
 | External files dir (Android) | ✅ | n/a | ✓ | `storage_external_files_dir/1` |
 | Save to photo library | ✅ | ✓ | ✓ | `MobPhotos.save/3` (`mob_photos` plugin); core has `Mob.Storage.Apple.save_to_photo_library/2` and `Mob.Storage.Android.save_to_media_store/3` |
 | SQLite | ✅ | ✓ | ✓ | Via `:ecto_sqlite3` + bundled `libsqlite3_nif.so` |
-| Keychain / Keystore | 🟡 | ✓ | ✓ | `mob_secure_store` plugin stores small secrets in the Keychain / under a Keystore master key (see the next row); no API for keys of your own (signing, encryption) |
-| Secure-storage / encrypted-storage | ✅ | ✓ | ✓ | `MobSecureStore.put/2`, `get/1`, `delete/1` (`mob_secure_store` plugin) — iOS Keychain, Android EncryptedSharedPreferences |
+| Keychain / Keystore | 🟡 | 🟡 | 🟡 | `mob_secure_store` plugin stores small secrets in the Keychain / under a Keystore master key (see the next row); no API for keys of your own (signing, encryption) |
+| Secure-storage / encrypted-storage | 🟡 | 🟡 | 🟡 | `MobSecureStore.put/2`, `get/1`, `delete/1` (`mob_secure_store` plugin) — iOS Keychain, Android EncryptedSharedPreferences; no device run recorded yet |
 
 ## Camera + microphone
 
@@ -132,7 +132,7 @@ and orthogonal — composition over a fat component library.
 |--|--|--|--|--|
 | Capture photo | ✅ | ✓ | ✓ | `MobCamera.capture_photo/2` (`mob_camera` plugin) |
 | Capture video | ✅ | ✓ | ✓ | `MobCamera.capture_video/2` (`mob_camera` plugin) |
-| Live preview | 🟡 | ✓ | — | `<CameraPreview>` component (core; session API in `mob_camera`). Android accepts `start_preview/2` but renders nothing yet |
+| Live preview | ✅ | ✓ | ✓ | `<CameraPreview>` component (core; on iOS `MobCamera.start_preview/2` from `mob_camera` starts its session, on Android the component binds CameraX itself). `MobCamera.PreviewView` with `start_video_stream/1` also works on both |
 | Per-frame stream | 🟡 | ✓ | — | `MobCamera.start_frame_stream/2` (`mob_camera` plugin) — pushes RGBA frames to `handle_info` on iOS; Android accepts the call but delivers no frames yet |
 | Photo library picker | ✅ | ✓ | ✓ | `MobPhotos.pick/2` (`mob_photos` plugin) |
 | Audio recording | ✅ | ✓ | ✓ | `Mob.Audio.start_recording/2` |
@@ -182,7 +182,7 @@ and orthogonal — composition over a fat component library.
 |--|--|--|--|--|
 | One-shot location | ✅ | ✓ | ✓ | `MobLocation.get_once/1` (`mob_location` plugin) |
 | Continuous updates | ✅ | ✓ | ✓ | `MobLocation.start/2`, stop (`mob_location` plugin) |
-| Background location | 🟡 | 🟡 | 🟡 | `mob_background`'s keep-alive lets updates continue while backgrounded; not a true background-location API |
+| Background location | ❌ | — | — | Plugin candidate: `mob_location` asks only for when-in-use location (no Android `ACCESS_BACKGROUND_LOCATION`, no iOS Always authorization), and none of `mob_background`'s service modes is a location one |
 | Geofencing | ❌ | — | — | Plugin candidate (`CLCircularRegion` / `Geofencing API`) |
 | Significant-change updates | ❌ | — | — | Plugin candidate (iOS) |
 | Mock-location detection | ❌ | — | — | Plugin candidate |
