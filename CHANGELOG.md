@@ -45,7 +45,8 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   pre-trust every signed first-party plugin (mob_deliver with `--deliver`),
   not a fixed list of 11; apps generated earlier still need
   `mix mob.plugin.trust <name>` for the rest. (README, First-Party Packages,
-  `MOB_PLUGINS.md`, and the device, permissions, push and background guides.)
+  `MOB_PLUGINS.md`, `MOB_PLUGIN_SECURITY.md`, and the device, permissions,
+  push and background guides.)
 
 ## [0.9.36] - 2026-12-01
 

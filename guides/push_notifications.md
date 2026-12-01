@@ -27,7 +27,7 @@ config :mob, :plugins, [:mob_notify]
 
 ```bash
 mix deps.get
-mix mob.plugin.trust mob_notify
+mix mob.plugin.trust mob_notify   # apps generated before mob_new 0.6.24
 ```
 
 Delivery is core behavior: `{:notification, notif}` and
