@@ -9,7 +9,7 @@ defmodule Mob.Files do
       handle_info({:files, :picked,    items},   socket)
       handle_info({:files, :cancelled},           socket)
 
-  Each item in `items` is:
+  Each item in `items` is (Android adds `mime:`; iOS picks carry no `:mime`):
 
       %{path: "/tmp/mob_file_xxx.pdf", name: "report.pdf",
         mime: "application/pdf", size: 102400}
@@ -44,10 +44,10 @@ defmodule Mob.Files do
     * **iOS** filters by `UTType`, which it can derive from an extension even
       for an unregistered custom type. So `types: ["livemd"]` *strictly* limits
       the picker to `.livemd` files.
-    * **Android** SAF filters by **MIME type only** — it has no extension
-      filter. A custom extension with no registered MIME (`.livemd`) cannot be
-      narrowed at the picker, so the picker stays wide and the user can still
-      tap the "wrong" file.
+    * **Android** currently ignores `:types`: the generated bridge always
+      opens the picker with `*/*`, so the user can tap any file. (SAF itself
+      filters by MIME type only, so even once wired, a custom extension with
+      no registered MIME (`.livemd`) could not be narrowed at the picker.)
 
   Because of this, enforce the filter on the **result** too. `pick/2` narrows
   the picker where the OS allows; `accept/2` rejects anything that slipped

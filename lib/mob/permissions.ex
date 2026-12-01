@@ -7,13 +7,13 @@ defmodule Mob.Permissions do
       handle_info({:permission, capability, :granted | :denied}, socket)
 
   Capabilities that core handles directly:
-    - `:camera`
     - `:microphone`
     - `:photo_library`
     - `:notifications`
+    - `:camera` on Android (on iOS the `mob_camera` plugin registers it)
 
-  Plugins can add their own capabilities (e.g. a `mob_location` plugin owns
-  `:location`): the plugin registers a native handler that the platform
+  Plugins can add their own capabilities (`mob_location` owns `:location`,
+  `mob_photos` owns `:media` and `:media_save`): the plugin registers a native handler that the platform
   permission registry dispatches to. `request/2` therefore accepts any atom and
   lets the native layer decide whether it is a known capability — an unrecognized
   one returns `badarg` from the NIF (surfacing as an `ArgumentError`).
@@ -21,8 +21,10 @@ defmodule Mob.Permissions do
   Capabilities that need *no* permission: haptics, keyboard, clipboard, share sheet, file picker.
 
   > **Beyond `request/2`**: each capability also needs a matching
-  > `Info.plist` key (iOS) and `AndroidManifest.xml` entry. Without
-  > them the dialog is silently suppressed and you get no event. See
+  > `Info.plist` key (iOS) and `AndroidManifest.xml` entry (plugins add
+  > theirs at native build). Without the iOS key, a location request is
+  > silently suppressed (no dialog, no event), and a camera, microphone or
+  > photo-library request terminates the app. See
   > the [permissions guide](permissions.html) for the per-capability
   > table and the most common failure modes — it's the first place
   > to check when "the dialog never appears".

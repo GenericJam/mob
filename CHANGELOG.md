@@ -10,6 +10,26 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Documentation
+- **The published guides were checked against the code and corrected.**
+  Getting started now lists the real toolchain (Xcode 26+, Zig 0.17.0, NDK
+  27.2, OTP/Elixir pins) and device selection. Components, styling and
+  support-matrix pages say which props each platform actually implements
+  (Column `align` and button `disabled` are not implemented yet; Toggle reads
+  `text` on iOS and `label` on Android; a WebView `allow` list must be a
+  comma-separated string: a list currently allows every URL). Device,
+  permission and push guides point at the plugins that own each capability
+  and add the `mix mob.plugin.trust` step. Plugin docs match mob_dev 0.7.34
+  (registration codegen, including the iOS send-closure gap; spec-v2
+  generators; validation and trust). Testing, tooling and troubleshooting
+  drop fixes for problems that can no longer happen and name the version that
+  fixed each. Stale moduledocs in `Mob.Test`, `Mob.Canvas`, `Mob.UI`,
+  `Mob.Files` and `Mob.Permissions` are corrected too.
+- **First-Party Packages** lists every first-party plugin on Hex, including
+  mob_media, mob_audio_io, mob_webrtc, mob_secure_store and mob_print, and
+  explains the plugin trust gate. The surface matrix points secure storage,
+  printing and WebRTC at their plugins.
+
 ## [0.9.36] - 2026-12-01
 
 ### Fixed
