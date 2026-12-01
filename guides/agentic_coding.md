@@ -561,7 +561,8 @@ hot-loaded over dist (`Hot-loaded into the running app — not restarted`, the
 same pid and state) or pushed and restarted (`Apps restarted`). A physical
 iPhone deserves one more check: `mix mob.deploy` can report "Apps restarted"
 over a process iOS killed at launch. An empty `Documents/beam_stdout.log` in
-the app container, or a fresh `.ips` from
+the app container (with no `beam_stdout.log.1` beside it: the log moves there
+past 8 MB), or a fresh `.ips` from
 `xcrun devicectl device copy from --domain-type systemCrashLogs`, is the tell
 (MOB-199 was found this way).
 

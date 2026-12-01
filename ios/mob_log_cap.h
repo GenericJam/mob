@@ -5,7 +5,7 @@
 // ~15 MB/s until the phone was full. mob_beam.m checks the size on a timer
 // instead of per write, so writers pay nothing: past the cap the file is
 // renamed to beam_stdout.log.1 (replacing an older one) and a fresh file takes
-// over stdout and stderr. On disk that is at most two files of the cap plus
+// over stdout and stderr. On disk that is at most two files, each the cap plus
 // what is written between two checks.
 //
 // Header-only and free of Foundation/UIKit so the native harness

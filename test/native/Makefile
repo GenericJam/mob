@@ -1,7 +1,7 @@
 # Native-side checks that can run on the host (no simulator, no XCTest target).
 #
 #   make run      build + run everything here
-#   make ios-nif  compile ios/mob_nif.m in its debug and release variants
+#   make ios-nif  compile ios/mob_nif.m and ios/mob_beam.m in their debug and release variants
 #                 (needs Xcode and Erlang; see ios_nif_compile.sh)
 #   make clean
 #
