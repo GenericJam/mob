@@ -8,12 +8,13 @@
 // over stdout and stderr. On disk that is at most two files, each the cap plus
 // what is written between two checks.
 //
-// Header-only and free of Foundation/UIKit so the native harness
-// (test/native/log_cap_test.c) compiles and runs this exact code on the host.
-// Included by mob_beam.m only.
+// Header-only and free of Foundation/UIKit (libdispatch is plain C) so the
+// native harness (test/native/log_cap_test.c) compiles and runs this exact
+// code on the host, timer included. Included by mob_beam.m only.
 #ifndef MOB_LOG_CAP_H
 #define MOB_LOG_CAP_H
 
+#include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -63,6 +64,26 @@ static inline int mob_log_rotate_if_over(const char *path, off_t cap, int fd_out
     // the old one goes away with its last fd.
     rename(path, old);
     return mob_log_redirect(path, fd_out, fd_err) == 0 ? 1 : -1;
+}
+
+// Starts the log (mob_log_start) and a timer that runs mob_log_rotate_if_over
+// every period_ns on a utility queue, with half a period of leeway so the
+// system can batch the wake-up. path must stay valid for the process's
+// lifetime. Returns the timer, or NULL when the log can't be opened (the fds
+// are left as they were and nothing is checked).
+static inline dispatch_source_t mob_log_cap_start(const char *path, int fd_out, int fd_err,
+                                                  off_t cap, uint64_t period_ns) {
+    if (mob_log_start(path, fd_out, fd_err) != 0)
+        return NULL;
+    dispatch_source_t timer = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)period_ns),
+                              period_ns, period_ns / 2);
+    dispatch_source_set_event_handler(timer, ^{
+      mob_log_rotate_if_over(path, cap, fd_out, fd_err);
+    });
+    dispatch_resume(timer);
+    return timer;
 }
 
 #endif

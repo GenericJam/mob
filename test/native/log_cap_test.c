@@ -3,9 +3,10 @@
 //     make -C test/native run
 //
 // Compiles ios/mob_log_cap.h itself, the code mob_beam.m runs on stdout and
-// stderr, against two spare fds standing in for them and a temp directory
-// standing in for Documents. It does not cover mob_beam.m's timer that calls
-// it every MOB_LOG_CAP_CHECK_SECONDS; that needs a device.
+// stderr, timer included, against two spare fds standing in for them and a
+// temp directory standing in for Documents. It does not cover mob_beam.m's
+// one call to mob_log_cap_start or iOS suspending the timer; those need a
+// device.
 #include "../../ios/mob_log_cap.h"
 
 #include <stdio.h>
@@ -29,6 +30,12 @@ static int failures = 0;
 static off_t size_of(const char *path) {
     struct stat st;
     return stat(path, &st) == 0 ? st.st_size : -1;
+}
+
+static int writes_to(int fd, const char *path) {
+    struct stat a, b;
+    return fstat(fd, &a) == 0 && stat(path, &b) == 0 && a.st_dev == b.st_dev &&
+           a.st_ino == b.st_ino;
 }
 
 static void put(int fd, char c, size_t n) {
@@ -120,6 +127,25 @@ int main(void) {
     CHECK(mob_log_start(bad, out, err) == -1, "a log that can't be opened is reported");
     put(err, 'i', 5);
     CHECK(size_of(log) == 10, "and the fds keep their file");
+    CHECK(mob_log_cap_start(bad, out, err, 1000, 20 * NSEC_PER_MSEC) == NULL,
+          "no timer for a log that can't be opened");
+
+    // What mob_beam.m starts: the log, and a timer that rotates it.
+    dispatch_source_t timer = mob_log_cap_start(log, out, err, 1000, 20 * NSEC_PER_MSEC);
+    CHECK(timer != NULL, "the timer starts");
+    CHECK(size_of(log) == 0 && size_of(old) == -1, "on a fresh log, previous .1 dropped");
+    put(out, 'j', 5000);
+    // Done once stderr, redirected last, writes to the new file at log.
+    for (int i = 0; i < 250 && !(size_of(old) == 5000 && writes_to(err, log)); i++)
+        usleep(20000);
+    CHECK(size_of(old) == 5000, "the timer rotated the log past the cap: .1 is %lld",
+          (long long)size_of(old));
+    put(err, 'k', 7);
+    CHECK(size_of(log) == 7, "writes reach the fresh log: %lld", (long long)size_of(log));
+    if (timer) {
+        dispatch_source_cancel(timer);
+        dispatch_release(timer);
+    }
 
     close(out);
     close(err);

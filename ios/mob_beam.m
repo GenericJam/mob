@@ -44,24 +44,16 @@ static void *epmd_thread(void *arg) {
 // Documents/beam_stdout.log takes stdout and stderr: what the BEAM, EPMD and
 // NIFs print before (or instead of) Logger. A timer keeps it under
 // MOB_LOG_CAP_BYTES (mob_log_cap.h), so a runaway writer can't fill the phone
-// (GenericJam/mob#215) and writes cost no more than before.
+// (GenericJam/mob#215) and writes cost no more than before. mob_start_beam
+// runs once per process.
 static char s_beam_log_path[512];
 static dispatch_source_t s_beam_log_cap_timer;
 
 static void mob_start_beam_log(const char *docs_dir) {
     snprintf(s_beam_log_path, sizeof(s_beam_log_path), "%s/beam_stdout.log", docs_dir);
-    if (mob_log_start(s_beam_log_path, STDOUT_FILENO, STDERR_FILENO) != 0 || s_beam_log_cap_timer)
-        return;
-    const uint64_t period = (uint64_t)MOB_LOG_CAP_CHECK_SECONDS * NSEC_PER_SEC;
-    s_beam_log_cap_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-                                                  dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
-    dispatch_source_set_timer(s_beam_log_cap_timer,
-                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)period), period,
-                              period / 2);
-    dispatch_source_set_event_handler(s_beam_log_cap_timer, ^{
-      mob_log_rotate_if_over(s_beam_log_path, MOB_LOG_CAP_BYTES, STDOUT_FILENO, STDERR_FILENO);
-    });
-    dispatch_resume(s_beam_log_cap_timer);
+    s_beam_log_cap_timer =
+        mob_log_cap_start(s_beam_log_path, STDOUT_FILENO, STDERR_FILENO, MOB_LOG_CAP_BYTES,
+                          (uint64_t)MOB_LOG_CAP_CHECK_SECONDS * NSEC_PER_SEC);
 }
 
 #ifndef MOB_RELEASE
