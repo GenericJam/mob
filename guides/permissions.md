@@ -11,14 +11,14 @@ nothing happened", this is the first place to look.
 
 * Call `Mob.Permissions.request(socket, :capability)` from your screen.
 * The result arrives as `handle_info({:permission, :capability, :granted | :denied}, socket)`.
-* iOS additionally needs the matching `NS*UsageDescription` key in the app's `Info.plist`. Without it, the dialog is silently suppressed and you get nothing — no event, no error.
+* iOS additionally needs the matching `NS*UsageDescription` key in the app's `Info.plist`. Without it, a location request is silently suppressed (no dialog, no event, no error), and a camera, microphone or photo-library request terminates the app.
 * Android additionally needs the matching `uses-permission` line in `AndroidManifest.xml`. The `mob.new` template ships the microphone's; each plugin adds the entries for its own capabilities at native build time (see below).
 
 ## The per-capability table
 
 | `Mob.Permissions` cap   | iOS `Info.plist` key                                            | Android `uses-permission`                                                                | Notes |
 |-------------------------|-----------------------------------------------------------------|-------------------------------------------------------------------------------------------|-------|
-| `:camera`               | `NSCameraUsageDescription`                                       | `android.permission.CAMERA`                                                              | Registered by the `mob_camera` plugin (see below). Required by `MobCamera`. `CameraPreview` *also* needs the plist key but does not call `Mob.Permissions.request/2` — request explicitly before mounting it. |
+| `:camera`               | `NSCameraUsageDescription`                                       | `android.permission.CAMERA`                                                              | On iOS registered by the `mob_camera` plugin (see below); Android core maps it, but the `CAMERA` manifest entry comes from `mob_camera`. Required by `MobCamera`. `CameraPreview` *also* needs it but does not call `Mob.Permissions.request/2` — request explicitly before mounting it. |
 | `:microphone`           | `NSMicrophoneUsageDescription`                                   | `android.permission.RECORD_AUDIO`                                                        | Required by `Mob.Audio.start_recording/2` and by `MobCamera.capture_video/2`. |
 | `:photo_library`        | `NSPhotoLibraryUsageDescription`                                 | API 33+: `READ_MEDIA_IMAGES` + `READ_MEDIA_VIDEO`. API ≤32: `READ_EXTERNAL_STORAGE`.       | Handled by core. `MobPhotos` uses its own `:media` instead (below). On Android the manifest entries come from the `mob_photos` plugin. |
 | `:media` / `:media_save` | `NSPhotoLibraryUsageDescription` / `NSPhotoLibraryAddUsageDescription` | `:media`: the `:photo_library` set plus `ACCESS_MEDIA_LOCATION`. `:media_save`: `WRITE_EXTERNAL_STORAGE` on Android 9, nothing on 10+. | Registered by the `mob_photos` plugin. `:media` for `MobPhotos.list_media/2` and library thumbnails, `:media_save` for `MobPhotos.save/3`. `MobPhotos.pick/2` needs no permission. |
@@ -27,8 +27,8 @@ nothing happened", this is the first place to look.
 
 The permission registry is **extensible**: plugins can register the
 capabilities they own. `:camera` is registered by the `mob_camera`
-plugin, `:location` by `mob_location`, and `:media` / `:media_save` by
-`mob_photos`. Activate the plugin (dep in `mix.exs`, e.g.
+plugin on iOS, `:location` by `mob_location`, and `:media` /
+`:media_save` by `mob_photos`. Activate the plugin (dep in `mix.exs`, e.g.
 `{:mob_camera, "~> 0.2"}`, `config :mob, :plugins, [:mob_camera]` in
 `mob.exs`, then `mix mob.plugin.trust mob_camera`) before requesting
 its capability. `:microphone`, `:photo_library` and `:notifications`
@@ -53,7 +53,7 @@ through `Mob.Permissions.request/2`:
 |-------------------------------------------------------------------|---------------------------------|---------|
 | `Mob.Storage.Apple.save_to_photo_library/2` (iOS)                 | `NSPhotoLibraryAddUsageDescription` | — (on Android, `Mob.Storage.Android.save_to_media_store/3` needs no permission on API 29+) |
 | `Mob.Audio.play/3` (no permission)                                | none                            | none    |
-| `MobCamera.start_preview/2` (no permission for the *preview*; capture still needs `:camera`) | `NSCameraUsageDescription` | `CAMERA` |
+| `MobCamera.start_preview/2` / `CameraPreview` (no dialog of its own; request `:camera` first) | `NSCameraUsageDescription` | `CAMERA` |
 
 ## What the `mob.new` template ships, and what plugins add
 
@@ -84,11 +84,12 @@ ones your users will read:
 ```
 
 A capability no plugin covers (core's `:photo_library`, say) still
-needs its key added by hand. If you ship without the key, iOS won't even log the missing-key error
-in any obvious place — the dialog just silently doesn't appear, and
-the underlying `request*Authorization` call no-ops. Symptom looks
-identical to "the user denied permission" except no `denied` event
-ever arrives.
+needs its key added by hand. What happens without the key depends on
+the API. A location request just doesn't show a dialog, and iOS logs
+nothing obvious: it looks like "the user denied permission" except no
+`denied` event ever arrives. A camera, microphone or photo-library
+request terminates the app instead, with a crash report naming the
+missing key.
 
 ## iOS-specific notes
 

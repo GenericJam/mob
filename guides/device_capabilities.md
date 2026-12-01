@@ -141,7 +141,7 @@ end
 
 ## Camera
 
-`MobCamera` ships in the `mob_camera` plugin (which also registers the `:camera` permission) — add the dep + activate in `mob.exs`. Requires `:camera` permission (and `:microphone` for video).
+`MobCamera` ships in the `mob_camera` plugin (which also registers the `:camera` permission) — add the dep, activate it in `mob.exs` and trust it (see the top of this page). Requires `:camera` permission (and `:microphone` for video).
 
 ```elixir
 # Capture a photo
@@ -179,7 +179,8 @@ socket = MobPhotos.pick(socket, max: 5)  # pick up to 5
 def handle_info({:photos, :picked, items}, socket) do
   # items is a list of %{path: path, type: type, name: name, size: bytes,
   #   width: w, height: h} maps; type is :image | :video on iOS,
-  #   "image" | "video" on Android
+  #   "image" | "video" on Android. On iOS videos have no width/height;
+  #   on Android they are 0 when unknown.
   {:noreply, Mob.Socket.assign(socket, :photos, items)}
 end
 
@@ -199,7 +200,8 @@ socket = Mob.Files.pick(socket, types: ["livemd"])              # an extension
 socket = Mob.Files.pick(socket, types: ["application/pdf"])     # a MIME type
 
 def handle_info({:files, :picked, files}, socket) do
-  # files is a list of %{path: path, name: name, mime: mime, size: bytes} maps
+  # files is a list of %{path: path, name: name, size: bytes} maps;
+  # on Android each also has :mime
   {:noreply, Mob.Socket.assign(socket, :files, files)}
 end
 
@@ -208,11 +210,11 @@ def handle_info({:files, :cancelled}, socket) do
 end
 ```
 
-> **Platform note:** iOS filters by `UTType`, so an extension narrows the picker even for a custom type. Android filters by MIME type only, so a custom extension with no registered MIME type can't narrow it there. Check the result with `Mob.Files.accept/2` to get the same behaviour on both. `{:uti, id}` names an iOS type directly.
+> **Platform note:** iOS filters by `UTType`, so an extension narrows the picker even for a custom type. The Android picker currently offers every file whatever `:types` says. Check the result with `Mob.Files.accept/2` to get the same behaviour on both. `{:uti, id}` names an iOS type directly.
 
 ## Camera preview
 
-Display a live camera feed inline (no OS permission dialog for preview). The `<CameraPreview>` render-tree node lives in core, but the preview session API is `MobCamera` (`mob_camera` plugin). The session matters on iOS; on Android the node binds the camera itself (CameraX), and `MobCamera.start_preview/2` only records the facing.
+Display a live camera feed inline. The preview needs the `:camera` permission like a capture does, but mounting it doesn't request it: request `:camera` first (see [permissions](permissions.html)). The `<CameraPreview>` render-tree node lives in core, but the preview session API is `MobCamera` (`mob_camera` plugin). The session matters on iOS; on Android the node binds the camera itself (CameraX), and `MobCamera.start_preview/2` only records the facing.
 
 ```elixir
 def mount(_params, _session, socket) do
@@ -235,7 +237,7 @@ def terminate(_reason, socket) do
 end
 ```
 
-The `:camera_preview` component requires an active preview session — call `start_preview/2` before mounting and `stop_preview/1` in `terminate/2`.
+On iOS the `:camera_preview` component requires an active preview session — call `start_preview/2` before mounting and `stop_preview/1` in `terminate/2`.
 
 ## Audio recording
 

@@ -220,9 +220,10 @@ in-process and works either way.
 | Per-host setup required? | No | Yes (`resolve/1` per hostname, or `preresolve/1` for a batch) |
 | Code surface | One function call at startup | NIF + Elixir wrapper |
 
-**Default to `configure_pure_beam`.** It covers everything most apps
-talk to (consumer Wi-Fi or cellular + public-internet endpoints) with
-one line of setup.
+**Default to `configure_pure_beam`.** It covers public-internet endpoints
+on consumer Wi-Fi with one line of setup. On cellular, carriers commonly
+block its default public resolvers (`:nxdomain`): `preresolve/1` the
+hosts you call, or pass `:nameservers` you know are reachable.
 
 **Reach for `resolve/1` per-host** when you specifically need the
 Apple-resolver behaviour from the table above. The two compose — the
@@ -393,7 +394,7 @@ GenServer.call(Req.FinchSupervisor, ...)
 ```
 
 Fix: explicitly start the HTTP client and the cert store in your
-`on_start/0`, after `Mob.DNS.preresolve/1`:
+`on_start/0`, before `Mob.DNS.preresolve/1`:
 
 ```elixir
 def on_start do

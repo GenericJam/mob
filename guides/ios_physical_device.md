@@ -30,9 +30,11 @@ that gives no obvious error.
 
 `mix mob.deploy --native` does all of this for you: mob_dev downloads a
 prebuilt runtime (`otp-ios-device-<hash>`, currently OTP 29.1.2 /
-`erts-17.1.1`), built by mob_dev's `scripts/release/xcompile_ios_device.sh`,
-and links and bundles it. The steps below explain what that runtime and build
-do; you only need them to build your own.
+`erts-17.1.1`) and links and bundles it. The steps below explain what that
+runtime and build do, simplified. The runtime's actual recipe is mob_dev's
+`scripts/release/xcompile_ios_device.sh` (OTP's xcomp config, three iOS
+patches, then static `crypto`) and `scripts/release/tarball_ios_device.sh`;
+start from those if you build your own.
 
 ### 1. Build OTP from source for `arm64-apple-ios`
 
@@ -223,9 +225,10 @@ ErtsStaticNif erts_static_nif_tab[] = {
 
 The BEAM on a physical device supports full Erlang distribution — `mix mob.connect`,
 `Mob.Test.*`, hot code push, and direct IEx RPC all work the same as on the simulator.
-One difference: a fast `mix mob.deploy` to a physical iPhone hot-loads the new
-modules over distribution but can't write them to the phone, so they are gone
-after the app restarts. Use `mix mob.deploy --native` to make a change last.
+One difference: a fast `mix mob.deploy` that reaches a physical iPhone over
+distribution hot-loads the new modules but doesn't write them to the phone, so
+they are gone after the app restarts. Use `mix mob.deploy --native` to make a
+change last.
 
 The node name is determined at startup. A launch that sets `MOB_NODE_HOST` to one of
 the device's own IPv4 addresses gets that address (see below); otherwise the device's
@@ -284,7 +287,9 @@ port on a physical iPhone stays 9101 unless you pass `--dist-port`. See
 
 With mob_dev 0.7.34 or later, locking the phone no longer kills a dev build
 or fills its storage (see step 5). EPMD's and the node's listeners still don't
-come back after a lock, so run `mix mob.connect` again; it relaunches the app.
+come back after a lock, so run `mix mob.connect` again with the cable in; it
+relaunches the app. Over WiFi alone it can't find the phone (it looks for it
+through EPMD), so relaunch the app on the phone first.
 
 ### USB (recommended for development)
 
@@ -450,8 +455,9 @@ bundling:
 
 - Remove `lib/erlang/` (it's a duplicate of the top-level layout)
 - Remove unused OTP apps: `common_test`, `diameter`, `edoc`, `erl_interface`,
-  `eunit`, `inets`, `mnesia`, `parsetools`, `public_key`, `reltool`,
-  `syntax_tools`, `tools`, `xmerl`
+  `eunit`, `inets`, `mnesia`, `parsetools`, `reltool`,
+  `syntax_tools`, `tools`, `xmerl`. Keep `crypto`, `public_key` and `ssl`:
+  HTTPS needs them, and mob's runtime ships them.
 
 Target: `lib/` under 40 MB, total `.app/otp/` bundle under 50 MB.
 
