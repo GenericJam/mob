@@ -10,6 +10,8 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+## [0.9.37] - 2026-12-01
+
 ### Changed
 - **Event typespecs accept any term.** `Mob.Screen.dispatch/3`,
   `Mob.Router.dispatch/3`, `Mob.Screen.Server.dispatch/3`,
