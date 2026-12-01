@@ -79,7 +79,7 @@ defmodule Mob.Component do
 
   @callback render(assigns :: map()) :: map()
 
-  @callback handle_event(event :: String.t(), payload :: map(), socket :: Mob.Socket.t()) ::
+  @callback handle_event(event :: term(), payload :: map(), socket :: Mob.Socket.t()) ::
               {:noreply, Mob.Socket.t()}
 
   @callback handle_info(message :: term(), socket :: Mob.Socket.t()) ::

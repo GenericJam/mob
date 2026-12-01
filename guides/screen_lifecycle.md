@@ -122,11 +122,11 @@ def handle_info(_message, socket), do: {:noreply, socket}
 ### `handle_event/3`
 
 ```elixir
-@callback handle_event(event :: String.t(), params :: map(), socket :: Mob.Socket.t()) ::
+@callback handle_event(event :: term(), params :: map(), socket :: Mob.Socket.t()) ::
   {:noreply, Mob.Socket.t()} | {:reply, map(), socket :: Mob.Socket.t()}
 ```
 
-Dispatched programmatically via `Mob.Screen.dispatch/3` — used in tests to send string-keyed events to a screen process. Not called for normal UI interactions (those go through `handle_info/2`).
+Dispatched programmatically via `Mob.Screen.dispatch/3`, mostly in tests. The event can be any term (a string, an atom, a tuple); it reaches `handle_event/3` unchanged. Not called for normal UI interactions (those go through `handle_info/2`).
 
 ```elixir
 # In tests:
