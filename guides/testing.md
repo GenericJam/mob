@@ -152,13 +152,13 @@ After `mix mob.connect`, `Mob.Test` gives you a remote view into the running app
 ### Inspection
 
 ```elixir
-node = :"my_app_ios@127.0.0.1"
+node = :"my_app_ios_1a2b3c4d@127.0.0.1"   # as printed by mix mob.connect
 
 Mob.Test.screen(node)    #=> MyApp.HomeScreen
 Mob.Test.assigns(node)   #=> %{count: 3, safe_area: %{top: 62.0, ...}, size_class: {:compact, :regular}}
 Mob.Test.tree(node)      #=> %{type: :column, props: %{...}, children: [...]}
 Mob.Test.find(node, "Increment")
-#=> [{[0, 1], %{"type" => "button", "props" => %{"text" => "Increment", ...}}}]
+#=> [{[0, 1], %{type: :button, props: %{text: "Increment", ...}, children: []}}]
 Mob.Test.inspect(node)   # full snapshot: screen + assigns + nav_history + tree
 ```
 
@@ -260,7 +260,7 @@ Mob.Test.send_message(node, {:files, :picked, [%{path: "/tmp/doc.pdf", name: "do
 
 # Location / Motion
 Mob.Test.send_message(node, {:location, %{lat: 43.6532, lon: -79.3832, accuracy: 10.0, altitude: 80.0}})
-Mob.Test.send_message(node, {:motion, %{ax: 0.1, ay: 9.8, az: 0.0, gx: 0.0, gy: 0.0, gz: 0.0}})
+Mob.Test.send_message(node, {:motion, %{accel: {0.1, 9.8, 0.0}, gyro: {0.0, 0.0, 0.0}, timestamp: 1_767_225_600_000}})
 
 # Notifications / Push
 Mob.Test.send_message(node, {:notification, %{id: "n1", title: "Hi", body: "Hello", data: %{}, source: :push, presentation: :tap, action: "default"}})
@@ -314,7 +314,7 @@ event, the screen process builds the tree, and `Mob.Sender` commits it —
 so a bare `:sys.get_state(:mob_screen)` is no longer a sufficient sync point.
 Use `settle/2` after any fire-and-forget call (`tap/2`, `back/1`,
 `send_message/2`) before reading the *native* side (`view_tree/1`,
-`screenshot/2`, `tap_id/2`, `element_frames/2`); `tree/1` and `assigns/1`
+`screenshot/2`, `tap_id/2`, `element_frames/1`); `tree/1` and `assigns/1`
 re-render in-process and don't need it.
 
 ```elixir
@@ -352,7 +352,7 @@ assert color == 0xFF2196F3    # the ARGB the theme resolves :primary to
 
 ### Native UI interaction
 
-`Mob.Test.tap_native/1` locates an element via the iOS accessibility tree and sends a real touch event. **iOS only.** Requires `idb` — install it with `brew install facebook/fb/idb-companion`.
+`Mob.Test.tap_native/1` locates an element via the iOS simulator's accessibility tree and sends a real touch event. **iOS only.** Requires the `idb` command: `brew install facebook/fb/idb-companion` and `pip3 install fb-idb`.
 
 ```elixir
 Mob.Test.tap_native("Increment")   # by visible text
@@ -368,13 +368,14 @@ Use `tap_native/1` when you need to test the native gesture path end-to-end. Pre
 
 During development, push a single module without restarting:
 
-```bash
-# After editing MyApp.SomeScreen:
-mix compile && nl(MyApp.SomeScreen)
-#=> {:ok, [{:"my_app_ios@127.0.0.1", :loaded, MyApp.SomeScreen}]}
+```elixir
+# In the mix mob.connect IEx session, after editing MyApp.SomeScreen:
+recompile()
+nl(MyApp.SomeScreen)
+#=> {:ok, [{:"my_app_ios_1a2b3c4d@127.0.0.1", :loaded, MyApp.SomeScreen}]}
 ```
 
-`nl/1` is a built-in IEx helper that loads new bytecode on all connected nodes. The running screen process picks up the new code on the next `handle_*` call.
+`nl/1` is a built-in IEx helper that loads new bytecode on all connected nodes. The running screen process picks up the new code on the next `handle_*` call. `mix mob.push` does the same from the terminal for every changed module.
 
 ## Integration test patterns
 
@@ -383,7 +384,7 @@ For tests that require a running app, use `@tag :integration` and exclude them i
 ```elixir
 @tag :integration
 test "app shows home screen after launch" do
-  node = :"my_app_ios@127.0.0.1"
+  node = :"my_app_ios_1a2b3c4d@127.0.0.1"
   assert Mob.Test.screen(node) == MyApp.HomeScreen
 end
 ```

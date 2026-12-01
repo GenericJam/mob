@@ -184,7 +184,9 @@ IO.inspect Mob.Test.screen(:"my_app_ios_1a2b3c4d@127.0.0.1")'
 ```
 
 An app built against mob before MOB-49 still answers only to the old public
-`mob_secret`; mob_dev's own tasks fall back to it with a warning. Update the
+`mob_secret`. Since mob_dev 0.7.32 the tasks try it only when you pass
+`--cookie mob_secret` (`mix mob.connect`, `mix mob.push`, `mix mob.watch`,
+`mix mob.attest`). Update the
 `mob` dependency and run `mix mob.deploy` (`--native` for iOS): deploy restarts
 an app on the legacy cookie, so it comes back on the private one.
 
@@ -212,7 +214,7 @@ Mob.Test.assigns(node)
 #=> %{count: 3, safe_area: %{top: 62.0, bottom: 34.0, left: 0.0, right: 0.0}}
 
 Mob.Test.find(node, "Increment")
-#=> [{[0, 1], %{"type" => "button", "on_tap_tag" => "increment"}}]
+#=> [{[0, 1], %{type: :button, props: %{text: "Increment", on_tap: {#PID<123.456.0>, :increment}}, children: []}}]
 
 Mob.Test.tap(node, :increment)
 #=> :ok
@@ -245,12 +247,13 @@ Mob.Test.capabilities(node)
 #=>   swipe_xy: false,       type_text: false,      delete_backward: false,
 #=>   clear_text: false,     ax_action: false,      element_frames: true,
 #=>   scroll_info: true,     scroll_to: true,       sample_region: false,
-#=>   screenshot: true,      native_stats: false
+#=>   screenshot: true,      native_stats: false,   press_down_xy: false,
+#=>   press_move_xy: false,  press_up_xy: false
 #=> }
 ```
 
 That is an Android app generated **before `mob_new` 0.4.32** — abridged only in
-layout, not in content; every one of the eighteen keys is shown, because
+layout, not in content; every one of the twenty-one keys is shown, because
 guessing at the rest is exactly what goes wrong. That template defined
 `screenInfo`, `elementFrames`, `screenshot`, `scrollInfo` and `scrollTo`, and
 nothing else in the harness set.
@@ -259,17 +262,20 @@ Regenerating against 0.4.32 or newer flips `tap_xy`, `long_press_xy`,
 `swipe_xy`, `type_text` and `delete_backward` to `true` (MOB-160) and
 `native_stats` to `true` (MOB-146); 0.4.33 or newer also flips `view_tree`
 (MOB-157: the Android bridge walks the Mob node tree and emits the same
-eight-key shape iOS does, with `frame` only on nodes that carry an `:id`). `clear_text` stays `false` there on
+eight-key shape iOS does, with `frame` only on nodes that carry an `:id`), and
+0.6.5 or newer flips `press_down_xy`, `press_move_xy` and `press_up_xy`
+(MOB-380). `clear_text` stays `false` there on
 purpose — two implementations of it reported success while clearing nothing,
 so the bridge ships without one rather than lie. Which is the point of asking
 the build instead of reading a table: this paragraph is already a snapshot of
-two releases, and `capabilities/1` is not.
+three releases, and `capabilities/1` is not.
 
 Two of those `false`s bite harder than they look:
 
 * `sample_region: false` means `Mob.Test.sample_color/2` is unavailable — there
-  is no Android NIF for it at all, so the call **raises** rather than returning
-  an error tuple. `screenshot: true` sitting next to it is not a substitute.
+  is no Android NIF for it at all, so the call answers
+  `{:error, {:badrpc, _}}` rather than a typed error. `screenshot: true`
+  sitting next to it is not a substitute.
 * `tap_by_label: false` removes the documented fallback for `tap_xy`, so this
   build has no synthetic input of any kind.
 
@@ -286,7 +292,7 @@ Four answers, and three of them are not "the app is fine":
 | Result | Means |
 |--------|-------|
 | probes true/false, `dist_rpc: true` | the real answer |
-| all `:unknown`, `dist_rpc: true` | app predates `capabilities/0` (added 0.7.40) — upgrade `mob` rather than guessing |
+| all `:unknown`, `dist_rpc: true` | app predates `mob_nif:capabilities/0` (added in mob 0.8.0) — upgrade `mob` rather than guessing |
 | all `false`, `dist_rpc: true` | `load_nif` failed on the device: every NIF is down, and the fix is a native rebuild, not the bridge |
 | all `false`, `dist_rpc: false` | nothing answered. An iOS **release** build reports exactly this by default because mob drops its development `-name` and EPMD. An app can explicitly own distribution through `Mob.InitArgs`, so check the app's launch arguments as well as the node name and tunnel |
 
@@ -507,7 +513,7 @@ or a specific low-level query has no higher-level equivalent.
 6. Mob.Test.tap(node, :some_tag)     ← drive an interaction
 7. Mob.Test.settle(node)             ← wait for the frame to commit…
 8. Mob.Test.assigns(node)            ← …then confirm state updated
-9. Mob.Agent.Receipts.recent(1)      ← if it did not: which stage did the action reach?
+9. :rpc.call(node, Mob.Agent.Receipts, :recent, [1])  ← if it did not: which stage did the action reach?
 10. mcp__ios-simulator__screenshot   ← only if layout matters
 11. repeat from 1
 ```
@@ -761,10 +767,11 @@ The Mob approach:
 
 ```bash
 # Check what state the app is actually in
-iex -S mix
+iex --name me@127.0.0.1 -S mix
 ```
 
 ```elixir
+Node.set_cookie(MobDev.DistCookie.for_project!())
 node = :"mob_demo_ios_1a2b3c4d@127.0.0.1"
 
 # Before
@@ -779,7 +786,7 @@ Mob.Test.assigns(node)
 
 # If it's still 0, the handle_info clause isn't matching — check the tag name
 Mob.Test.find(node, "Increment")
-#=> [{[0, 1], %{"type" => "button", "on_tap_tag" => "inc"}}]
+#=> [{[0, 1], %{type: :button, props: %{text: "Increment", on_tap: {#PID<123.456.0>, :inc}}, children: []}}]
 # Ah — the tag is :inc, not :increment
 ```
 
@@ -794,7 +801,7 @@ and their tags on the current screen, use the full snapshot:
 ```elixir
 node = :"mob_demo_ios_1a2b3c4d@127.0.0.1"
 Mob.Test.inspect(node)
-# %{screen: ..., assigns: ..., tree: %{"type" => "column", "children" => [...]}}
+# %{screen: ..., assigns: ..., nav_history: [...], tree: %{type: :column, children: [...]}}
 ```
 
 Or just read the screen's `render/1` function — every interactive widget has a tag
@@ -852,8 +859,9 @@ the cost of a checkout; clean it up when the branch merges.
 ### Hot-push fan-out: a single-developer convenience
 
 `mix mob.push` (and `mix mob.watch`) connect to **every** running node of the
-app they can find and push changed modules to all of them — there is no
-per-device scoping flag. For one developer with one device, that's the point.
+app they can find and push changed modules to all of them, skipping only
+devices another `agent-device` session has claimed (`MobDev.DeviceLeases`) —
+there is no per-device scoping flag. For one developer with one device, that's the point.
 With a fleet attached, it's cross-contamination: one agent's probe module
 lands on physical devices and on other agents' targets. (In-memory only —
 a restart clears it — but the other agents' evidence is now polluted.)
