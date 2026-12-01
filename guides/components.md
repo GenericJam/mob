@@ -642,7 +642,7 @@ A picture from an `http(s)` URL or a local file path. Also `Mob.UI.image/1`.
 | `content_mode` | `"fit"` / `"fill"` / `"stretch"` | How the picture meets its frame (default `"fit"`; `"fill"` crops; `"stretch"` is Android-only, iOS fits) |
 | `width` / `height` | number | Fixed size in pt/dp |
 | `corner_radius` | number | Rounded corners in pt/dp |
-| `placeholder_color` | color | Shown until the picture loads (default system gray) |
+| `placeholder_color` | color | Shown until the picture loads (default system gray). iOS only |
 | `zoomable` | boolean | `true`: the user can zoom the picture in place (below) |
 | `max_zoom` | number | Largest zoom for a zoomable image, ≥ 1 (default `4.0`) |
 | `double_tap_zoom` | number | Zoom a double tap goes to (default `2.5`, clamped to `max_zoom`) |

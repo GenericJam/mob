@@ -19,10 +19,11 @@ APK that crashes at install or runtime.
 | iOS | `arm64` (device, and the simulator on Apple Silicon Macs) | iOS 17 | Every iOS build targets iOS 17.0 (`arm64-apple-ios17.0`, `-miphoneos-version-min=17.0`, the simulator build `arm64-apple-ios17.0-simulator`), and the bundled OTP is arm64-only. There is no x86_64 simulator build, so an Intel Mac can't run a simulator build. Older iOS versions cannot run Mob. |
 
 `MobDev.SupportMatrix.check_device/2`, called from `mix mob.deploy`,
-checks this floor together with a feature's own, and only when the project
-enables such a feature: a vanilla project's devices are not checked. iOS
-discovery doesn't report a device's ABI or OS version, so the check passes
-every iOS device.
+checks a device against the base requirements together with a feature's
+own, and only when the project enables such a feature: a vanilla project's
+devices are not checked. Its iOS entry still says iOS 13, but iOS discovery
+doesn't report a device's ABI or OS version, so the check passes every iOS
+device anyway.
 
 ---
 

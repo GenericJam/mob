@@ -46,10 +46,10 @@ On Android `nodeModifier` applies these props to every node. On iOS each compone
 
 | Prop | iOS | Android | Notes |
 |---|---|---|---|
-| `background` | `.background(Color(argb))` | `Modifier.background(color)` | Drawn before padding so it fills the full area including padding space. iOS doesn't draw it on `:toggle`, `:slider`, `:image`, `:progress`, `:divider` or `:canvas` |
+| `background` | `.background(Color(argb))` | `Modifier.background(color)` | Drawn before padding so it fills the full area including padding space. iOS draws it only on `:column`, `:row`, `:wrap`, `:box`, `:scroll`, `:lazy_list`, `:text`, `:icon`, `:button`, `:text_field`, `:sheet` and `:anchored`, and on any node with a `weight` |
 | `padding` | `.padding(EdgeInsets)` | `Modifier.padding(all =)` | Uniform on all sides |
 | `padding_top/right/bottom/left` | `.padding(EdgeInsets)` | `Modifier.padding(top=, end=, bottom=, start=)` | Per-edge; falls back to `padding` for unset edges |
-| `corner_radius` | `:button` and `:image`: `.clipShape(RoundedRectangle(cornerRadius:))`. `:box` and `:text_field`: the shape of the background and border; a box's children are not clipped | `RoundedCornerShape(dp)` applied to background, border and a clip of the content | Applied after background, before children render. iOS ignores it on `:column`, `:row` and `:text` |
+| `corner_radius` | `:button` and `:image`: `.clipShape(RoundedRectangle(cornerRadius:))`. `:box` and `:text_field`: the shape of the background and border; a box's children are not clipped. `:sheet`: `presentationCornerRadius` | `RoundedCornerShape(dp)` applied to background, border and a clip of the content | Applied after background, before children render. iOS applies it only on the components listed, and to the background of a node with a `weight` |
 | `fill_width` | `.frame(maxWidth: .infinity)` | `Modifier.fillMaxWidth()` | Defaults `true` on `:button` and `:box`; `false` on others unless set (a screen's root column fills regardless). Explicit `false` makes a box hug its content. |
 | `clip_width` | `.clipShape` of the leading fraction of the frame (SwiftUI mirrors it in right-to-left) | `drawWithContent` + `clipRect` | Number `0`–`1`; draw-time only, so the node's size and its siblings' layout are unchanged. Keeps the left in LTR, the right in RTL. See [Clipping](components.md#clipping-what-a-node-draws-clip_width-clip_height) |
 | `clip_height` | `.clipShape` of the top fraction of the frame | `drawWithContent` + `clipRect` | Number `0`–`1`; keeps the top part. Both set: the corner where they meet |
@@ -155,11 +155,11 @@ design (named tokens, plugin defaults, precedence, fallback).
 
 | Prop | Applies to |
 |---|---|
-| `background` | All components on Android; on iOS all but `:toggle`, `:slider`, `:image`, `:progress`, `:divider` and `:canvas` |
+| `background` | All components on Android; on iOS only those listed under [Common layout props](#common-layout-props) |
 | `text_color` | `:text`, `:button`, `:icon`, `:text_field` |
 | `color` | `:slider`, `:progress`, `:divider`; `:toggle` on Android only |
 | `border_color` | `:text_field`, `:box` (with `border_width`) |
-| `placeholder_color` | `:text_field`, `:image` |
+| `placeholder_color` | `:text_field`; `:image` on iOS only |
 | `caret_color` | `:text_field` |
 | `scrim`, `drag_indicator_color` | `:sheet` |
 
@@ -213,7 +213,7 @@ iOS automatically shows a "Done" button in a keyboard toolbar above the keyboard
 | `width` | `.frame(width:)` | `Modifier.width()` | Fixed width in pt/dp |
 | `height` | `.frame(height:)` | `Modifier.height()` | Fixed height in pt/dp |
 | `corner_radius` | `.clipShape(RoundedRectangle(cornerRadius:))` | `RoundedCornerShape` + clip | Applied after dimensions |
-| `placeholder_color` | `Color(argb)` shown while loading or on error | Same | Defaults to system gray |
+| `placeholder_color` | `Color(argb)` shown while loading or on error | Not read | Defaults to system gray. iOS only |
 | `zoomable: true` | `UIScrollView` zooming a `UIImageView` | `graphicsLayer` scale/translation driven by `pointerInput` | Pinch, double-tap and pan zoom, all native; see [`:image`](components.md#image) |
 | `max_zoom` | `maximumZoomScale` | Zoom clamp | Default `4.0` |
 | `double_tap_zoom` | `zoom(to:animated:)` around the tap | Zoom about the tap point | Default `2.5`, clamped to `max_zoom` |
