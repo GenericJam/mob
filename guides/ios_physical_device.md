@@ -31,10 +31,13 @@ that gives no obvious error.
 `mix mob.deploy --native` does all of this for you: mob_dev downloads a
 prebuilt runtime (`otp-ios-device-<hash>`, currently OTP 29.1.2 /
 `erts-17.1.1`) and links and bundles it. The steps below explain what that
-runtime and build do, simplified. The runtime's actual recipe is mob_dev's
-`scripts/release/xcompile_ios_device.sh` (OTP's xcomp config, three iOS
-patches, then static `crypto`) and `scripts/release/tarball_ios_device.sh`;
-start from those if you build your own.
+runtime and build do, simplified. The runtime's actual recipe is in mob_dev's
+`scripts/release/`: `xcompile_ios_device.sh` (mob's xcomp config and three
+iOS patches, `--without-ssl`), `openssl/ios_device.sh` and
+`openssl/build_crypto_static_ios_device.sh` (static `crypto`), and
+`tarball_ios_device.sh`, which also takes the `crypto`, `public_key` and
+`ssl` applications from the Android build. Start from those if you build your
+own.
 
 ### 1. Build OTP from source for `arm64-apple-ios`
 
@@ -51,7 +54,6 @@ git checkout OTP-29.1.2
   --with-ssl=no \
   --disable-jit \
   --disable-esock \
-  --without-asn1 \
   --without-runtime_tools \
   --without-os_mon \
   CC="xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=17.0 \
@@ -66,9 +68,10 @@ Critical flags and why:
   The simulator's macOS process has no such restriction.
 - `--disable-esock` — `net/if_arp.h` is missing from the iOS SDK; configure
   fails without this.
-- `--without-asn1 --without-runtime_tools --without-os_mon` — these OTP
-  applications contain NIFs that reference ERTS symbols not exported from a
-  static `libbeam.a`. The linker cannot resolve them.
+- `--without-runtime_tools --without-os_mon` — these OTP applications contain
+  NIFs that reference ERTS symbols not exported from a static `libbeam.a`. The
+  linker cannot resolve them. Keep `asn1`: `public_key` needs it, and its NIF
+  is linked statically (`asn1rt_nif.a`, see pitfalls).
 
 ### 2. Assemble the OTP cache
 

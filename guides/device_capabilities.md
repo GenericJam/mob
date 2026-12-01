@@ -179,8 +179,8 @@ socket = MobPhotos.pick(socket, max: 5)  # pick up to 5
 def handle_info({:photos, :picked, items}, socket) do
   # items is a list of %{path: path, type: type, name: name, size: bytes,
   #   width: w, height: h} maps; type is :image | :video on iOS,
-  #   "image" | "video" on Android. On iOS videos have no width/height;
-  #   on Android they are 0 when unknown.
+  #   "image" | "video" on Android. Videos have no width/height on iOS
+  #   and 0 for both on Android.
   {:noreply, Mob.Socket.assign(socket, :photos, items)}
 end
 
