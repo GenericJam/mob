@@ -69,8 +69,8 @@ face.
 must evaluate to a plain map. Evaluating one runs it (`Code.eval_file`),
 so mob_dev checks the plugin's signature over the manifest's bytes
 before it evaluates it (see [Manifest signing](#manifest-signing)). One
-exception: when a `~MOB` template uses a tag outside mob's built-in list
-and `config :mob, :extra_tags`, the sigil evaluates the
+exception: when a `~MOB` template uses a tag that isn't on both platforms'
+built-in lists or in `config :mob, :extra_tags`, the sigil evaluates the
 `priv/mob_plugin.exs` of every loaded dependency at compile time,
 unverified and activated or not, to read its `tags`.
 
