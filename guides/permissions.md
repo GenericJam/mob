@@ -30,7 +30,7 @@ capabilities they own. `:camera` is registered by the `mob_camera`
 plugin on iOS, `:location` by `mob_location`, and `:media` /
 `:media_save` by `mob_photos`. Activate the plugin (dep in `mix.exs`, e.g.
 `{:mob_camera, "~> 0.2"}`, `config :mob, :plugins, [:mob_camera]` in
-`mob.exs`, and in an app generated before mob_new 0.6.24
+`mob.exs`, and in an app generated before mob_new 0.6.24 run
 `mix mob.plugin.trust mob_camera`) before requesting its capability.
 `:microphone`, `:photo_library` and `:notifications`
 are handled by core. The `Mob.Permissions.request/2` API itself is the
