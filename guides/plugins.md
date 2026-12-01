@@ -82,7 +82,7 @@ sections present:
 | 0 | Helper module, no manifest | BEAM-only |
 | 1 | C NIF + Erlang stub + Elixir wrapper | Native |
 | 2 | Native UI component (Kotlin + Swift + `Mob.Component`) | Native (an `expand:` composite is tier 2 but BEAM-only) |
-| 3 | Two screens + an Ecto migration | BEAM-only (the native build copies `migrations` and the fonts and images in `assets:` into the app) |
+| 3 | Two screens + an Ecto migration | BEAM-only (the native build copies `migrations` into the host's `priv/repo/migrations`, and the fonts and images in `assets:` into the app) |
 | 4 | Lifecycle hooks + supervised worker + settings + notification handler | BEAM-only |
 
 The tier is the highest section present, not what it costs. A plugin with
@@ -260,8 +260,8 @@ manifest, NIF sources and every other file in their directories, Kotlin and
 Swift files, migrations, fonts, images). mob_dev checks those hashes before
 it evaluates the manifest, so its build never runs a tampered manifest, and
 it refuses a signature that leaves out any build input. (mob's `~MOB` sigil
-still reads every installed dependency's `priv/mob_plugin.exs` unverified at
-compile time, for its `tags`.) Re-sign after changing
+can still evaluate installed dependencies' `priv/mob_plugin.exs` unverified
+at compile time, for their `tags`.) Re-sign after changing
 any of them. Elixir code under `lib/` is not a build input and is not
 covered; Hex's package checksum and `mix.lock` pin it.
 

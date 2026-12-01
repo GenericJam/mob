@@ -47,7 +47,7 @@ sections above) says that.
 | 0 | `mob_color_palette` | Pure Elixir module, no manifest | BEAM-only |
 | 1 | `mob_haptic_extras` | NIF + Elixir wrapper | Native |
 | 2 | `mob_signature_pad` | + new `<SignaturePad>` component | Native (BEAM-only for an `expand:` composite) |
-| 3 | `mob_in_app_purchase` | + `Mob.Screen` modules, migrations, assets | BEAM-only unless it also has native sections (migrations, fonts and images are copied into the app by the native build) |
+| 3 | `mob_in_app_purchase` | + `Mob.Screen` modules, migrations, assets | BEAM-only unless it also has native sections (the native build copies migrations into the host's `priv/repo/migrations`, and fonts and images into the app) |
 | 4 | `mob_chat_kit` | + lifecycle hooks, settings, notification handlers | BEAM-only unless it also has native sections |
 
 A tier-0 plugin doesn't need this spec at all — it's just a Hex
@@ -1044,7 +1044,7 @@ sections, and `mix mob.plugins` prints it:
 A few choices to flag:
 
 - **Manifest is data, not code.** The plugin doesn't `register_plugin`
-  at runtime; mob_dev reads the data at compile time. Static,
+  at runtime; mob_dev reads the data at build time. Static,
   inspectable, validatable. Closer to `mix.exs`'s `project/0` than
   to Phoenix's runtime route registration.
 - **Two-step activation (deps + config).** Borrowed from how iOS

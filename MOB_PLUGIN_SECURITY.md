@@ -69,8 +69,10 @@ face.
 must evaluate to a plain map. Evaluating one runs it (`Code.eval_file`),
 so mob_dev checks the plugin's signature over the manifest's bytes
 before it evaluates it (see [Manifest signing](#manifest-signing)). One
-exception: mob's `~MOB` sigil evaluates every installed dependency's
-`priv/mob_plugin.exs` at compile time, unverified, to read its `tags`.
+exception: when a `~MOB` template uses a tag outside mob's built-in list
+and `config :mob, :extra_tags`, the sigil evaluates the
+`priv/mob_plugin.exs` of every loaded dependency at compile time,
+unverified and activated or not, to read its `tags`.
 
 **Two-step opt-in.** `mix deps.get` installs but does not activate.
 A silent dependency update cannot change the host's permissions,
