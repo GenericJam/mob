@@ -46,4 +46,6 @@ the guard belongs at the callee, where the invariant lives.
 - A deploy that reports "Apps restarted" is not evidence the app is running;
   the crash reports under `systemCrashLogs` and an empty
   `Documents/beam_stdout.log` are the tell. Worth a check in `mix mob.deploy`
-  for physical iOS (follow-up).
+  for physical iOS (follow-up). (Note added 2026-11-30, GenericJam/mob#215:
+  past 8 MB the log now moves to `beam_stdout.log.1`, so the tell is an empty
+  log with no `.1` beside it.)

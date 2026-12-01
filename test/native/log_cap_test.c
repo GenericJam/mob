@@ -38,8 +38,9 @@ static int writes_to(int fd, const char *path) {
            a.st_ino == b.st_ino;
 }
 
+// One write() up to 8 KB, so the timer can't split a put across two files.
 static void put(int fd, char c, size_t n) {
-    char buf[4096];
+    char buf[8192];
     memset(buf, c, sizeof(buf));
     while (n > 0) {
         size_t chunk = n < sizeof(buf) ? n : sizeof(buf);
@@ -122,11 +123,26 @@ int main(void) {
           (long long)size_of(log));
     CHECK(size_of(old) == 3020, ".1 is left as it was");
 
+    // No fresh file possible (here: the directory and the log are read-only,
+    // so neither the rename nor the open works; on a device, EMFILE): the log
+    // is emptied in place and refilled from the start.
+    chmod(dir, 0555);
+    chmod(log, 0444);
+    put(out, 'x', 3000);
+    CHECK(mob_log_rotate_if_over(log, 2000, out, err) == -1, "no fresh file: reported");
+    CHECK(size_of(log) == 0, "and the log is emptied in place: %lld", (long long)size_of(log));
+    put(err, 'y', 4);
+    CHECK(size_of(log) == 4 && first_byte(log) == 'y', "writes restart at 0, no hole: %lld",
+          (long long)size_of(log));
+    CHECK(size_of(old) == 3020, ".1 is left as it was");
+    chmod(log, 0644);
+    chmod(dir, 0755);
+
     char bad[300];
     snprintf(bad, sizeof(bad), "%s/missing/beam_stdout.log", dir);
     CHECK(mob_log_start(bad, out, err) == -1, "a log that can't be opened is reported");
     put(err, 'i', 5);
-    CHECK(size_of(log) == 10, "and the fds keep their file");
+    CHECK(size_of(log) == 9, "and the fds keep their file");
     CHECK(mob_log_cap_start(bad, out, err, 1000, 20 * NSEC_PER_MSEC) == NULL,
           "no timer for a log that can't be opened");
 
