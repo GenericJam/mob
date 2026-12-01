@@ -15,13 +15,17 @@ The model has three layers:
 3. **What's left to the ecosystem** (a curated allowlist, a concerns
    feed, community vetting).
 
-Parts of this doc are still design. What ships today (mob_dev 0.7.6):
+Parts of this doc are still design. What ships today (mob_dev 0.7.34):
 manifest signing with v2 envelopes, the trust store
-(`mix mob.plugin.trust`), the build-time signature gate, and the
-`config :mob, :acknowledge_unsafe_plugins` escape hatch for unsigned
-plugins (see [Manifest signing](#manifest-signing)). The security modes
-and per-plugin exemptions under "Development mode" are not implemented.
-Implementation tasks track in `plugin_extraction_plan.md` Phase 2.
+(`mix mob.plugin.trust`, `mix mob.plugin.untrust`), the build-time
+signature gate, the `config :mob, :acknowledge_unsafe_plugins` escape
+hatch for unsigned plugins (see [Manifest signing](#manifest-signing)),
+the Swift-import and `<uses-permission>` capability checks, and
+`mix mob.audit_plugins` with a smaller ruleset than the one sketched
+below. The audit exemptions, the vetting states, the security modes and
+per-plugin exemptions under "Development mode", and everything in
+Layer 3 are not implemented. Implementation tasks track in
+`plugin_extraction_plan.md` Phase 2.
 
 ## Threat model — what we're defending against
 
@@ -61,16 +65,19 @@ native code that wasn't compiled into the build. This eliminates a
 huge class of post-install supply-chain attacks that JS plugin systems
 face.
 
-**Manifest is data, not code.** Plugin manifests are `.exs` files
-evaluated by mob_dev at compile time in a constrained context — they
-must reduce to a plain map. A plugin cannot use its manifest
-evaluation to `Code.eval` arbitrary code into the host's build.
+**Manifest is data, not code.** Plugin manifests are `.exs` files that
+must evaluate to a plain map. Evaluating one runs it (`Code.eval_file`),
+so mob_dev checks the plugin's signature over the manifest's bytes
+before it evaluates it (see [Manifest signing](#manifest-signing)). One
+exception: mob's `~MOB` sigil evaluates every installed dependency's
+`priv/mob_plugin.exs` at compile time, unverified, to read its `tags`.
 
 **Two-step opt-in.** `mix deps.get` installs but does not activate.
 A silent dependency update cannot change the host's permissions,
 gradle deps, or render tree. Activation requires explicit
-`config :mob, :plugins, [...]` (or `:styles`). The diff is printed
-at compile time so the user sees what merged.
+`config :mob, :plugins, [...]` (or `:styles`). The native build writes
+the merged permissions and dependencies into marked blocks of
+`AndroidManifest.xml` and `build.gradle`, regenerated every build.
 
 **Permission opt-in.** A plugin's declared permissions (Android
 manifest entries, iOS plist keys) are merged only after the user
@@ -84,22 +91,24 @@ threat model.
 ### Capability enforcement at compile time
 
 The manifest declares what the plugin contributes (NIFs, permissions,
-iOS frameworks, Gradle deps). The compile step should *refuse* to
-merge anything not declared.
+iOS frameworks, Gradle deps). The build should *refuse* to merge
+anything not declared.
 
-Concretely:
+What runs today, in `mix mob.validate_plugin` and on every native
+build of a host:
 
-- A plugin that doesn't declare `:ios.frameworks` containing
-  `"CoreBluetooth"` cannot have its native code link against
-  `CoreBluetooth` symbols. The linker fails at build time, not at
-  runtime.
-- A plugin that doesn't declare `:android.permissions` containing
-  `"android.permission.INTERNET"` cannot have its Kotlin/C code that
-  was discovered to reach for network resources slip through unnoticed.
-  The linker / dexer fails.
-- A plugin that doesn't declare `:nifs` at all cannot ship a `.c`
-  file that gets compiled into `libpigeon.so`. The build only
-  compiles sources listed in `:nifs[*].native_dir`.
+- Every `import` in a plugin's Swift files must be a framework the host
+  always links or one listed in `:ios.frameworks`; otherwise the build
+  fails naming the plugin.
+- Every `<uses-permission>` in a plugin's XML under
+  `priv/native/android/` must be listed in `:android.permissions`.
+- The build only compiles native sources the manifest names (`:nifs`,
+  `:android.jni_source`, `:android.bridge_kt`, `:ios.swift_files`).
+
+Not implemented: detecting Kotlin or C code that reaches for the
+network without `android.permission.INTERNET`, or native code that uses
+a framework the manifest doesn't declare other than through a Swift
+`import` (an undeclared framework's symbols can still fail the link).
 
 The principle: **the manifest is the entire contract**. Anything the
 plugin's source tries to do that isn't manifest-declared either fails
@@ -115,7 +124,9 @@ invalid or untrusted signature. The keys and tasks:
   `~/.mob/keys/<name>.priv` (mode 0600) and the public key to the plugin's
   `priv/mob_plugin.pub`, which is committed and shipped.
 - `mix mob.plugin.sign` writes `priv/mob_plugin.sig`.
-- `mix mob.plugin.trust <name>`, run in the host, shows the plugin's
+- `mix mob.plugin.trust <name>`, run in the host, verifies the plugin's
+  signature before it evaluates the manifest (an unsigned or tampered
+  plugin is refused, `mob.exs` untouched), shows the plugin's
   fingerprint and declared capabilities (frameworks, permissions, Gradle
   dependencies, plist keys), asks `y/N`, and records the fingerprint in
   `config :mob, :trusted_plugins` in `mob.exs`. Later releases signed by the
@@ -130,7 +141,7 @@ itself, NIF sources and every file in their directories (C, Objective-C, Zig,
 headers, `cpp_archive` sources), `jni_source`, Swift and Kotlin files,
 resource files, migrations, fonts and images. The verifier rehashes every
 listed file and checks the signature **before** it evaluates
-`priv/mob_plugin.exs`, so a tampered manifest is never run. It then
+`priv/mob_plugin.exs`, so mob_dev never runs a tampered manifest. It then
 recomputes the build inputs and refuses a signature that leaves any out
 (MOB-297, mob_dev 0.7.3). Elixir code under `lib/` is not a build input;
 Hex's package checksum and `mix.lock` pin it. Rationale:
@@ -166,30 +177,42 @@ compromise, or a malicious overwrite) is detected by mix.
 
 ### `mix mob.audit_plugins`
 
-A new task that scans every activated plugin's Elixir + native source
-for patterns Mob considers risky:
+Scans every activated plugin's Elixir sources (`lib/`) and C NIF sources
+(`priv/native/**/*.{c,h}`) for patterns Mob considers risky. The rules
+that ship:
 
-- **Code-injection vectors:** `Code.eval_string`, `Code.eval_file`,
-  `:erlang.binary_to_term/2` with the safe-mode bit clear, dynamic
-  module-name construction in `apply/3`.
+- **Code injection** (high): `Code.eval_string`, `Code.compile_string`,
+  the arity-1 `:erlang.binary_to_term/1`.
+- **Atom exhaustion** (medium): `String.to_atom/1` on a non-literal.
+- **Retargeting mob** (medium): `Application.put_env(:mob, ...)`.
+- **File and process escape hatches** (medium): `File.write`, `File.cp`,
+  `File.rm_rf`, `:os.cmd`, `System.cmd`, `Path.expand("~...")`.
+- **In NIF C:** `system`, `popen`, `execve` (high), `socket` (medium).
+
+Kotlin and Swift sources are reported as not audited yet. The task exits
+1 on a medium finding (0 with `--accept-medium`) and 2 on a high one;
+`--plugin <name>` audits one plugin. It doesn't block a build.
+
+Not implemented: rules for undeclared FFI access, network calls without
+`INTERNET`, `Port.open` and anti-tamper sniffing, and host-declared
+exemptions. The design for those:
+
 - **Undeclared FFI access:** any NIF call that doesn't appear in
   the manifest's `:nifs` list, any iOS framework reference outside
   the declared `:ios.frameworks`.
 - **Undeclared I/O:** file system access outside the app sandbox,
   network calls when `:permissions` doesn't include `INTERNET`,
-  process spawning (`System.cmd`, `Port.open`).
+  process spawning (`Port.open`).
 - **Anti-tamper sniffing:** code that checks for sandboxing, debugger
   attachment, or unusual env vars — patterns more common in malware
   than legitimate plugins.
 
-The task produces a report with per-finding severity. Some findings
-are advisory (a legitimate plugin might legitimately use `:os.cmd`);
-others should block activation by default and require explicit
-opt-in. The default ruleset is conservative; the host app can declare
-exemptions:
+Some findings are advisory (a legitimate plugin might legitimately use
+`:os.cmd`); others should block activation by default and require
+explicit opt-in. The host app would declare exemptions:
 
 ```elixir
-# mob.exs
+# mob.exs — design, not read by anything
 config :mob, :plugin_audit, [
   exemptions: %{
     mob_chat_kit: [:network_calls],  # known to use HTTP for API
@@ -198,11 +221,15 @@ config :mob, :plugin_audit, [
 ]
 ```
 
-Exemptions are visible in the build output — no silent allow-listing.
+Exemptions would be visible in the build output — no silent allow-listing.
 
 ### Vetting status in `mix mob.plugins`
 
-Annotate each installed plugin with its current vetting state:
+Today `mix mob.plugins` has a `VETTING` column for each activated
+plugin: `clean`, or the counts of `mix mob.audit_plugins` findings
+(`1H 2M`) and of capability-check errors (`caps:1`). A plugin whose
+signature doesn't verify shows `tier ?` and says why. The design below
+adds signing and trust states:
 
 ```
 $ mix mob.plugins
@@ -221,8 +248,8 @@ States:
 - **trusted** — plugin's key has been explicitly trusted via
   `mix mob.plugin.trust`. Subsequent updates with same key pass
   silently.
-- **audit ✓ / ⚠ / ✗** — outcome of `mix mob.audit_plugins`.
-  ✗ blocks activation by default.
+- **audit ✓ / ⚠ / ✗** — outcome of `mix mob.audit_plugins`. In the
+  design ✗ blocks activation by default; today nothing blocks on it.
 
 ## Development mode — author your own without fighting the framework
 
@@ -230,7 +257,10 @@ States:
 > `config :mob, :unsafe_plugins` don't exist. Today an unsigned plugin you're
 > developing either gets signed locally (`mix mob.plugin.keygen` once, then
 > `mix mob.plugin.sign` after each change to a build input) or is listed in
-> `config :mob, :acknowledge_unsafe_plugins`.
+> `config :mob, :acknowledge_unsafe_plugins`. That key, as implemented, is a
+> list of plugin names, not the global `true` sketched below; it covers only
+> a missing signature (an invalid one is always refused), and it applies to
+> debug and release builds alike, with a short banner on each.
 
 Security that gets in the way of plugin authors is security that
 gets globally disabled. The framework provides explicit modes so
@@ -437,9 +467,10 @@ A user activating a new plugin walks through:
    `mob.exs`, run `mix deps.get`, then `mix mob.plugin.trust mob_bluetooth`.
    - Hex resolves + downloads the package.
    - Mob verifies the manifest signature (Layer 2).
-   - Mob checks the audit ruleset (Layer 2).
-   - Mob checks the curated allowlist (Layer 3).
-   - Mob checks the concerns feed (Layer 3).
+   - Mob checks the audit ruleset (Layer 2; design, the trust task
+     doesn't run the audit).
+   - Mob checks the curated allowlist (Layer 3; design).
+   - Mob checks the concerns feed (Layer 3; design).
 2. Mob prints a one-screen summary. Today `mix mob.plugin.trust` prints
    the fingerprint and declared capabilities; the author, audit, vetted
    and concerns lines are design:
@@ -455,11 +486,14 @@ A user activating a new plugin walks through:
    Activate? [y/N]
    ```
 
-3. User confirms; mob_dev merges contributions, prints the resulting
-   permission diff to `AndroidManifest.xml` and `Info.plist`.
+3. User confirms; `mix mob.plugin.trust` records the fingerprint, and the
+   next native build merges the plugin's contributions into
+   `AndroidManifest.xml`, `build.gradle` and `Info.plist`.
 
-A plugin failing any layer can still be activated — but the user has
-to add the per-plugin entry to `:unsafe_plugins` (see the
+Today a plugin that fails signature verification can't be activated at
+all, and an unsigned one only through `config :mob,
+:acknowledge_unsafe_plugins`. The design lets a plugin failing any layer
+be activated through a per-plugin entry in `:unsafe_plugins` (see the
 "Development mode" section above) so the decision is visible in
 committed code.
 

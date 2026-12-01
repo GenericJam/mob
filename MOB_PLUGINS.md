@@ -47,7 +47,7 @@ sections above) says that.
 | 0 | `mob_color_palette` | Pure Elixir module, no manifest | BEAM-only |
 | 1 | `mob_haptic_extras` | NIF + Elixir wrapper | Native |
 | 2 | `mob_signature_pad` | + new `<SignaturePad>` component | Native (BEAM-only for an `expand:` composite) |
-| 3 | `mob_in_app_purchase` | + `Mob.Screen` modules, migrations, assets | BEAM-only unless it also has native sections (fonts and images are copied by the native build) |
+| 3 | `mob_in_app_purchase` | + `Mob.Screen` modules, migrations, assets | BEAM-only unless it also has native sections (migrations, fonts and images are copied into the app by the native build) |
 | 4 | `mob_chat_kit` | + lifecycle hooks, settings, notification handlers | BEAM-only unless it also has native sections |
 
 A tier-0 plugin doesn't need this spec at all — it's just a Hex
@@ -69,7 +69,9 @@ Three required fields, that's it. A manifest this small means "this
 plugin's contributions are entirely in the lib/ folder, no native
 code, no permissions." Functionally equivalent to a tier-0 plugin
 but allows mob_dev to print it in `mix mob.plugins` output and
-enforce the `mob_version` constraint at compile time.
+`mix mob.validate_plugin` to check `mob_version` against the installed
+mob. A host's build doesn't check `mob_version`; the plugin's own
+`{:mob, ...}` dependency is what Hex resolves against.
 
 Add fields below as you need them. Every section is independently
 optional.
@@ -104,12 +106,21 @@ the render tree. The canonical example is the `mob_bluetooth` plugin
   #   - `:c`   → `<native_dir>/<module>.c`, compiled with
   #              `-DSTATIC_ERLANG_NIF_LIBNAME=<module>` (the ERL_NIF_INIT macro
   #              emits the init symbol). Fed to build.zig via `-Dplugin_c_nifs`.
+  #   - `:objc` → `<native_dir>/<module>.m`, the same path compiled as
+  #              Objective-C (`-fobjc-arc`). iOS only.
   #   - `:zig` → `<native_dir>/<module>.zig`, compiled via `addZigObject` and
   #              fed via `-Dplugin_zig_nifs`. The source names its own
   #              `export fn <module>_nif_init()` (no libname flag) and reaches
   #              mob-core bindings through the named imports `@import("erts")`
   #              / `@import("jni")` that build.zig wires for plugin zig objects.
+  #              Android only: the iOS build has no zig plugin-NIF path.
   #              See mob_dev `decisions/2026-05-28-zig-plugin-nifs.md`.
+  #   - `:cpp_archive` → C++ `:sources` cross-compiled into `lib<module>.a`
+  #              and static-linked; needs `:nm_symbol` (`"<module>_nif_init"`).
+  #
+  # `:platform` (`:ios` or `:android`) limits an entry to one platform, so a
+  # plugin can ship an Objective-C NIF for iOS and a zig NIF for Android under
+  # the same `:module`.
   nifs: [
     %{module: :mob_bluetooth_nif, native_dir: "priv/native/jni", lang: :zig}
   ],
@@ -131,9 +142,10 @@ the render tree. The canonical example is the `mob_bluetooth` plugin
     # `gradle assembleDebug` so the app's Kotlin sourceSet compiles it.
     bridge_kt: "priv/native/android/MobBluetoothBridge.kt",
 
-    # Fully-qualified name of that Kotlin class. mob_dev generates a
-    # `MobPluginBootstrap.registerAll/0` (called from MainActivity.onCreate)
-    # that invokes `<bridge_class>.register()` at startup; the plugin's
+    # Fully-qualified name of that Kotlin class. mob_dev generates
+    # `MobPluginBootstrap.registerAll(activity)` (called from
+    # MainActivity.onCreate as `registerAll(this)`) that invokes
+    # `<bridge_class>.register()` at startup; the plugin's
     # `nativeRegister(env, cls)` JNI thunk caches its own jclass + method IDs
     # from the `cls` arg (no FindClass / classloader problem). This is how a
     # plugin-owned Kotlin class becomes callable from its NIF.
@@ -179,13 +191,19 @@ Notes:
   plugins it combined; the host words it itself by setting the key in
   `ios/Info.plist`. Any other key two plugins declare is a conflict (below).
 - iOS or Android can be omitted. iOS-only and Android-only plugins
-  are valid. The validator warns (does not error) when one is missing
-  so users discover the gap.
+  are valid. Nothing warns about a plugin with no `ios` or no
+  `android` section; `mix mob.validate_plugin` warns only about a
+  `ui_components` entry with one platform (tier 2).
 
 ## Tier 2 — visual plugin
 
-Adds new render-tree node types. Same shape as tier 1 plus a
-`:ui_components` section:
+Adds native view components. Same shape as tier 1 plus a
+`:ui_components` section. A native component is a `Mob.Component`
+module that a screen mounts with `Mob.UI.native_view/2` (usually through a
+helper the plugin exports); on each platform the view is looked up in
+`MobNativeViewRegistry` under the component module's name with `Elixir.`
+dropped and dots turned into underscores (`MobCharts.Chart` →
+`"MobCharts_Chart"`).
 
 ```elixir
 %{
@@ -195,32 +213,47 @@ Adds new render-tree node types. Same shape as tier 1 plus a
   description: "Line / bar / pie chart components",
 
   android: %{
-    gradle_deps: ["com.github.PhilJay:MPAndroidChart:v3.1.0"]
+    gradle_deps: ["com.github.PhilJay:MPAndroidChart:v3.1.0"],
+    # Holds the @Composable functions (in package io.mob.charts).
+    bridge_kt: "priv/native/android/MobCharts.kt"
   },
+
+  ios: %{swift_files: ["priv/native/ios/MobChartView.swift"]},
 
   ui_components: [
     %{
-      # PascalCase tag for the ~MOB sigil:  <Chart data={@series} />
+      # PascalCase tag. It is added to the ~MOB sigil's tag whitelist, but
+      # writing <Chart /> yields a %{type: :chart} node, not the native view:
+      # mount the component with Mob.UI.native_view/2.
       tag: "Chart",
 
-      # Snake-case atom for the render tree:  %{type: :chart, ...}
+      # Snake-case atom. Must be unique across the host's activated plugins.
       atom: :chart,
 
-      # Props the component accepts. Documentation + (eventually)
-      # compile-time validation. Optional today; required if you
-      # want `mix mob.routes` and similar tools to know the shape.
+      # Props the component accepts. Documentation only: nothing reads it.
       props: [:data, :type, :color, :width, :height],
 
       ios: %{
-        # SwiftUI View struct in priv/native/ios/. mob's renderer
-        # dispatches `case .chart:` → `MobChartView(node: node)`.
-        view_module: "MobChartView"
+        # Registry key (the Mob.Component module name, see above).
+        view_module: "MobCharts_Chart",
+        # SwiftUI struct the generated mob_register_plugins() instantiates
+        # as `MobChartView(props: props)`. Without it the view is not
+        # registered and the host has to register it itself. The generated
+        # registration drops the view's send closure (mob_dev#145), so a
+        # view registered this way can't send events through it; mob_markdown
+        # calls `mob_send_component_event` with `props["component_handle"]`
+        # instead.
+        swift_struct: "MobChartView"
       },
 
       android: %{
-        # @Composable function in priv/native/android/. mob's
-        # renderer dispatches `"chart" -> MobChart(node, m)`.
-        composable: "MobChart"
+        # Registry key.
+        composable: "MobCharts_Chart",
+        # Kotlin function the generated MobPluginBootstrap registers as
+        # `io.mob.charts.MobChart(props, send)`. A bare name is qualified
+        # with the package of android.bridge_class. Without `factory` the
+        # plugin's bridge register() or the host registers the view.
+        factory: "io.mob.charts.MobChart"
       }
     },
 
@@ -228,8 +261,8 @@ Adds new render-tree node types. Same shape as tier 1 plus a
       tag: "Sparkline",
       atom: :sparkline,
       props: [:data, :color],
-      ios: %{view_module: "MobSparklineView"},
-      android: %{composable: "MobSparkline"}
+      ios: %{view_module: "MobCharts_Sparkline", swift_struct: "MobSparklineView"},
+      android: %{composable: "MobCharts_Sparkline", factory: "io.mob.charts.MobSparkline"}
     }
   ]
 }
@@ -244,7 +277,7 @@ pain point.
 **Visual plugins are NOT hot-pushable.** Adding a new node type
 requires recompiling the native shell. The dev loop is "edit Elixir
 → rebuild app → reinstall," not "edit Elixir → `mix mob.push`."
-The manifest validator surfaces this distinction.
+`mix mob.plugins` shows this in its `HOT-PUSH` column.
 
 ## Tier 3 — multi-screen plugin
 
@@ -272,27 +305,30 @@ embedded in the host). Adds `:screens`, `:migrations`, `:assets`:
 
   # ── tier-3 additions ──
 
-  # Mob.Screen modules the plugin contributes. Host can push them
-  # via `Mob.UI.push_screen(MobIap.CatalogScreen)`. The plugin's
-  # README explains the intended navigation patterns.
+  # Mob.Screen modules the plugin contributes. At boot each is registered
+  # under its route atom, so the host can push it with
+  # `Mob.Socket.push_screen(socket, MobIap.CatalogScreen)` or
+  # `push_screen(socket, :"/iap/catalog")`. The plugin's README explains
+  # the intended navigation patterns.
   screens: [
     %{module: MobIap.CatalogScreen, default_route: "/iap/catalog"},
     %{module: MobIap.CartScreen, default_route: "/iap/cart"},
     %{module: MobIap.ConfirmationScreen, default_route: "/iap/confirm"}
   ],
 
-  # Ecto migrations the plugin ships. The repo_namespace prefixes
-  # table names so plugins from different vendors don't collide.
-  # Host app's migrator picks them up at boot.
+  # Ecto migrations the plugin ships. The native build copies them into the
+  # host's priv/repo/migrations, prefixing each file name with
+  # repo_namespace so files from different vendors don't collide; the host
+  # runs them with its own migrations.
   migrations: %{
     repo_namespace: "mob_iap_",
     migrations_dir: "priv/repo/migrations"
   },
 
-  # Asset bundles to merge into the host app's bundle.
+  # Asset bundles the native build copies into the app.
   # Fonts get registered automatically on iOS (UIAppFonts) and
-  # Android (assets/fonts/). Images are addressable from Mob.UI
-  # via "plugin://mob_iap/<filename>" path syntax.
+  # Android (res/font/). Images are addressable from Mob.UI
+  # via "plugin://mob_in_app_purchase/<filename>" path syntax.
   assets: %{
     fonts: ["priv/assets/iap-icons.ttf"],
     images: ["priv/assets/store-badge.png"]
@@ -318,8 +354,9 @@ React-Native problem of plugins silently grabbing routes.
 
 Tier 3 plus lifecycle hooks, settings, background workers, push
 notifications. The line between "plugin" and "embedded application"
-gets thin here — but as long as the plugin lives under the host's
-supervisor (no independent OTP app), it's still a plugin.
+gets thin here. A plugin may also be an OTP application with its own
+supervision tree; mob starts it at boot (see the
+[Writing a Plugin guide](guides/plugins.md#boot-order-and-configuration-on-device)).
 
 ```elixir
 %{
@@ -369,7 +406,9 @@ supervisor (no independent OTP app), it's still a plugin.
   notifications: %{
     # Push notification handler. The host's notification dispatcher
     # checks each plugin's handler in registration order; first
-    # match wins. `match` is either a function or a map prefix.
+    # match wins. `match` is a map (prefix-matched against the payload)
+    # or a {Module, :function, arity} predicate; anonymous functions are
+    # rejected because the handlers are written into a terms file.
     handlers: [
       %{
         match: %{type: "chat_message"},
@@ -380,7 +419,8 @@ supervisor (no independent OTP app), it's still a plugin.
 }
 ```
 
-`:settings.schema` typed entries get free runtime validation via
+`Mob.Plugins.put_setting/3` validates each write against the schema
+entry's `:type` (`:boolean`, `:string` or `:integer`) and stores it in
 `Mob.State`. The plugin reads its own settings with
 `Mob.Plugins.get_setting(:mob_chat_kit, :default_channel)`.
 
@@ -393,8 +433,8 @@ supervisor (no independent OTP app), it's still a plugin.
 > **custom fonts** — `assets.fonts` are build-bundled (iOS `.app` + `UIAppFonts`,
 > Android `res/font` uncompressed) and used via the `font:` prop, visually
 > confirmed on Android (a plugin-shipped serif font rendered distinct from the
-> system font). This also makes app-level `priv/fonts/` custom fonts (documented
-> above) actually work for the first time. Merged to masters; `mix mob.new_plugin`
+> system font). This also makes app-level `priv/fonts/` custom fonts (see
+> `MOB_FONTS.md`) actually work for the first time. Merged to masters; `mix mob.new_plugin`
 > scaffolds all five tiers (0–4), cross-plugin conflict detection + a runtime-
 > manifest auto-regen guard the multi-plugin case (see "Cross-plugin conflict
 > detection" below), and a second plugin migration is device-verified composing
@@ -403,92 +443,91 @@ supervisor (no independent OTP app), it's still a plugin.
 ## Code-generated plugins (spec version 2+)
 
 Some plugins need to derive their contributions from the *host app's*
-configuration at compile time, not declare them statically. The
+configuration at build time, not declare them statically. The
 canonical case is an Ash integration: define `N` Ash resources in
-the host app, and a `mob_ash` plugin generates `N × 3` screens (list,
-detail, form) plus any matching UI components — all baked into the
-build, not runtime.
+the host app, and the `mob_ash` plugin generates `N × 3` screen routes
+(list, detail, form).
 
 For these plugins the static `:screens` list isn't enough. Spec
 version 2 adds the `:screens_generator` field that returns the same
-shape at compile time:
+shape at build time:
 
 ```elixir
 %{
   name: :mob_ash,
-  mob_version: "~> 0.6",
+  mob_version: "~> 0.9",
   plugin_spec_version: 2,   # bumped — requires v2
   description: "Generate Mob screens from Ash resources",
 
   # Either static (tier 3) or generated (this section), not both.
-  # Generator is {Module, :function, args}; mob_dev calls it during
-  # the compile step and uses the returned list as if it had been
-  # declared statically.
-  screens_generator: {MobAsh.ScreenGenerator, :generate, []},
+  # Generator is {Module, :function, args}; mob_dev calls it when it
+  # builds the runtime plugin manifest (`mix mob.regen_plugin_manifest`,
+  # every `mix mob.deploy --native`) and uses the returned list as if it
+  # had been declared statically.
+  screens_generator: {MobAsh.Generator, :generate, []},
 
-  ui_components: [
-    %{tag: "AshForm",  atom: :ash_form,  props: [:resource, :action, :record]},
-    %{tag: "AshList",  atom: :ash_list,  props: [:resource, :filter, :sort]},
-    %{tag: "AshField", atom: :ash_field, props: [:attribute, :record]}
-  ],
-
-  ios: %{swift_files: ["priv/native/ios/MobAshForm.swift", ...]},
-  android: %{composable_files: [...]}
+  # The host config keys the generator may read (see below).
+  host_config_keys: [:ash_domains]
 }
 ```
 
 The generator function returns a list with the same shape as
-`:screens`:
+`:screens`. An entry may also carry `params:`, which navigation to its
+route passes to `mount/3`, so many routes can share one parameterized
+screen module:
 
 ```elixir
-defmodule MobAsh.ScreenGenerator do
+defmodule MobAsh.Generator do
   def generate do
-    # Read host app's Ash domain registration.
-    domains = MobDev.Plugin.host_config(:my_app, :ash_domains, [])
+    # The generator runs inside the host project's Mix context. apply/3,
+    # because mob_dev is not a runtime dependency of the plugin.
+    host_app = Mix.Project.config()[:app]
+    domains = apply(MobDev.Plugin, :host_config, [host_app, :ash_domains, []])
 
     for domain <- domains,
-        resource <- domain.resources(),
-        screen <- [:list, :detail, :form] do
-      module = generated_module_name(resource, screen)
-      route  = generated_route(resource, screen)
-
-      # Actually create the module at compile time via Module.create/3.
-      create_screen_module(module, resource, screen)
-
-      %{module: module, default_route: route}
+        resource <- Ash.Domain.Info.resources(domain),
+        {screen, suffix} <- [{MobAsh.ListScreen, ""}, {MobAsh.DetailScreen, "/detail"},
+                             {MobAsh.FormScreen, "/new"}] do
+      %{module: screen, default_route: route(resource) <> suffix,
+        params: %{resource: resource}}
     end
   end
 end
 ```
 
+The screen modules are ordinary modules of the plugin. A generator
+runs in the build, not on the device, so a module it creates with
+`Module.create/3` would not ship in the app.
+
 `MobDev.Plugin.host_config/3` is the explicit, audited API for
-generators to read the host's `config :my_app, ...` during compile.
-Calls outside this surface (e.g. reading `mob.exs` directly,
-introspecting other plugins) require `:host_config_keys` declared
-in the manifest so the audit can verify what the generator touches.
+generators to read the host's `config :my_app, ...` at build time.
+Every key it reads must be listed in the manifest's `:host_config_keys`;
+reading any other key fails the build. Reads that bypass
+`host_config/3` are not audited.
 
 ### Other generator fields
 
-Spec version 2 adds matching generator forms for any section that
-benefits from dynamic computation:
+Spec version 2 also accepts generator keys for other sections, but
+nothing runs them yet: mob_dev only classifies them (tier, hot-push):
 
-- `:nifs_generator` — useful when the NIF set depends on host config
+- `:nifs_generator` — meant for a NIF set that depends on host config
   (e.g., conditionally include a feature)
-- `:ui_components_generator` — for plugins that synthesize components
-  from a schema (form-builders, data-bound widgets)
+- `:ui_components_generator` — meant for plugins that synthesize
+  components from a schema (form-builders, data-bound widgets)
 
-A plugin can mix static and generator forms across different
-sections — static `:nifs` + generated `:screens` is fine.
+A plugin can mix static and generated sections — static `:nifs` +
+generated `:screens` is fine.
 
-### Why generators at compile time, not runtime
+### Why generators at build time, not runtime
 
 Mob plugins are statically merged for App Store / Play Store
 compatibility. Runtime plugin registration would require dynamic
-module loading which our build posture forbids. Compile-time
-generators produce real modules that ship in the binary the same as
-hand-written ones. Hot-push works for any pure-Elixir generated
-modules (same rule as static screens); native-touching generators
-require a rebuild.
+module loading which our build posture forbids. A generator's output
+is written into the runtime plugin manifest that ships with the app,
+and the modules it points at are compiled plugin code like any other.
+Hot-push works for the pure-Elixir screen modules (same rule as static
+screens); a changed route list needs `mix mob.regen_plugin_manifest`
+before the deploy.
 
 ### What a host app looks like
 
@@ -501,21 +540,20 @@ The Ash integration story for an end user:
 # mob.exs
 config :mob, :plugins, [:mob_ash]
 
-# my_app.ex (the host's Ash domain)
+# config/config.exs
 config :my_app, :ash_domains, [MyApp.Blog, MyApp.Auth]
 
-# That's it. Compile produces:
-#   MobAsh.Generated.Blog.Post.ListScreen
-#   MobAsh.Generated.Blog.Post.DetailScreen
-#   MobAsh.Generated.Blog.Post.FormScreen
-#   MobAsh.Generated.Auth.User.ListScreen
-#   ... etc, all baked into the build.
+# That's it. The build registers, per resource:
+#   /ash/post          MobAsh.ListScreen    (params: %{resource: MyApp.Blog.Post})
+#   /ash/post/detail   MobAsh.DetailScreen
+#   /ash/post/new      MobAsh.FormScreen
+#   ... etc, for every resource of every listed domain.
 ```
 
-Adding a resource to the Ash domain regenerates its screen set on
-next compile. Removing one removes the screens. The host's
-`App.navigation/1` can either wire them up by convention or pick a
-subset.
+Adding a resource to the Ash domain adds its routes on the next
+`mix mob.regen_plugin_manifest` (or native deploy). Removing one
+removes them. The host's `App.navigation/1` can either wire them up by
+convention or pick a subset.
 
 ### The contract is generic — Ash is one example
 
@@ -532,12 +570,7 @@ without Ash as a dependency:
   description: "Generate Mob screens from Ecto schemas",
 
   screens_generator: {MobEcto.ScreenGenerator, :generate, []},
-
-  ui_components: [
-    %{tag: "EctoForm",  atom: :ecto_form,  props: [:schema, :changeset]},
-    %{tag: "EctoList",  atom: :ecto_list,  props: [:schema, :query]},
-    %{tag: "EctoField", atom: :ecto_field, props: [:field, :record]}
-  ]
+  host_config_keys: [:ecto_schemas]
 }
 ```
 
@@ -545,7 +578,7 @@ The host registers its schemas the same way Ash domains are
 registered:
 
 ```elixir
-# my_app.ex
+# config/config.exs
 config :my_app, :ecto_schemas, [MyApp.Blog.Post, MyApp.Auth.User]
 ```
 
@@ -554,14 +587,12 @@ And the generator iterates schemas instead of resources:
 ```elixir
 defmodule MobEcto.ScreenGenerator do
   def generate do
-    schemas = MobDev.Plugin.host_config(:my_app, :ecto_schemas, [])
+    host_app = Mix.Project.config()[:app]
+    schemas = apply(MobDev.Plugin, :host_config, [host_app, :ecto_schemas, []])
 
     for schema <- schemas,
-        screen <- [:list, :detail, :form] do
-      module = generated_module_name(schema, screen)
-      route  = generated_route(schema, screen)
-      create_screen_module(module, schema, screen)
-      %{module: module, default_route: route}
+        {screen, suffix} <- [{MobEcto.ListScreen, ""}, {MobEcto.FormScreen, "/edit"}] do
+      %{module: screen, default_route: route(schema) <> suffix, params: %{schema: schema}}
     end
   end
 end
@@ -653,36 +684,42 @@ config :mob, :plugins, [
 ]
 ```
 
-Now mob_dev's compile step merges contributions. If `mob_bluetooth`
-declares `BLUETOOTH_CONNECT` + `BLUETOOTH_SCAN`, those permissions
-get added to `AndroidManifest.xml` only after the plugin is in this
-list. mob_dev prints the diff at compile time so you see exactly
-what's being added.
+Now the next native build (`mix mob.deploy --native`) merges its
+contributions. If `mob_bluetooth` declares `BLUETOOTH_CONNECT` +
+`BLUETOOTH_SCAN`, those permissions get added to `AndroidManifest.xml`
+(inside a block the build marks and regenerates) only after the plugin
+is in this list.
 
-If you've added a plugin to `deps` but not to `config :mob,
-:plugins`, the next compile prints:
+If a dependency that declares `nifs:` is in `deps` but not in
+`config :mob, :plugins`, `mix mob.deploy --native` and `mix mob.doctor`
+warn and print the `config` line that activates it:
 
 ```
-[mob] :mob_bluetooth is installed but not activated. Add it to
-      `config :mob, :plugins` in mob.exs to enable its contributions
-      (NIFs, permissions, native code).
+  ⚠  installed plugins with NIFs are not activated:
+      mob_bluetooth is in your deps and ships a NIF, but is not activated — its native code is not built in, so its NIF calls fail with :nif_not_loaded
+      To activate, set in mob.exs:  config :mob, :plugins, [:mob_haptic_extras, :mob_bluetooth]
+      then run `mix mob.deploy --native`.
 ```
 
 ### Step 3 — trust (`mix mob.plugin.trust`)
 
 The build refuses an activated plugin unless its signature verifies
 against a fingerprint in `config :mob, :trusted_plugins` in `mob.exs`.
-Apps generated by `mix mob.new` already trust the first-party plugins'
-signing key, so an official plugin needs only steps 1 and 2. For any
-other plugin, trust its key once:
+Trust is recorded per plugin name. Apps generated by `mix mob.new` list
+the first-party release key for the first-party plugins in that map
+(`mob_camera`, `mob_location`, `mob_bluetooth`, …), so those need only
+steps 1 and 2. For any plugin not in the map, first-party or not, trust
+its key once:
 
 ```bash
 mix mob.plugin.trust mob_haptic_extras
 ```
 
-The task shows the plugin's fingerprint and declared capabilities (iOS
-frameworks, Android permissions and Gradle dependencies, plist keys),
-asks `y/N`, and records the fingerprint in `mob.exs`. Later releases
+The task verifies the plugin's signature first (it refuses an unsigned
+or tampered plugin without touching `mob.exs`), then shows its
+fingerprint and declared capabilities (iOS frameworks, Android
+permissions and Gradle dependencies, plist keys), asks `y/N`, and
+records the fingerprint in `mob.exs`. Later releases
 signed by the same key pass; a release signed by a different key is
 refused until you trust it again. An unsigned plugin you're developing
 goes in `config :mob, :acknowledge_unsafe_plugins` instead, and every
@@ -703,9 +740,9 @@ Top-level required:
 
 - `:name` — atom matching the package name. Convention: `mob_` prefix.
 - `:mob_version` — string, semver requirement (`"~> 0.6"`).
-- `:plugin_spec_version` — integer. Current: `1`. Bumped when this
-  schema makes breaking changes; old plugins keep working against
-  old spec versions.
+- `:plugin_spec_version` — integer, `1` or `2` (spec 2 adds the
+  generator keys below). Bumped when this schema makes breaking
+  changes; old plugins keep working against old spec versions.
 
 Top-level optional:
 
@@ -739,31 +776,47 @@ Top-level optional:
 
 Capability sections (any combination):
 
-- `:nifs` — list of NIF declarations. See tier 1 example.
+- `:nifs` — list of NIF declarations (`:module`, `:native_dir`, `:lang`,
+  `:platform`; `lang: :cpp_archive` adds `:sources`, `:nm_symbol` and
+  more). See tier 1 example.
+- `:permissions` — list of `%{capability: atom, ios: %{handler: "symbol"}}`
+  maps that add a capability to `Mob.Permissions.request/2`. The iOS
+  handler is the C symbol the plugin's NIF registers; on Android the
+  plugin's bridge class implements `MobPermissionProvider`. Android
+  permission strings go in `android.permissions`, not here.
 - `:android` — map of Android-specific contributions:
   - `:gradle_deps` (list of strings)
   - `:permissions` (list of strings — opt-in via activation)
   - `:bridge_kt` (path to Kotlin file)
-  - `:jni_source` (path to C/Zig file)
-  - `:min_sdk` (integer, optional override)
+  - `:bridge_class` (fully-qualified Kotlin class whose `register()` the
+    generated `MobPluginBootstrap` calls)
+  - `:jni_source` (path to a C file)
+  - `:manifest_application_snippets` (list of XML strings spliced into the
+    app manifest's `<application>`, e.g. an `<activity>`)
+  - `:res_files` (list of paths with a `res` segment, copied into the
+    app's `res/` tree)
 - `:ios` — map of iOS-specific contributions:
   - `:swift_files` (list of paths)
   - `:plist_keys` (map — opt-in via activation)
   - `:frameworks` (list of strings)
-  - `:min_version` (string, optional override)
 
 Visual sections:
 
-- `:ui_components` — list of component maps. Each entry:
-  - `:tag` (PascalCase string for the sigil)
-  - `:atom` (snake_case atom for the render tree)
-  - `:props` (list of atom keys, optional)
-  - `:ios` (map: `:view_module` SwiftUI struct name)
-  - `:android` (map: `:composable` function name)
+- `:ui_components` — list of component maps. Each entry has a `:tag`
+  (PascalCase string for the sigil), an `:atom` (snake_case) and either
+  native backing or `expand:`, not both:
+  - `:props` (list of atom keys, optional; documentation only)
+  - `:ios` (map: `:view_module` registry key, `:swift_struct` SwiftUI
+    struct the generated bootstrap registers)
+  - `:android` (map: `:composable` registry key, `:factory` Kotlin
+    function the generated bootstrap registers)
+  - `:expand` (`{Module, :function}` — a pure-Elixir composite, see
+    `Mob.Composite`)
 
 Multi-screen sections:
 
-- `:screens` — list of `%{module, default_route}` maps
+- `:screens` — list of `%{module, default_route}` maps (optional
+  `params:` map, passed to `mount/3` when navigating by route)
 - `:migrations` — `%{repo_namespace, migrations_dir}` map
 - `:assets` — `%{fonts, images}` map
 - `:default_font` — optional `%{family, file}` map; `file` must be one of
@@ -776,6 +829,13 @@ Sub-app sections:
 - `:lifecycle` — `%{on_start, supervised, on_resume, on_background}` map
 - `:settings` — `%{schema, editor_screen}` map
 - `:notifications` — `%{handlers}` map
+
+Spec version 2:
+
+- `:screens_generator` — `{Module, :function, args}` returning `:screens`
+  entries; see "Code-generated plugins"
+- `:host_config_keys` — the host config keys a generator may read
+- `:nifs_generator`, `:ui_components_generator` — accepted, not run yet
 
 Setup section (tier 3+):
 
@@ -794,11 +854,19 @@ declare one in, and adding a manifest moves it into this model):
 
 `mix mob.validate_plugin` (run from a plugin project) checks:
 
-- Required top-level fields present
+- Required top-level fields present, and every section's shape
 - `mob_version` is a valid version requirement
-- Every path in the manifest exists on disk
-- Files declared as `bridge_kt` / `jni_source` / `swift_files` /
-  `view_module` / `composable` exist and parse
+- The source paths the manifest names exist: `nifs.native_dir`,
+  `android.bridge_kt`, `android.jni_source`, `android.res_files`,
+  `ios.swift_files`
+- `nifs` `:module` is a C token (`[a-z][a-z0-9_]*`) and not the name of
+  a core NIF
+- `ui_components.ios.swift_struct` is a Swift identifier and
+  `ui_components.android.factory` a Kotlin identifier or dotted path
+- Every `import` in the plugin's Swift files is a framework the host
+  always links or one listed in `ios.frameworks`, and every
+  `<uses-permission>` in the plugin's XML under `priv/native/android/`
+  is listed in `android.permissions`
 - `ui_components` entries with only one platform (warning, not error)
 - `permissions` and `plist_keys` declared (warning + manual review
   recommended before publishing)
@@ -807,13 +875,20 @@ declare one in, and adding a manifest moves it into this model):
   exports `run/1`. A manifest without `selftest` is a warning (an error
   in a later mob_dev)
 
-Compile-time validation (run by mob_dev when activating plugins):
+It does not check the signature.
 
-- Plugin's `mob_version` requirement satisfied by the installed mob
-- All plugins in `config :mob, :plugins` are present in `deps`
-- **Cross-plugin conflict detection** (see below)
+Build-time validation (every native build, `mix mob.deploy --native`
+and `mix mob.release`, over the activated plugins):
 
-Both stages fail loud — never silent.
+- The signature and trust gate (see `MOB_PLUGIN_SECURITY.md`)
+- The Swift `import` and `<uses-permission>` checks above
+- **Cross-plugin conflict detection** (see below), which
+  `mix mob.plugins` also runs
+
+The host build does not check `mob_version`, and an activated name with
+no matching dependency is skipped.
+
+Both stages fail loud on an error.
 
 ### Self-test
 
@@ -880,15 +955,19 @@ when two plugins clash on any of:
 | Screen route | `screens.default_route` |
 | Component atom | `ui_components.atom` |
 | iOS native view key | `ui_components.ios.view_module` |
-| Android native view key | `ui_components.android.composable` |
+| Android native view key | `ui_components.android.composable` (or `android.view_module`; for a `factory` without either, `ios.view_module`) |
 | Migration namespace | `migrations.repo_namespace` |
 | NIF module | `nifs.module` |
+| `cpp_archive` init symbol | `nifs.nm_symbol` |
 | iOS Swift source basename | `ios.swift_files` |
 | Android JNI source basename | `android.jni_source` |
 | Android bridge class | `android.bridge_class` |
+| AndroidManifest component | `android:name` in `android.manifest_application_snippets` |
+| Android resource destination | `android.res_files` |
 | iOS Info.plist key | `ios.plist_keys` |
 | Supervised worker | `lifecycle.supervised` |
 | Notification match | `notifications.handlers[].match` |
+| Default font | `default_font` (two plugins declaring one at all) |
 
 A clash on any of these is a build error naming the resource, the value, and how
 many plugins declared it. Resources that are *inherently* safe — settings (keyed
@@ -927,16 +1006,21 @@ at boot. It is **derived state, not hand-maintained** — `mix mob.deploy --nati
 regenerates it from the activated plugins' current manifests on every build (you
 can also run `mix mob.regen_plugin_manifest` directly, or `--check` it in CI).
 Because it regenerates unconditionally, changing a plugin's tier-3/4 sections
-can't ship a stale manifest. Tier-0/1/2 plugins contribute nothing to it.
+can't ship a stale manifest. Every activated plugin with a manifest also adds its
+name (mob starts that OTP application at boot), its NIF module names (loaded at
+boot) and any `expand:` composites; a plain `mix mob.deploy` does not regenerate
+the file, so run `mix mob.regen_plugin_manifest` first when only BEAMs ship.
 
 ## Versioning and forward compatibility
 
 `:plugin_spec_version` is the escape hatch for evolving the schema
 without breaking existing plugins.
 
-- Today: spec version 1. All examples above target spec 1.
+- Today: spec versions 1 and 2. Spec 2 adds the generator keys
+  ("Code-generated plugins"); the other examples target spec 1.
 - If the schema needs a breaking change (e.g., renaming `:ui_components`
-  to `:components`), bump to spec 2 and have mob_dev support both.
+  to `:components`), bump to the next spec version and have mob_dev
+  support both.
 - Plugins declare which spec they target; mob_dev validates against
   that spec; old plugins keep compiling unchanged.
 
@@ -1043,9 +1127,11 @@ supported — the tag form is ergonomics on top. Worked example:
 device-verified). The original deferral ("no core churn in Phase 1,
 design against a concrete consumer") resolved when both conditions
 flipped — see decisions/2026-06-11-composite-expansion-pass.md.
-Known wart: the `~MOB` sigil warns once per call site for tags outside
-its compile-time whitelist; composite tags compile fine through the
-PascalCase→snake_case fallback. Follow-up: app-extendable tag list.
+The `~MOB` sigil warns once per call site for tags outside its
+compile-time whitelist; composite tags compile fine through the
+PascalCase→snake_case fallback. The whitelist is extendable: a plugin's
+manifest `tags:` (and its `ui_components` tags), or the app's
+`config :mob, :extra_tags`.
 
 ### 2. Generator vs. dependency — distribution model
 
@@ -1072,8 +1158,10 @@ capability-bearing, or centrally-maintained components. The
 **generator lane** — `mix mob.gen.component`, Igniter-based, emitting
 owned-source presentational components — is a separate tool tracked
 with the Igniter build-migration work, **not** part of the plugin
-epic. The two can coexist. For Mishka specifically, the faithful port
-is the generator lane.
+epic, and does not exist yet. The two can coexist. Mishka itself
+shipped in the plugin lane: `mob_mishka` is a Hex plugin whose
+composites register with `Mob.Composite` at boot and whose tags ride
+its manifest's `tags:`.
 
 ## Future: full-language plugins
 

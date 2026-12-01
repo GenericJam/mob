@@ -41,10 +41,10 @@ own OTP application, which mob starts at boot.
 **Native plugins** integrate with the app's native build. Anything in this
 list makes a plugin native:
 
-- NIFs in C, Zig or Objective-C, statically linked into the app on both
-  platforms;
-- native UI components (a SwiftUI view and a Compose function behind a
-  `<MyView>` tag);
+- NIFs statically linked into the app: C on both platforms, Zig on
+  Android, Objective-C on iOS;
+- native UI components (a `Mob.Component` mounted with
+  `Mob.UI.native_view/2`, backed by a SwiftUI view and a Compose function);
 - Kotlin and Swift bridge code, JNI and Objective-C glue;
 - iOS frameworks, Gradle dependencies, Android permissions, Info.plist keys;
 - `host_requirements`: manual steps such as an `AndroidManifest.xml`
@@ -82,7 +82,7 @@ sections present:
 | 0 | Helper module, no manifest | BEAM-only |
 | 1 | C NIF + Erlang stub + Elixir wrapper | Native |
 | 2 | Native UI component (Kotlin + Swift + `Mob.Component`) | Native (an `expand:` composite is tier 2 but BEAM-only) |
-| 3 | Two screens + an Ecto migration | BEAM-only (fonts and images in `assets:` are copied by the native build) |
+| 3 | Two screens + an Ecto migration | BEAM-only (the native build copies `migrations` and the fonts and images in `assets:` into the app) |
 | 4 | Lifecycle hooks + supervised worker + settings + notification handler | BEAM-only |
 
 The tier is the highest section present, not what it costs. A plugin with
@@ -109,6 +109,7 @@ plugins/my_hooks/
   lib/my_hooks/worker.ex             # supervised GenServer
   lib/my_hooks/notifications.ex      # notification handler
   lib/my_hooks/settings_screen.ex    # settings editor screen
+  lib/my_hooks/self_test.ex          # on-device self-test (Mob.Plugin.SelfTest)
   priv/mob_plugin.exs                # the manifest
   test/test_helper.exs
   test/my_hooks_test.exs             # structural checks of the manifest
@@ -204,8 +205,9 @@ mix deps.get
 mix test
 ```
 
-The generated tests check that the manifest evaluates and that every module
-it names loads. Put the plugin's logic in plain functions and test them here;
+The generated tests check that the manifest evaluates with the required
+keys, and that its NIF stubs and screen modules load. Put the plugin's
+logic in plain functions and test them here;
 the device is for wiring.
 
 ### 5. Validate
@@ -220,9 +222,10 @@ mix mob.validate_plugin
 ✓ manifest valid
 ```
 
-It checks the required fields, that every path the manifest names exists,
-and that the installed `:mob` satisfies `mob_version`. It exits non-zero on
-any error.
+It checks each section's shape, that the source paths the manifest names
+exist, that Swift imports and Android `<uses-permission>` entries are
+declared, and that the installed `:mob` satisfies `mob_version`. It exits
+non-zero on any error. It doesn't check the signature.
 
 ### 6. Sign
 
@@ -243,7 +246,7 @@ mix mob.plugin.keygen
 
 The private key never leaves your machine (and CI's secret store; see
 [Publish](#9-publish-to-hex)). Commit `priv/mob_plugin.pub`. The fingerprint
-is the public key, so it stays the same when you re-sign.
+is a hash of the public key, so it stays the same when you re-sign.
 
 To test the plugin in a host app, sign it locally:
 
@@ -254,9 +257,11 @@ mix mob.plugin.sign && mix mob.validate_plugin
 This writes `priv/mob_plugin.sig`, a v2 envelope: an Ed25519 signature over
 the SHA-256 of every file the native build reads from the plugin (the
 manifest, NIF sources and every other file in their directories, Kotlin and
-Swift files, migrations, fonts, images). The host checks those hashes before
-it evaluates the manifest, so a tampered manifest is never run, and it
-refuses a signature that leaves out any build input. Re-sign after changing
+Swift files, migrations, fonts, images). mob_dev checks those hashes before
+it evaluates the manifest, so its build never runs a tampered manifest, and
+it refuses a signature that leaves out any build input. (mob's `~MOB` sigil
+still reads every installed dependency's `priv/mob_plugin.exs` unverified at
+compile time, for its `tags`.) Re-sign after changing
 any of them. Elixir code under `lib/` is not a build input and is not
 covered; Hex's package checksum and `mix.lock` pin it.
 
@@ -416,8 +421,9 @@ mix mob.new_plugin my_math --tier 1
 plugins/my_math/
   mix.exs
   lib/my_math.ex                     # Elixir wrapper (defdelegate)
+  lib/my_math/self_test.ex           # on-device self-test (Mob.Plugin.SelfTest)
   src/my_math_nif.erl                # Erlang NIF stub, tolerant on_load
-  priv/mob_plugin.exs                # manifest with :nifs
+  priv/mob_plugin.exs                # manifest with :nifs and :selftest
   priv/native/jni/my_math_nif.c      # the C NIF
   test/test_helper.exs
   test/my_math_test.exs
@@ -425,7 +431,10 @@ plugins/my_math/
 ```
 
 For a native UI component use `--tier 2` (a `Mob.Component`, a Kotlin
-Composable and a Swift view).
+Composable and a Swift view). Its manifest has no `ios.swift_struct` or
+`android.factory`, so nothing registers the views until you add them (see
+the tier-2 section of [`MOB_PLUGINS.md`](MOB_PLUGINS.md)) or register them
+in the host as the scaffold's next steps describe.
 
 ### 2. The manifest
 
@@ -438,7 +447,8 @@ nifs: [
 `:module` is the NIF's Erlang module name and a C token, not an Elixir
 module: `ERL_NIF_INIT` uses it as the registered module name and as the
 prefix of the static init symbol (`my_math_nif_nif_init`). `:lang` selects
-`:c` (the default), `:zig` or `:objc`. Permissions, Gradle dependencies,
+`:c` (the default, both platforms), `:zig` (Android only) or `:objc` (iOS
+only); `platform: :ios | :android` limits an entry to one platform. Permissions, Gradle dependencies,
 iOS frameworks, Info.plist keys, Kotlin/Swift bridges and
 `host_requirements` all go in the same manifest; see
 [`MOB_PLUGINS.md`](MOB_PLUGINS.md).
@@ -496,11 +506,12 @@ As for a BEAM-only plugin, with two differences:
   Elixir around it: argument handling, parsing of what the NIF returns.
 - **Signing** covers the C source and every other file in `native_dir`, so
   re-run `mix mob.plugin.sign` after every native change. With a stale
-  signature, `mix mob.plugins` prints `skipping my_math: invalid_signature`
-  (and lists the plugin as having no manifest), and a native build stops:
+  signature, `mix mob.plugins` shows the plugin as `tier ?` with
+  `— signature is invalid (its files changed since signing, or were
+  tampered with)` and a `fix:` line, and a native build stops:
 
   ```
-  ** (Mix) plugin signature check failed — refusing to build (see MOB_PLUGIN_SECURITY.md, Phase 2):
+  ** (Mix) plugin signature check failed — refusing to build (see Phase 2 of https://github.com/GenericJam/mob/blob/master/MOB_PLUGIN_SECURITY.md):
 
     - signature for plugin :my_math is invalid — this can indicate
       tampering with the plugin's manifest or source files.
@@ -682,8 +693,9 @@ template:
 The shipped first-party packages are full-size references. BEAM-only:
 `mob_deliver` (OTP application, lifecycle and router hooks) and `mob_ash`
 (spec-v2 `screens_generator` against host config). Native: `mob_camera`
-(Objective-C + Zig + Kotlin + permission registry), `mob_scanner` (depends on
-`mob_camera`; an Activity host requirement), `mob_nfc`, `mob_wake`, and
+(Objective-C + Zig + Kotlin + permission registry), `mob_scanner` (its
+`host_requirements` say to activate `mob_camera` alongside it; its Activity
+is spliced in with `android.manifest_application_snippets`), `mob_nfc`, `mob_wake`, and
 `mob_notify` (`host_requirements`). `mob_themes` is a style package. See the
 [First-Party Packages catalog](packages.md).
 
@@ -731,9 +743,9 @@ Run each check and read its output; an exit code alone proves nothing.
   plugins. Prefix them with the plugin name.
 - **Re-sign after changing any build input** (manifest, native sources,
   Kotlin/Swift, migrations, assets). Changes under `lib/` don't need it. A
-  stale signature shows as `skipping <name>: invalid_signature` in
-  `mix mob.plugins`, which then lists the plugin as `tier 0 … no manifest`;
-  that line means "re-sign", not "the manifest is gone".
+  stale signature shows in `mix mob.plugins` as `tier ?` with `— signature
+  is invalid`; for your own checkout that means "re-sign", not "the plugin
+  was tampered with".
 - **Never commit `priv/mob_plugin.sig` or a private key, and never sign a
   release by hand.** The release workflow signs what it publishes. Commit
   `priv/mob_plugin.pub` only.
