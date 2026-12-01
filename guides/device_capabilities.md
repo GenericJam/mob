@@ -141,7 +141,7 @@ end
 
 ## Camera
 
-`MobCamera` ships in the `mob_camera` plugin (which also registers the `:camera` permission) — add the dep, activate it in `mob.exs` and trust it (see the top of this page). Requires `:camera` permission (and `:microphone` for video).
+`MobCamera` ships in the `mob_camera` plugin (which also registers the `:camera` permission) — add the dep and activate it in `mob.exs`, plus trust it in an app generated before mob_new 0.6.24 (see the top of this page). Requires `:camera` permission (and `:microphone` for video).
 
 ```elixir
 # Capture a photo
