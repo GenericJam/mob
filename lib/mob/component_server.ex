@@ -34,7 +34,7 @@ defmodule Mob.ComponentServer do
   def update(pid, props), do: GenServer.cast(pid, {:update, props})
 
   @doc "Deliver a native event to the component (called from the NIF callback path)."
-  @spec dispatch(pid(), String.t(), map()) :: :ok
+  @spec dispatch(pid(), term(), map()) :: :ok
   def dispatch(pid, event, payload), do: GenServer.cast(pid, {:event, event, payload})
 
   # ── GenServer ──────────────────────────────────────────────────────────────
