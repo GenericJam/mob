@@ -7,7 +7,7 @@ Every generated Mob app ships with two persistence layers ready to use. They ser
 | Backed by | `:dets` (OTP stdlib) | SQLite3 via `ecto_sqlite3` |
 | Best for | App preferences, UI state | User records, structured data |
 | API | `get/put/delete` | Schemas, queries, migrations |
-| Setup | None — auto-started | `mix ecto.migrate` |
+| Setup | None — auto-started | Migrations in `priv/repo/migrations`, run at app start |
 | Capacity | O(dozens) of keys | Millions of rows |
 
 ## Mob.State — app preferences
@@ -84,9 +84,9 @@ defmodule MyApp.Repo.Migrations.CreateNotes do
 end
 ```
 
-```bash
-mix ecto.migrate
-```
+The generated `on_start/0` runs pending migrations every time the app starts,
+so the next deploy applies the new one on the device. `mix ecto.migrate` on
+your machine migrates only a local development database.
 
 ### Querying from a screen
 
@@ -118,15 +118,27 @@ For a full reference see the [ecto_sqlite3 documentation](https://hexdocs.pm/ect
 
 ## Running migrations on-device
 
-The generated `on_start/0` starts the Repo but does not auto-run migrations. For most apps, running `mix ecto.migrate` in dev is sufficient — ship a database schema that matches what the app expects. If your app needs to migrate an existing on-device database (e.g. after an app store update), add a migration step before the Repo starts:
+The generated `on_start/0` starts the Repo and then runs every pending
+migration before the first screen mounts, so an on-device database is brought
+up to date after each deploy or app store update:
 
 ```elixir
 def on_start do
-  Application.ensure_all_started(:ecto_sqlite3)
+  {:ok, _} = Application.ensure_all_started(:ecto_sqlite3)
   {:ok, _} = MyApp.Repo.start_link()
-  Ecto.Migrator.with_repo(MyApp.Repo, &Ecto.Migrator.run(&1, :up, all: true))
+  Ecto.Migrator.with_repo(MyApp.Repo, fn repo ->
+    Ecto.Migrator.run(repo, migrations_dir(), :up, all: true)
+  end)
   Mob.Screen.start_root(MyApp.HomeScreen)
+end
+
+defp migrations_dir do
+  case System.get_env("MOB_BEAMS_DIR") do
+    nil -> Application.app_dir(:my_app, "priv/repo/migrations")
+    beams_dir -> Path.join([beams_dir, "priv", "repo", "migrations"])
+  end
 end
 ```
 
-The migration modules are compiled into your app's `.beam` files and copied to the device by the build scripts, so `Ecto.Migrator` finds them at the correct path via `:code.priv_dir/1`.
+The build copies the project's `priv/` next to the app's `.beam` files on the
+device; `MOB_BEAMS_DIR`, set by the native launcher, points there.

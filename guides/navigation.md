@@ -234,7 +234,7 @@ than popping that stack to its root (MOB-117).
 ## Navigation animations
 
 The framework automatically picks the right animation based on the navigation action:
-- **Push** — slide in from right (iOS) / slide up (Android)
+- **Push** — slide in from the right, over the outgoing screen (both platforms)
 - **Pop** — reverse slide
 - **Reset** — cross-fade (no directional animation, no back history)
 - **Tab switch** — none by default; `switch_tab/3` can request push, pop, or reset

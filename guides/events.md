@@ -26,6 +26,11 @@ new shape one at a time.
 
 ## Quick reference
 
+The snippets below write widgets as calls (`button("Save", on_tap: ...)`) to
+keep the props readable; there are no such functions. In a screen, the same
+props go on `~MOB` tags (`<Button text="Save" on_tap={{self(), :save}} />`) or
+node maps (see [Components](components.md)).
+
 ### Taps and text input
 
 ```elixir
@@ -203,7 +208,7 @@ text ends up in `value` correctly. Only opt in when partial input matters.
 ### Device lifecycle
 
 ```elixir
-# Subscribe in mount/2 (or anywhere — process is monitored, auto-cleaned):
+# Subscribe in mount/3 (or anywhere — process is monitored, auto-cleaned):
 Mob.Device.subscribe()                  # default: :app, :display, :audio, :memory
 Mob.Device.subscribe(:all)              # all categories
 Mob.Device.subscribe([:thermal, :power])
@@ -329,8 +334,6 @@ end
 defp handle_canonical(%Address{widget: :button, id: :save}, :tap, _, socket) do ...
 defp handle_canonical(%Address{widget: :scroll, id: list_id},
                        :scroll, %{y: y, phase: :ended}, socket) do ...
-defp handle_canonical(%Address{widget: :list, id: list_id, instance: index},
-                       :select, _, socket) do ...
 ```
 
 The address gives you `screen`, `component_path`, `widget`, `id`, `instance`,
@@ -455,10 +458,11 @@ the hood. The visible API has not changed: continue to write
 or stateful components, the legacy shapes keep working — both arrive at
 the same handler.
 
-When/if `Mob.List` is migrated to a stateful component, its row-tap shape
-(`{:tap, {:list, id, :select, idx}}`) will change to a canonical envelope
-emitted from the list's pid. The bridge already handles this conversion
-transparently for screens that opt in.
+When/if `Mob.List` is migrated to a stateful component, its row selection
+(`{:select, id, index}` in `handle_info/2`) will change to a canonical
+envelope emitted from the list's pid. The bridge converts the raw row tap
+(`{:tap, {:list, id, :select, index}}`), but `Mob.Screen.Server` hands the
+screen the simpler `{:select, id, index}`, which the bridge passes through.
 
 ## Common patterns
 

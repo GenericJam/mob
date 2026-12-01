@@ -4,6 +4,12 @@ How events flow from widgets, gestures, and lifecycle observers back to your
 Elixir code. This document is the contract: native producers conform to it,
 renderers map onto it, and user code reads it.
 
+Status: the envelope, `Mob.Event.Address`, `Mob.Event.emit/5` and
+`dispatch/4`, `Mob.Event.Component` and `Mob.Event.Bridge` exist. Native input
+does not use them yet: it reaches the pid in the handler tuple as the legacy
+shapes (`{:tap, tag}`, `{:change, tag, value}`, ...), and `target:` routing is
+not wired into the renderer. See [Events](events.md) for what arrives today.
+
 ## TL;DR
 
 - One canonical envelope: `{:mob_event, %Mob.Event.Address{}, event, payload}`
@@ -243,13 +249,13 @@ The current emitters and the migration:
 | `register_tap({pid, tag})` → `{:tap, tag}` | `{:mob_event, addr, :tap, _}` | Bridged: existing `{:tap, tag}` still arrives at screen for backward compat; new addr-based delivery added alongside |
 | `register_change` → `{:change, tag, value}` | `{:mob_event, addr, :change, value}` | Bridged identically |
 | `Mob.List` → `{:tap, {:list, id, :select, index}}` re-emitted as `{:select, id, index}` | `Mob.List` becomes a stateful `Mob.Event.Component`; emits `{:mob_event, addr, :row_selected, _}` to its parent | Breaking — but mechanical. Migrate one screen at a time. |
-| Future: `on_long_press`, `on_swipe`, `on_double_tap` | Native-side, register through unified emitter | New — born under new scheme |
+| `on_long_press`, `on_double_tap`, `on_swipe*` → `{:long_press, tag}`, `{:double_tap, tag}`, `{:swipe, tag, direction}`, `{:swipe_left, tag}`, ... | Unified emitter | Shipped on both platforms with the legacy shapes |
 
 ## Test ergonomics
 
 ```elixir
 # Send a synthetic event without going through native:
-Mob.Event.Test.send(addr, :tap, nil)
+Mob.Event.send_test(self(), MyScreen, :button, :save, :tap, nil)
 
 # Match a delivered event in test process inbox:
 assert_receive {:mob_event, %Address{widget: :button, id: :save}, :tap, _}
@@ -259,17 +265,17 @@ assert_receive {:mob_event, %Address{widget: :button, id: :save}, :tap, _}
 
 ```elixir
 # Subscribe to ALL events for debugging:
-Mob.Event.trace(:all)
+Mob.Event.Trace.subscribe()
 
 # Or filter:
-Mob.Event.trace(fn addr -> addr.widget == :list end)
+Mob.Event.Trace.subscribe(fn addr -> addr.widget == :list end)
 
-# Returns a stream of events; useful in IEx during development.
+# Events arrive as {:mob_trace, addr, event, payload}; useful in IEx during development.
 ```
 
 ## What this document doesn't cover
 
-- High-frequency events (scroll, drag, pinch) — see PLAN.md Batch 5; needs
-  throttling design before specifying envelope changes.
-- Multi-stage events (drag-and-drop sessions, IME composition) — see PLAN.md
-  Batch 6; likely needs its own envelope variant for session tracking.
+- High-frequency events (scroll, drag, pinch, rotate, pointer move) and IME
+  composition — see [Events](events.md) for their throttling and payloads.
+- Drag-and-drop sessions — deferred (PLAN.md Batch 6); likely needs its own
+  envelope variant for session tracking.
