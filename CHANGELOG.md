@@ -10,7 +10,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
-## [0.9.36] - 2026-11-30
+## [0.9.36] - 2026-12-01
 
 ### Fixed
 - **iOS: `Documents/beam_stdout.log` can no longer fill the phone.** It
