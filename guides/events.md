@@ -27,7 +27,7 @@ new shape one at a time.
 ## Quick reference
 
 The snippets below write widgets as calls (`button("Save", on_tap: ...)`) to
-keep the props readable; there are no such functions. In a screen, the same
+keep the props readable; apart from `Mob.UI.image/1`, no such functions exist. In a screen, the same
 props go on `~MOB` tags (`<Button text="Save" on_tap={{self(), :save}} />`) or
 node maps (see [Components](components.md)).
 

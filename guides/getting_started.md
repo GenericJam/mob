@@ -15,7 +15,7 @@ Mob runs on iOS and Android. Pick your target — you don't need both.
 
 - macOS
 - Xcode 26 or later (`xcode-select --install` for command-line tools)
-- Elixir 1.19 or later on Erlang/OTP 26 or later (OTP 29 matches the on-device runtime), with Hex: `mix local.hex`
+- Elixir 1.19 or later with Hex (`mix local.hex`). Erlang/OTP 29 with Elixir 1.20 matches the on-device runtime; `mix mob.doctor` fails below OTP 26.
 - Zig 0.17.0 exactly: `mise install zig@0.17.0`
 - `mob_new` installed: `mix archive.install hex mob_new`
 
@@ -138,7 +138,7 @@ re-run `mix mob.provision` then deploy again.
 
 ### What you need
 
-- Elixir 1.19 or later on Erlang/OTP 26 or later (OTP 29 matches the on-device runtime), with Hex: `mix local.hex`
+- Elixir 1.19 or later with Hex (`mix local.hex`). Erlang/OTP 29 with Elixir 1.20 matches the on-device runtime; `mix mob.doctor` fails below OTP 26.
 - Zig 0.17.0 exactly: `mise install zig@0.17.0`
 - `mob_new` installed: `mix archive.install hex mob_new`
 - Java 17–21 (`brew install --cask temurin` on macOS)
@@ -316,7 +316,7 @@ Phoenix LiveView app inside a native WebView. The native shell handles device
 APIs and distribution; your UI is a regular Phoenix web app.
 
 The first-run flow is **not the same** as a native project — it has database
-setup, an extra asset-pipeline step, and a couple of paths to fill in by hand.
+setup and an extra asset-pipeline step.
 The full sequence is below.
 
 ### Mixed apps are fine

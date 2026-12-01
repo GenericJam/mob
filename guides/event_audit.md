@@ -52,7 +52,7 @@ registrations. Each is opt-in per widget; absence means no event delivery.
 
 ### Android (`android/jni/mob_nif.zig` + `MobBridge.kt`)
 
-- Tap-family: same handle-lookup pattern via `mob_send_*` C functions called
+- Tap-family: same handle-lookup pattern via `mob_send_*` senders called
   from JNI stubs (`Java_..._MobBridge_nativeSendTap`).
 - Gestures: Zig senders exported via `mob_beam.h`, called from JNI stubs in
   the generated app's `beam_jni.c` (`Java_..._MobBridge_nativeSendLongPress`

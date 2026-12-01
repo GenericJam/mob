@@ -246,8 +246,8 @@ The current emitters and the migration:
 
 | Current shape | New shape | Status |
 |---|---|---|
-| `register_tap({pid, tag})` → `{:tap, tag}` | `{:mob_event, addr, :tap, _}` | Bridged: existing `{:tap, tag}` still arrives at screen for backward compat; new addr-based delivery added alongside |
-| `register_change` → `{:change, tag, value}` | `{:mob_event, addr, :change, value}` | Bridged identically |
+| `register_tap({pid, tag})` → `{:tap, tag}` | `{:mob_event, addr, :tap, _}` | Bridged on demand: `{:tap, tag}` still arrives at the screen; `Mob.Event.Bridge.legacy_to_canonical/3` converts it. No addr-based delivery from native yet |
+| `register_change` → `{:change, tag, value}` | `{:mob_event, addr, :change, value}` | Bridged on demand, as above |
 | `Mob.List` → `{:tap, {:list, id, :select, index}}` re-emitted as `{:select, id, index}` | `Mob.List` becomes a stateful `Mob.Event.Component`; emits `{:mob_event, addr, :row_selected, _}` to its parent | Breaking — but mechanical. Migrate one screen at a time. |
 | `on_long_press`, `on_double_tap`, `on_swipe*` → `{:long_press, tag}`, `{:double_tap, tag}`, `{:swipe, tag, direction}`, `{:swipe_left, tag}`, ... | Unified emitter | Shipped on both platforms with the legacy shapes |
 
