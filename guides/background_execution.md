@@ -11,9 +11,10 @@ For most server-driven work, use push notifications:
 
 1. The app registers with APNs or FCM via `MobNotify.register_push/1`.
    (`MobNotify` ships in the `mob_notify` plugin — add the dep, activate it in
-   `mob.exs` and trust it with `mix mob.plugin.trust mob_notify`; see the
-   [Plugins guide](plugins.md). Delivery of `{:notification, notif}` and
-   `{:push_token, ...}` messages is core behavior.)
+   `mob.exs` and, in an app generated before mob_new 0.6.24, trust it with
+   `mix mob.plugin.trust mob_notify`; see the [Plugins guide](plugins.md).
+   Delivery of `{:notification, notif}` and `{:push_token, ...}` messages is
+   core behavior.)
 2. The device token is sent to your server.
 3. Your server sends a notification through `mob_push`.
 4. The OS delivers or stores the notification.
@@ -50,7 +51,8 @@ OS and usually provide a short execution window rather than an always-on
 process.
 
 The opt-in `mob_background` plugin (`{:mob_background, "~> 0.3"}` + `config :mob,
-:plugins, [:mob_background]` + `mix mob.plugin.trust mob_background`) exposes
+:plugins, [:mob_background]`, plus `mix mob.plugin.trust mob_background` in an
+app generated before mob_new 0.6.24) exposes
 `MobBackground.keep_alive/0` for apps that legitimately use audio. It keeps iOS
 execution alive through the audio background mode, which the app's
 `Info.plist` must declare (`UIBackgroundModes` `audio`). Do not

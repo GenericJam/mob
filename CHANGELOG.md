@@ -42,9 +42,10 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   explains the plugin trust gate. The surface matrix points secure storage,
   printing and WebRTC at their plugins.
 - **Plugin trust docs match mob_new 0.6.24** (MOB-594): apps it generates
-  pre-trust every signed first-party plugin, not a fixed list of 11; apps
-  generated earlier still need `mix mob.plugin.trust <name>` for the rest.
-  (README, First-Party Packages, `MOB_PLUGINS.md`.)
+  pre-trust every signed first-party plugin (mob_deliver with `--deliver`),
+  not a fixed list of 11; apps generated earlier still need
+  `mix mob.plugin.trust <name>` for the rest. (README, First-Party Packages,
+  `MOB_PLUGINS.md`, and the device, permissions, push and background guides.)
 
 ## [0.9.36] - 2026-12-01
 
