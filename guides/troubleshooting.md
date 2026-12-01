@@ -205,6 +205,7 @@ Enable it on the device from a connected session (`mix mob.connect`), drive the
 app, then read the summary:
 
 ```elixir
+# node: the device node name `mix mob.connect` printed
 :rpc.call(node, Mob.RenderStats, :enable, [])
 # ... drive the app ...
 :rpc.call(node, Mob.RenderStats, :summary, [])
@@ -288,7 +289,8 @@ off" — it depends on whether you want OTA BEAM updates.
 A shipped app doesn't start mob's development distribution anyway: an iOS
 release build (`mix mob.release`) has no dist flags or EPMD and
 `Mob.Dist.ensure_started/1` returns without starting anything, and on Android
-it waits for the Mac's EPMD through `adb reverse` and gives up after 10 s. To
+it waits for the Mac's EPMD through `adb reverse` and gives up when that
+doesn't answer within 10 s. To
 leave the call out entirely:
 
 ```elixir

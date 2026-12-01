@@ -61,7 +61,7 @@ own line with the closing `/>` or `>` on a dedicated line:
 # Wraps when attributes are too long
 ~MOB"""
 <Image
-  source={assigns.avatar_url}
+  src={assigns.avatar_url}
   width={120}
   height={120}
   corner_radius={:radius_pill}
