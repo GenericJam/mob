@@ -200,7 +200,7 @@ node = :"mob_demo_ios@127.0.0.1"   # or mob_demo_android_<serial-suffix>@127.0.0
 Mob.Test.screen(node)            # which screen is showing?  #=> MobDemo.NavScreen
 Mob.Test.assigns(node)           # live socket assigns       #=> %{depth: 0, safe_area: %{top: 62.0, ...}}
 Mob.Test.find(node, "Device APIs") # locate widget by visible text
-#=> [{[0, 0, 9], %{"type" => "button", ...}}]
+#=> [{[0, 0, 9], %{type: :button, props: %{text: "Device APIs →"}, children: []}}]
 Mob.Test.inspect(node)           # full snapshot for debugging
 #=> %{screen: MobDemo.NavScreen, assigns: ..., nav_history: [...], tree: ...}
 ```

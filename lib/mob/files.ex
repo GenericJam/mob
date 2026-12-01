@@ -9,7 +9,7 @@ defmodule Mob.Files do
       handle_info({:files, :picked,    items},   socket)
       handle_info({:files, :cancelled},           socket)
 
-  Each item in `items` is:
+  Each item in `items` is (Android adds `mime:`; iOS picks carry no `:mime`):
 
       %{path: "/tmp/mob_file_xxx.pdf", name: "report.pdf",
         mime: "application/pdf", size: 102400}
@@ -44,10 +44,10 @@ defmodule Mob.Files do
     * **iOS** filters by `UTType`, which it can derive from an extension even
       for an unregistered custom type. So `types: ["livemd"]` *strictly* limits
       the picker to `.livemd` files.
-    * **Android** SAF filters by **MIME type only** — it has no extension
-      filter. A custom extension with no registered MIME (`.livemd`) cannot be
-      narrowed at the picker, so the picker stays wide and the user can still
-      tap the "wrong" file.
+    * **Android** currently ignores `:types`: the generated `MainActivity`
+      always opens the picker with `*/*`, so the user can tap any file. (SAF itself
+      filters by MIME type only, so even once wired, a custom extension with
+      no registered MIME (`.livemd`) could not be narrowed at the picker.)
 
   Because of this, enforce the filter on the **result** too. `pick/2` narrows
   the picker where the OS allows; `accept/2` rejects anything that slipped
@@ -61,8 +61,10 @@ defmodule Mob.Files do
       end
 
   `accept/2` matches on the result's `name`/`mime`, so it enforces extensions,
-  MIME types, and semantic groups. A `{:uti, _}` spec can't be checked from the
-  result and is treated as already-enforced by the iOS picker.
+  MIME types, and semantic groups on Android. iOS picks carry no `:mime`, so
+  there only extension specs can match (the iOS picker has already filtered).
+  A `{:uti, _}` spec can't be checked from the result and is treated as
+  already-enforced by the iOS picker.
 
   ## "Open with" — files handed to us by another app
 
@@ -74,7 +76,11 @@ defmodule Mob.Files do
     * iOS: `CFBundleDocumentTypes` (+ an imported UTI) in `Info.plist`, and an
       `application:openURL:options:` handler that calls `mob_handle_opened_url`.
     * Android: an `<intent-filter>` for `ACTION_VIEW` / `ACTION_SEND` matching
-      the mime type / extension; the Mob activity forwards it automatically.
+      the mime type / extension, and app code that copies the intent's file and
+      hands its JSON to the C export `mob_set_opened_document` (through a JNI
+      function the app adds). Neither the generated `MainActivity` nor
+      `MobBridge` does this yet: `MainActivity` skips `content:` / `file:`
+      intents.
 
   Retrieve it with `take_opened_document/0` from your root screen's `mount/3`.
   """
@@ -152,8 +158,8 @@ defmodule Mob.Files do
   @doc """
   Return the document another app asked us to open, or `:none`.
 
-  Call once from your root screen's `mount/3`. The item has the same shape as
-  `pick/2` results:
+  Call once from your root screen's `mount/3`. The item has the shape of
+  `pick/2` results, with `mime:` on both platforms:
 
       %{path: "/tmp/demo.livemd", name: "demo.livemd",
         mime: "text/markdown", size: 1234}

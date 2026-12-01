@@ -91,7 +91,7 @@ defmodule Mob.UI do
   def image(%{} = props), do: %{type: :image, props: props, children: []}
 
   @doc """
-  Returns a `:webview` component node. Renders a native web view inline.
+  Returns a `:web_view` component node. Renders a native web view inline.
 
   The JS bridge is injected automatically — the page can call `window.mob.send(data)`
   to deliver messages to `handle_info({:webview, :message, data}, socket)`, and
