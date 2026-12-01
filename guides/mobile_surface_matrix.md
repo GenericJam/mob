@@ -58,7 +58,7 @@ and orthogonal — composition over a fat component library.
 | `<LazyList>` | ✅ | ✓ | ✓ | Virtualised long-list with on_end_reached pagination |
 | `<TabBar>` | ✅ | ✓ | ✓ | Bottom tab bar (Material 3 NavigationBar on Android, SwiftUI Tab on iOS) |
 | `<WebView>` | ✅ | ✓ | ✓ | Inline web view, JS bridge, navigation control |
-| `<CameraPreview>` | ✅ | ✓ | ✓ | Live preview with frame stream |
+| `<CameraPreview>` | 🟡 | ✓ | — | Live preview with frame stream (session API in `mob_camera`). Android accepts the session but renders nothing yet |
 | `<Video>` | 🟡 | ✓ | 🟡 | Android: ExoPlayer integration pending |
 | `<GpuView>` | ✅ | ✓ | ✓ | Metal (iOS) / GLES 3.0 (Android) fragment shader surface |
 | Custom views via `<NativeView>` | ✅ | ✓ | ✓ | Register a plugin-defined render-tree node type |
@@ -121,10 +121,10 @@ and orthogonal — composition over a fat component library.
 | Key-value store | ✅ | ✓ | ✓ | `Mob.Storage` with typed schemas, namespacing |
 | Files API | ✅ | ✓ | ✓ | `Mob.Files`, plus `Mob.Storage.dir/1` for app-private paths |
 | External files dir (Android) | ✅ | n/a | ✓ | `storage_external_files_dir/1` |
-| Save to photo library | ✅ | ✓ | ✓ | `Mob.Storage.save_to_photo_library/1` + Android MediaStore equivalent |
+| Save to photo library | ✅ | ✓ | ✓ | `MobPhotos.save/3` (`mob_photos` plugin); core has `Mob.Storage.Apple.save_to_photo_library/2` and `Mob.Storage.Android.save_to_media_store/3` |
 | SQLite | ✅ | ✓ | ✓ | Via `:ecto_sqlite3` + bundled `libsqlite3_nif.so` |
-| Keychain / Keystore | ❌ | — | — | Plugin candidate (standalone API beyond biometric) |
-| Secure-storage / encrypted-storage | ❌ | — | — | Plugin candidate |
+| Keychain / Keystore | 🟡 | ✓ | ✓ | `mob_secure_store` plugin stores small secrets in the Keychain / under a Keystore master key (see the next row); no API for keys of your own (signing, encryption) |
+| Secure-storage / encrypted-storage | ✅ | ✓ | ✓ | `MobSecureStore.put/2`, `get/1`, `delete/1` (`mob_secure_store` plugin) — iOS Keychain, Android EncryptedSharedPreferences |
 
 ## Camera + microphone
 
@@ -132,8 +132,8 @@ and orthogonal — composition over a fat component library.
 |--|--|--|--|--|
 | Capture photo | ✅ | ✓ | ✓ | `MobCamera.capture_photo/2` (`mob_camera` plugin) |
 | Capture video | ✅ | ✓ | ✓ | `MobCamera.capture_video/2` (`mob_camera` plugin) |
-| Live preview | ✅ | ✓ | ✓ | `<CameraPreview>` component (core; session API in `mob_camera`) |
-| Per-frame stream | ✅ | ✓ | ✓ | `MobCamera.start_frame_stream/2` (`mob_camera` plugin) — pushes RGBA frames to `handle_info` |
+| Live preview | 🟡 | ✓ | — | `<CameraPreview>` component (core; session API in `mob_camera`). Android accepts `start_preview/2` but renders nothing yet |
+| Per-frame stream | 🟡 | ✓ | — | `MobCamera.start_frame_stream/2` (`mob_camera` plugin) — pushes RGBA frames to `handle_info` on iOS; Android accepts the call but delivers no frames yet |
 | Photo library picker | ✅ | ✓ | ✓ | `MobPhotos.pick/2` (`mob_photos` plugin) |
 | Audio recording | ✅ | ✓ | ✓ | `Mob.Audio.start_recording/2` |
 | Audio playback | ✅ | ✓ | ✓ | `Mob.Audio.play/3`, stop, volume |
@@ -149,7 +149,7 @@ and orthogonal — composition over a fat component library.
 | Capability | Status | iOS | Android | Notes |
 |--|--|--|--|--|
 | Bluetooth Classic | ✅ | n/a | ✓ | `MobBluetooth` plugin (extracted; Hfp / Spp sub-modules) — central/host role, Android only |
-| Bluetooth Low Energy (BLE) | 🟡 | ✓ | ✓ | `MobBluetooth.Le` (mob_bluetooth 0.3.0) — GATT **peripheral** role only (advertise + notify + receive writes), iOS + Android; BLE central (scan/connect) is a future addition |
+| Bluetooth Low Energy (BLE) | 🟡 | ✓ | ✓ | `MobBluetooth.Le` (`mob_bluetooth` plugin) — GATT **peripheral** role (advertise + notify + receive writes), iOS + Android. iOS can also scan (`MobBluetooth.ble_scan/2`); connecting to peripherals (BLE central) is a future addition |
 | NFC | ✅ | ✓ | ✓ | `mob_nfc` plugin — read/write NDEF tags, raw tag UIDs (CoreNFC / `NfcAdapter`); tag emulation (HCE) is Android-only |
 | WiFi info / scanning | ❌ | — | — | Plugin candidate; OS restrictions apply |
 | USB host | ✅ | n/a | ✓ | `Mob.VendorUsb` — bulk read/write, custom devices |
@@ -159,6 +159,7 @@ and orthogonal — composition over a fat component library.
 | Background download/upload | ❌ | — | — | Plugin candidate |
 | mDNS / Bonjour | ❌ | — | — | Plugin candidate |
 | Sockets (raw TCP/UDP) | 🟡 | n/a | n/a | Use Erlang's `:gen_tcp`/`:gen_udp` |
+| WebRTC | ✅ | ✓ | ✓ | `mob_webrtc` plugin — `ex_webrtc` on the device: peer connections, data channels, Opus audio, H264 video into `MobWebrtc.video_view/1` |
 | Mob.Dist (BEAM clustering) | ✅ | ✓ | ✓ | Hot-push, device → desktop connection |
 
 ## Sensors
@@ -181,7 +182,7 @@ and orthogonal — composition over a fat component library.
 |--|--|--|--|--|
 | One-shot location | ✅ | ✓ | ✓ | `MobLocation.get_once/1` (`mob_location` plugin) |
 | Continuous updates | ✅ | ✓ | ✓ | `MobLocation.start/2`, stop (`mob_location` plugin) |
-| Background location | 🟡 | 🟡 | 🟡 | Mob's foreground-service keep-alive lets updates continue while backgrounded; not a true background-location API |
+| Background location | 🟡 | 🟡 | 🟡 | `mob_background`'s keep-alive lets updates continue while backgrounded; not a true background-location API |
 | Geofencing | ❌ | — | — | Plugin candidate (`CLCircularRegion` / `Geofencing API`) |
 | Significant-change updates | ❌ | — | — | Plugin candidate (iOS) |
 | Mock-location detection | ❌ | — | — | Plugin candidate |
@@ -229,10 +230,10 @@ and orthogonal — composition over a fat component library.
 | Capability | Status | iOS | Android | Notes |
 |--|--|--|--|--|
 | QR / barcode scanning | ✅ | ✓ | ✓ | `MobScanner.scan/2` (`mob_scanner` plugin; activate `mob_camera` too — it owns `:camera`) — full-screen scanner with format filtering |
-| TFLite model inference | ✅ | ✓ | ✓ | Via `mix mob.enable tflite` (mob_dev 0.5.7+) — NNAPI/MTK on Android, Core ML delegate on iOS. The `nx_tflite_mob` package runs `.tflite` models with vendor accelerators (Apple Neural Engine, MediaTek/Qualcomm GPU+NPU) |
-| Nx-based inference | 🟡 | 🟡 | 🟡 | `mob_nx_eigen` plugin — Eigen CPU Nx backend; spike, API surface still narrow |
+| TFLite model inference | ✅ | ✓ | ✓ | Via `mix mob.enable tflite` (mob_dev) — NNAPI/MTK on Android, Core ML delegate on iOS. The `nx_tflite_mob` package runs `.tflite` models with vendor accelerators (Apple Neural Engine, MediaTek/Qualcomm GPU+NPU) |
+| Nx-based inference | 🟡 | 🟡 | 🟡 | `mob_nx_eigen` plugin — Eigen CPU Nx backend, no GPU backend; its self-test passes on an iOS simulator and an arm64 Android emulator |
 | Apple Vision framework wrappers | 🟡 | 🟡 | n/a | `mob_vision` wraps `VNRecognizeTextRequest` (text recognition); face detection and image classification are plugin candidates |
-| Apple Foundation Models (LLM) | ❌ | — | n/a | Plugin in flight — see mob PR #8 (DRAFT) |
+| Apple Foundation Models (LLM) | ❌ | — | n/a | Plugin candidate |
 | MLKit wrappers (Android) | 🟡 | n/a | 🟡 | Barcode scanning uses it under the hood; `mob_vision` uses ML Kit text recognition; face and pose models are plugin territory |
 | OCR (text recognition) | 🟡 | 🟡 | 🟡 | `MobVision` (`mob_vision` plugin) — still-image text recognition via iOS Vision / Android ML Kit, no permission needed; no device run recorded yet |
 | Face detection | ❌ | — | — | Plugin candidate |
@@ -260,6 +261,7 @@ and orthogonal — composition over a fat component library.
 | Opened by a URL (incoming deep link, custom scheme) | 🟡 | 🟡 | ✓ | `{:link, %{url: url, source: :launch \| :running}}` (`Mob.Link`), including the link that cold-launches the app, delivered once; `Mob.Link.register/1` routes elsewhere. Schemes from `config :mob_dev, url_schemes: [...]` in `mob.exs` (mob_dev 0.7.12+); Android VIEW intents and iOS scene URL contexts forwarded by mob_new 0.6.4+ templates. iOS not yet run on a simulator or device |
 | Share sheet (text) | ✅ | ✓ | ✓ | `Mob.Share.text/1` |
 | Share sheet (image / file) | ❌ | — | — | Plugin candidate |
+| Print (PDF) | ✅ | ✓ | ✓ | `MobPrint.pdf/2` (`mob_print` plugin) — hands a PDF file to the system print dialog |
 | Document picker | ✅ | ✓ | ✓ | `Mob.Files.pick/1` |
 | Action sheet (iOS-style menu) | ✅ | ✓ | ✓ | `action_sheet_show/2` via Mob.Alert |
 | Toast (Android-style) | ✅ | ✓ | ✓ | `toast_show/2` — implemented on both platforms |
