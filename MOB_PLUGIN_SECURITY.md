@@ -249,8 +249,8 @@ States:
 - **signed** — the v2 signature verifies. Key fingerprint shown.
 - **trusted** — plugin's key fingerprint is in `config :mob, :trusted_plugins`,
   recorded by `mix mob.plugin.trust` or, for first-party plugins, pre-filled
-  by `mix mob.new` (every signed one from mob_new 0.6.24 on). Subsequent
-  updates with same key pass silently.
+  by `mix mob.new` (every signed one from mob_new 0.6.24 on, mob_deliver only
+  with `--deliver`). Subsequent updates with same key pass silently.
 - **audit ✓ / ⚠ / ✗** — outcome of `mix mob.audit_plugins`. In the
   design ✗ blocks activation by default; today nothing blocks on it.
 
