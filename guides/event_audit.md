@@ -18,7 +18,7 @@ registrations. Each is opt-in per widget; absence means no event delivery.
 | `on_blur` | `{pid, tag}` | `{:blur, tag}` | text_field |
 | `on_submit` | `{pid, tag}` | `{:submit, tag}` | text_field return key |
 | `on_end_reached` | `{pid, tag}` | `{:tap, tag}` | `:lazy_list` only; pagination trigger when the last row appears |
-| `on_tab_select` | `{pid, tag}` | `{:tab_select, tag, tab_id}` | tab bars |
+| `on_tab_select` | `{pid, tag}` | `{:change, tag, tab_id}` | tab bars |
 
 ### New (Batch 3 / Batch 4 added in this pass)
 
@@ -50,13 +50,13 @@ registrations. Each is opt-in per widget; absence means no event delivery.
   (only when at least one swipe handler is set, to avoid interfering with
   ScrollView).
 
-### Android (`android/jni/mob_nif.c` + `MobBridge.kt`)
+### Android (`android/jni/mob_nif.zig` + `MobBridge.kt`)
 
-- Tap-family: same handle-lookup pattern via `mob_send_*` C functions called
+- Tap-family: same handle-lookup pattern via `mob_send_*` senders called
   from JNI stubs (`Java_..._MobBridge_nativeSendTap`).
-- Gestures (new in this pass): C senders declared and exported via
-  `mob_beam.h`. JNI stubs in `beam_jni.c` and Compose `Modifier` setup in the
-  generated app's `MobBridge` are still pending — see "Pending native work."
+- Gestures: Zig senders exported via `mob_beam.h`, called from JNI stubs in
+  the generated app's `beam_jni.c` (`Java_..._MobBridge_nativeSendLongPress`
+  etc.), with the Compose gesture handling in its `MobBridge.kt`.
 
 ## Bridge to canonical envelope
 
@@ -92,13 +92,12 @@ can be removed.
 
 ### Android
 
-- ✅ C sender functions (`mob_send_long_press` etc.)
+- ✅ Sender functions (`mob_send_long_press` etc.)
 - ✅ Header export in `mob_beam.h`
-- ⏳ JNI stubs in `beam_jni.c` (need entries calling the C functions)
-- ⏳ Kotlin `MobBridge` JNI declarations
-- ⏳ Compose `Modifier` setup — `pointerInput { detectTapGestures(...) }` for
-  long-press/double-tap, `detectDragGestures` for swipes, gated per-node by
-  the corresponding handle being non-null
+- ✅ JNI stubs in `beam_jni.c`
+- ✅ Kotlin `MobBridge` JNI declarations
+- ✅ Compose gesture handling, gated per node by the corresponding handle
+  being non-null
 
 ## Migration path for `Mob.List`
 
@@ -109,7 +108,7 @@ has hardcoded knowledge of this shape and re-emits as `{:select, list_id, index}
 Under the new event model, this becomes a stateful component (planned, not in
 this pass):
 
-1. `Mob.List` becomes a `Mob.Event.StatefulComponent` (see future module)
+1. `Mob.List` becomes a `Mob.Event.Component`
 2. Row taps target the list's pid, not the screen's
 3. List handles row events internally (selection state, scroll position,
    etc.) and emits semantic events upward to its parent

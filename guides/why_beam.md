@@ -33,17 +33,21 @@ review required for Elixir changes.
 **Distribution is a first-class primitive.** This is the one that changes what
 apps are possible.
 
-## Mob.Cluster: phones as nodes
+## Phones as nodes
 
 In the BEAM, every running instance is a *node*. Nodes connect to each other
 over Erlang distribution and immediately share the full OTP primitive set:
 remote procedure calls, message passing to a pid on another machine, distributed
 process registries, global GenServers.
 
-Two Mob apps that share a cookie become a cluster:
+Two Mob apps that run distribution on the network and share a cookie become a
+cluster. Mob starts distribution only in development builds (on Android, on
+loopback only), so a shipped app starts its own network-facing node (see
+`Mob.Dist`); from there it is plain OTP:
 
 ```elixir
-Mob.Cluster.join(:"their_app@192.168.1.42", cookie: :session_token)
+Node.set_cookie(:"their_app@192.168.1.42", :session_token)
+true = Node.connect(:"their_app@192.168.1.42")
 
 # Now this works, across devices, over WiFi, with no server:
 :rpc.call(:"their_app@192.168.1.42", TheirApp.GameServer, :move, [:left])

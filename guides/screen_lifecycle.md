@@ -223,7 +223,7 @@ start_root/2 or push_screen/2
    mount/3  ──────────────────────────────────────────────┐
         │                                                  │
         ▼                                                  │
-   render/1  ─ NIF set_root / set_view                    │
+   render/1  ─ NIF set_root                               │
         │                                                  │
         ├── user taps button ────► handle_info/2  ──► render/1
         │                                                  │

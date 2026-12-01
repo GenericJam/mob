@@ -14,9 +14,14 @@ Mob runs on iOS and Android. Pick your target — you don't need both.
 ### What you need
 
 - macOS
-- Xcode 15 or later (`xcode-select --install` for command-line tools)
-- Elixir 1.19 or later with Hex: `mix local.hex`
+- Xcode 26 or later (`xcode-select --install` for command-line tools)
+- Elixir 1.19 or later with Hex (`mix local.hex`). Erlang/OTP 29 with Elixir 1.20 matches the on-device runtime; `mix mob.doctor` fails below OTP 26.
+- Zig 0.17.0 exactly: `mise install zig@0.17.0`
 - `mob_new` installed: `mix archive.install hex mob_new`
+
+A generated project's `.tool-versions` pins the versions Mob is tested with
+(Erlang 29.1.2, Elixir 1.20.0-otp-29, Java 17, Zig 0.17.0); `mise install` in
+the project directory installs them.
 
 That's enough to run on the **iOS Simulator**. For a **physical iPhone**, you also need:
 
@@ -37,7 +42,8 @@ mix mob.install
 and `mix mob.install` skips the Android OTP download (saves ~400 MB of cache).
 Drop the flag if you want both platforms.
 
-`mix mob.install` downloads the pre-built OTP runtime for iOS and writes your `mob.exs`.
+`mix mob.install` downloads the pre-built OTP runtime for the iOS simulator and
+records machine-specific paths in the gitignored `mob.local.exs`.
 
 ### Verify your environment
 
@@ -52,7 +58,7 @@ Fix any failures before continuing. See [Troubleshooting](troubleshooting.md) if
 Boot a simulator from Xcode → Open Simulator, or:
 
 ```bash
-xcrun simctl boot "iPhone 16 Pro"
+xcrun simctl boot "iPhone 17 Pro"   # any name from `xcrun simctl list devices available`
 open -a Simulator
 ```
 
@@ -115,10 +121,13 @@ You won't need to build or launch anything in Xcode.
 #### Deploy
 
 ```bash
-mix mob.deploy --native --ios
+mix mob.devices                       # find the phone's UDID
+mix mob.deploy --native --device <udid>
 ```
 
-Mob auto-detects the connected phone. The app will appear on your home screen.
+Physical devices are never picked automatically: name the phone with
+`--device`, or use `--all-physical` to target every connected phone. The app
+will appear on your home screen.
 
 If the profile expires (free accounts: every 7 days, paid Developer Program: 1 year),
 re-run `mix mob.provision` then deploy again.
@@ -129,10 +138,18 @@ re-run `mix mob.provision` then deploy again.
 
 ### What you need
 
-- Elixir 1.19 or later with Hex: `mix local.hex`
+- Elixir 1.19 or later with Hex (`mix local.hex`). Erlang/OTP 29 with Elixir 1.20 matches the on-device runtime; `mix mob.doctor` fails below OTP 26.
+- Zig 0.17.0 exactly: `mise install zig@0.17.0`
 - `mob_new` installed: `mix archive.install hex mob_new`
 - Java 17–21 (`brew install --cask temurin` on macOS)
 - Android Studio (includes the SDK and `adb`)
+- Android NDK 27.2.12479018, the version Mob's OTP runtime is built with:
+  Android Studio → SDK Manager → SDK Tools → NDK (Side by side), or
+  `sdkmanager --install "ndk;27.2.12479018"`
+
+A generated project's `.tool-versions` pins the versions Mob is tested with
+(Erlang 29.1.2, Elixir 1.20.0-otp-29, Java 17, Zig 0.17.0); `mise install` in
+the project directory installs them.
 
 For a **physical Android device**: enable Developer Options and USB Debugging on the
 device, then connect via USB and accept the authorization prompt.
@@ -149,8 +166,10 @@ mix mob.install
 and `mix mob.install` skips the iOS OTP download. Drop the flag if you want both
 platforms.
 
-`mix mob.install` downloads the pre-built OTP runtime for Android and writes your
-`mob.exs` and `android/local.properties`.
+`mix mob.install` downloads the pre-built OTP runtime for Android, records
+machine-specific paths in the gitignored `mob.local.exs`, writes
+`android/local.properties` with the Android SDK path it detects, and warns if
+the NDK above is missing.
 
 ### Verify your environment
 
@@ -211,11 +230,12 @@ If it shows `unauthorized`, check for a missed dialog on the phone screen.
 #### Deploy
 
 ```bash
-mix mob.deploy --native --android
+mix mob.devices                       # find the phone's serial
+mix mob.deploy --native --device <serial>
 ```
 
-Mob detects connected devices automatically. If you have more than one, use
-`mix mob.devices` to find the serial ID and `--device <id>` to target it.
+Physical devices are never picked automatically: name the phone with
+`--device`, or use `--all-physical` to target every connected phone.
 
 ---
 
@@ -228,7 +248,7 @@ device for both. Mix and match whatever you actually have:
 
 | Setup | What to do |
 |-------|-----------|
-| iOS Simulator + Android emulator | Nothing extra — just deploy |
+| iOS Simulator + Android emulator | Nothing extra — deploy with `--all-devices` |
 | Physical iPhone + Android emulator | Set up iPhone (trust + Developer Mode + `mix mob.provision`) |
 | iOS Simulator + physical Android | Set up Android (Developer Mode + USB debugging + File Transfer) |
 | Physical iPhone + physical Android | Set up both phones, then `mix mob.provision` for iOS |
@@ -250,12 +270,15 @@ mix mob.doctor
 ### Deploy to everything you have connected
 
 ```bash
-mix mob.deploy --native
+mix mob.deploy --native --all-devices --all-physical
 ```
 
-Without `--ios` or `--android`, Mob targets all connected simulators, emulators, and
-physical devices at once — whatever is available. On macOS it includes both platforms;
-on Linux/Windows it deploys Android only. You don't need to tell it what you have.
+`--all-devices` targets every running simulator and emulator, `--all-physical`
+every connected phone; together they target everything. With no selection
+flag, Mob deploys to the one running simulator or emulator and prints which; if
+more than one is running it stops and asks you to choose, and it never picks a
+physical device on its own. On macOS both platforms are considered; on
+Linux/Windows, Android only.
 
 ### If you have a physical iPhone (one-time setup)
 
@@ -265,17 +288,17 @@ Before your first deploy to a physical iPhone, register your app with Apple:
 mix mob.provision
 ```
 
-Then deploy normally — Mob auto-detects the phone alongside any running simulators
-or emulators and pushes to all of them in one command:
+Then include the phone in a deploy, alongside any running simulators and
+emulators:
 
 ```bash
-mix mob.deploy --native
+mix mob.deploy --native --all-devices --all-physical
 ```
 
-If you only want to target the phone and skip the simulators for a deploy:
+If you only want to target the connected phones and skip the simulators:
 
 ```bash
-mix mob.deploy --native --ios
+mix mob.deploy --native --all-physical
 ```
 
 ### Targeting one device at a time
@@ -293,7 +316,7 @@ Phoenix LiveView app inside a native WebView. The native shell handles device
 APIs and distribution; your UI is a regular Phoenix web app.
 
 The first-run flow is **not the same** as a native project — it has database
-setup, an extra asset-pipeline step, and a couple of paths to fill in by hand.
+setup and an extra asset-pipeline step.
 The full sequence is below.
 
 ### Mixed apps are fine
@@ -344,20 +367,20 @@ Android scaffolding entirely.
 This calls `mix phx.new` under the hood, then patches the generated project:
 adds the Mob bridge hook to `app.js`, inserts the `mob-bridge` element in
 `root.html.heex`, adds `Mob.App` to the supervision tree, and writes a
-`mob.exs` with `liveview_port: 4000`.
+`mob.exs`. The on-device Phoenix port defaults to a per-app value in
+4200..4999 (so several Mob LiveView apps on one device don't collide); set
+`config :mob, liveview_port: <port>` in `mob.exs` to pin it.
 
-### 1. Configure local paths
+### 1. Check local paths
 
-Unlike a native project, the LiveView template doesn't auto-fill machine-
-specific paths. Open these two files and set the values for your machine.
+`mob.exs` needs no editing: `mob_dir` defaults to `deps/mob`, and
+`elixir_lib` comes from the Elixir you run (or `MOB_ELIXIR_LIB`). Put
+machine-specific overrides, such as a local mob checkout, in the gitignored
+`mob.local.exs`.
 
-**`mob.exs`** — set both keys:
-
-  * `mob_dir`    — local path to the mob library (or `deps/mob` if vendored)
-  * `elixir_lib` — your Elixir lib dir, e.g.
-    `~/.local/share/mise/installs/elixir/1.19.5-otp-28/lib`
-
-**`android/local.properties`** — set the Android SDK path:
+**`android/local.properties`** — `mix mob.install` writes the Android SDK path
+when it can detect one (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, or Android Studio's
+default location). Otherwise set it by hand:
 
 ```
 sdk.dir=/Users/you/Library/Android/sdk
@@ -369,8 +392,8 @@ sdk.dir=/Users/you/Library/Android/sdk
 mix mob.install
 ```
 
-Caches the OTP runtimes, generates a placeholder app icon, and finalises the
-build config.
+Caches the OTP runtimes, records machine-specific paths in `mob.local.exs`,
+writes `android/local.properties`, and generates a placeholder app icon.
 
 ### 3. Configure and create the database
 
@@ -385,7 +408,7 @@ mix ecto.create && mix ecto.migrate
 
 This downloads JS/CSS dependencies and compiles static assets. **Skipping
 this step is the most common cause of a blank-screen first deploy** — the
-WebView loads `http://127.0.0.1:4000/` but the asset pipeline has never
+WebView loads the on-device endpoint but the asset pipeline has never
 produced any files for it to serve.
 
 ```bash
@@ -401,8 +424,8 @@ the server (`Ctrl-C`).
 mix mob.deploy --native
 ```
 
-The native app starts your Phoenix server at `http://127.0.0.1:4000/` and
-loads it in a WebView.
+The native app starts your Phoenix server at `http://127.0.0.1:<liveview_port>/`
+and loads it in a WebView.
 
 ### 6. Verify the LiveView bridge
 
@@ -419,11 +442,11 @@ confirms the Mob ↔ LiveView bridge is wired correctly.
 
 ### Day-to-day development
 
-The workflow is the same as a native project — push changed BEAMs, restart,
-or watch for file changes:
+The workflow is the same as a native project — push changed BEAMs, or watch
+for file changes:
 
 ```bash
-mix mob.deploy    # push BEAMs + restart (Phoenix server restarts inside the app)
+mix mob.deploy    # hot-load changed BEAMs, or push them and restart the app
 mix mob.watch     # auto-push on file save
 ```
 
@@ -465,9 +488,9 @@ BEAM on the device. You can inspect state, call functions, and push code live.
 
 ```elixir
 Node.list()
-#=> [:"my_app_ios@127.0.0.1"]
+#=> [:"my_app_ios_78354490@127.0.0.1"]
 
-Mob.Test.assigns(:"my_app_ios@127.0.0.1")
+Mob.Test.assigns(:"my_app_ios_78354490@127.0.0.1")
 #=> %{count: 0, safe_area: %{top: 62.0, ...}}
 ```
 
@@ -525,7 +548,7 @@ The device log shows what was applied, names and key counts only:
 | Command | Restarts? | Requires dist? | What it does |
 |---------|:---------:|:--------------:|---|
 | `mix mob.deploy --native` | Yes | No | Build native binary + install + push BEAMs |
-| `mix mob.deploy` | Yes | No | Push BEAMs + restart (no native rebuild) |
+| `mix mob.deploy` | Only if dist is down | No | Hot-load changed BEAMs over dist; otherwise push BEAMs + restart |
 | `mix mob.push` | No | **Yes** | Hot-push changed BEAMs via RPC |
 | `mix mob.watch` | No | **Yes** | `mob.push` on every file save |
 | `nl(MyApp.Screen)` in IEx | No | **Yes** | Hot-push a single module |
@@ -536,7 +559,7 @@ or use the dashboard (`mix mob.server`) which sets it up automatically.
 ### Which command should I use?
 
 - **First time, or after changing Swift/Kotlin/C?** → `mix mob.deploy --native`
-- **Changed Elixir, want a clean restart?** → `mix mob.deploy`
+- **Changed Elixir?** → `mix mob.deploy` (hot-loads when it can reach the app, otherwise restarts it)
 - **Changed Elixir, want to keep app state?** → `mix mob.push`
 - **Want changes pushed automatically while editing?** → `mix mob.watch`
 
@@ -556,18 +579,17 @@ works off whatever `mix`, `elixir`, `iex`, and `erl` resolve to on your PATH.
 **Nix users** need to set a few env vars yourself, since mob_dev's auto-
 detection assumes mise/asdf-style on-disk layouts (e.g. `~/.local/share/mise/
 installs/elixir/...`). Set them in your shell, `direnv`, or `shell.nix`
-**before running `mix mob.install`** — the install step reads them and
-bakes the resolved values into `mob.exs` and `android/local.properties`.
-Setting them later still works (build.sh and Gradle re-read the env at
-deploy time), but you'll need to edit those config files by hand.
+**before running `mix mob.install`** — the install step reads `ANDROID_HOME`
+and bakes the SDK path into `android/local.properties`. The others are read
+each time they're used, so setting them later works too.
 
 | Env var | Read by | When to set |
 |---|---|---|
-| `MOB_ELIXIR_LIB` | `mob.install` (writes into `mob.exs`); iOS `build.sh` | before `mob.install` |
-| `MOB_DIR` | `mix mob.new --local` (path resolution); iOS `build.sh` | before `mob.new` (only if using `--local`) |
+| `MOB_ELIXIR_LIB` | `mob.exs` (`elixir_lib`, read on every build) | before `mob.deploy --native` |
+| `MOB_DIR` | `mix mob.new --local` (path resolution); Android Gradle build when `local.properties` has no `mob.mob_dir` | before `mob.new` (only if using `--local`) |
 | `MOB_DEV_DIR` | `mix mob.new --local` (path resolution) | before `mob.new` (only if using `--local`) |
 | `MOB_CACHE_DIR` | OTP downloader at install + any `--native` deploy | before `mob.install` |
-| `MOB_SIM_RUNTIME_DIR` | iOS `build.sh` (writer) and `mob_beam.m` (reader) | before first `mob.deploy --native` |
+| `MOB_SIM_RUNTIME_DIR` | `mob.deploy` for the iOS simulator (writer) and `mob_beam.m` (reader) | before first `mob.deploy --native` |
 | `ANDROID_HOME` | `mob.install` (auto-detected, written to `local.properties`); Gradle | before `mob.install` |
 | `JAVA_HOME` | Gradle | before `mob.deploy --native` |
 
@@ -575,8 +597,8 @@ Each var has a default if you don't set it; the table column says where
 each *would* land:
 
   * `MOB_ELIXIR_LIB` — computed from the running BEAM (mise/asdf path)
-  * `MOB_DIR` / `MOB_DEV_DIR` — resolves from `mob.exs` or `deps/mob`,
-    or sibling discovery (`./mob_dev` then `../mob_dev`)
+  * `MOB_DIR` / `MOB_DEV_DIR` — sibling discovery (`./mob` then `../mob`,
+    `./mob_dev` then `../mob_dev`)
   * `MOB_CACHE_DIR` — `~/.mob/cache/`
   * `MOB_SIM_RUNTIME_DIR` — `~/.mob/runtime/ios-sim/`
   * `ANDROID_HOME` — read from `android/local.properties` `sdk.dir`
@@ -597,7 +619,7 @@ Then run the normal flow:
 ```sh
 mix mob.new my_app --ios
 cd my_app
-mix mob.install      # picks up the env vars, bakes them into mob.exs / local.properties
+mix mob.install      # reads the env vars above
 mix mob.deploy --native
 ```
 

@@ -18,7 +18,7 @@ Run this from your Mob project root (the directory with `mix.exs`):
 mix mob.enable liveview
 ```
 
-This does four things:
+This does five things:
 
 1. **Generates `lib/<app>/mob_screen.ex`** — a `Mob.Screen` that opens a WebView
    pointing at `http://127.0.0.1:PORT/`
@@ -28,6 +28,8 @@ This does four things:
    mounts on (see [why this is required](#why-the-hidden-div-is-required))
 4. **Creates or updates `mob.exs`** — sets `liveview_port` so `Mob.LiveView.local_url/1`
    knows which port Phoenix is listening on
+5. **Adds an Android `networkSecurityConfig`** that lets the WebView load
+   cleartext `http://127.0.0.1`
 
 After running, wire up the screen in your app:
 
@@ -218,6 +220,11 @@ The WebView loads `http://127.0.0.1:PORT/`. Set the port in `mob.exs`:
 config :mob, liveview_port: 4000
 ```
 
+Projects generated with `mix mob.new --liveview` leave this commented out:
+their generated `MobApp.start/0` picks a per-app port in 4200..4999 (so several
+Mob LiveView apps on one device don't collide), sets `liveview_port` to it, and
+starts the endpoint on it. Set the value only to pin a port.
+
 `Mob.LiveView.local_url/1` reads this value:
 
 ```elixir
@@ -274,3 +281,7 @@ If the WebView shows a connection error, check that:
 - `config :mob, liveview_port:` in `mob.exs` matches the port in `config/dev.exs`
   (`config :my_app, MyAppWeb.Endpoint, http: [port: 4000]`)
 - Both values are the same number
+
+This applies to a project set up with `mix mob.enable liveview`. In one
+generated with `mix mob.new --liveview`, `MobApp.start/0` starts the endpoint
+on `liveview_port` itself, so the two can't disagree.
