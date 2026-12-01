@@ -354,6 +354,10 @@ close(fd);
 Use `xcrun devicectl device copy from ... --domain-type appDataContainer` to
 pull Documents off the device without needing Xcode.
 
+Mob's `mob_beam.m` does this for every app (`Documents/beam_stdout.log`,
+emptied at each launch). Past 8 MB the log moves to `beam_stdout.log.1`,
+replacing the older one, and a fresh file takes over, so look in both.
+
 ### `system()` unavailable on iOS
 
 OTP's `erlexec.c` and `heart.c` call `system()`, which does not exist on iOS.
