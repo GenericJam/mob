@@ -9,6 +9,7 @@
 #include "mob_dist_port.h"
 #include "mob_erts_dir.h"
 #include "mob_init_args.h"
+#include "mob_log_cap.h"
 #include "mob_node_host.h"
 #import <Foundation/Foundation.h>
 #include <arpa/inet.h>
@@ -39,6 +40,21 @@ static void *epmd_thread(void *arg) {
     return NULL;
 }
 #endif
+
+// Documents/beam_stdout.log takes stdout and stderr: what the BEAM, EPMD and
+// NIFs print before (or instead of) Logger. A timer keeps it under
+// MOB_LOG_CAP_BYTES (mob_log_cap.h), so a runaway writer can't fill the phone
+// (GenericJam/mob#215) and writes cost no more than before. mob_start_beam
+// runs once per process.
+static char s_beam_log_path[512];
+static dispatch_source_t s_beam_log_cap_timer;
+
+static void mob_start_beam_log(const char *docs_dir) {
+    snprintf(s_beam_log_path, sizeof(s_beam_log_path), "%s/beam_stdout.log", docs_dir);
+    s_beam_log_cap_timer =
+        mob_log_cap_start(s_beam_log_path, STDOUT_FILENO, STDERR_FILENO, MOB_LOG_CAP_BYTES,
+                          (uint64_t)MOB_LOG_CAP_CHECK_SECONDS * NSEC_PER_SEC);
+}
 
 #ifndef MOB_RELEASE
 // Resolve the development distribution cookie without shipping a public
@@ -576,14 +592,7 @@ void mob_start_beam(const char *app_module) {
     mob_write_diag(docs_dir, "mob_diag_d_erl_start.txt", "calling erl_start");
 
     // Redirect stdout/stderr to a log file so BEAM error output is captured.
-    char beam_log_path[512];
-    snprintf(beam_log_path, sizeof(beam_log_path), "%s/beam_stdout.log", docs_dir);
-    int log_fd = open(beam_log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (log_fd >= 0) {
-        dup2(log_fd, STDOUT_FILENO);
-        dup2(log_fd, STDERR_FILENO);
-        close(log_fd);
-    }
+    mob_start_beam_log(docs_dir);
 
 #if defined(MOB_BUNDLE_OTP) && !defined(MOB_RELEASE)
     // Start EPMD as a thread so the BEAM can register for distribution.

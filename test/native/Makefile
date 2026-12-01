@@ -1,7 +1,7 @@
 # Native-side checks that can run on the host (no simulator, no XCTest target).
 #
 #   make run      build + run everything here
-#   make ios-nif  compile ios/mob_nif.m in its debug and release variants
+#   make ios-nif  compile ios/mob_nif.m and ios/mob_beam.m in their debug and release variants
 #                 (needs Xcode and Erlang; see ios_nif_compile.sh)
 #   make clean
 #
@@ -11,7 +11,7 @@ CC      ?= clang
 CFLAGS  ?= -fobjc-arc -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?= -framework Foundation
 
-BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test erts_dir_test touch_throttle_test weighted_stack_test
+BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test erts_dir_test touch_throttle_test log_cap_test weighted_stack_test
 
 .PHONY: run ios-nif clean
 run: $(BINS)
@@ -45,6 +45,9 @@ erts_dir_test: erts_dir_test.c ../../ios/mob_erts_dir.h
 	$(CC) -Wall -Wextra -Werror $< -o $@
 
 touch_throttle_test: touch_throttle_test.c ../../ios/mob_touch_throttle.h
+	$(CC) -Wall -Wextra -Werror $< -o $@
+
+log_cap_test: log_cap_test.c ../../ios/mob_log_cap.h
 	$(CC) -Wall -Wextra -Werror $< -o $@
 
 # Lays real SwiftUI views out with the shipped ios/MobWeightedStack.swift on
