@@ -10,6 +10,8 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+## [0.9.36] - 2026-12-01
+
 ### Fixed
 - **iOS: `Documents/beam_stdout.log` can no longer fill the phone.** It
   takes the app's stdout and stderr and grew without bound: a dev build's
@@ -18,7 +20,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   Every 2 s the app now checks its size; past 8 MB it moves to
   `beam_stdout.log.1` (one generation, removed at the next launch) and a
   fresh file takes over. Writes cost what they did before. The EPMD spin
-  itself is fixed in mob_dev, which patches EPMD's source at build time.
+  itself is fixed in mob_dev 0.7.34, which patches EPMD's source at build time.
   Android sends stdout and stderr to logcat, not a file, and is unchanged.
   (GenericJam/mob#215, MOB-580)
 
