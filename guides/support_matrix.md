@@ -3,10 +3,11 @@
 What runs where, why, and what happens if you point Mob at a device
 below the floor.
 
-This guide is the contract — `mix mob.deploy` validates against these
+When a project enables a feature with its own device requirements (today
+Pythonx), `mix mob.deploy` checks the targeted devices against these
 numbers before any build runs, so a device the framework can't actually
-support will fail fast with a clear error rather than silently
-producing an APK that crashes at install or runtime.
+support fails fast with a clear error rather than silently producing an
+APK that crashes at install or runtime.
 
 ---
 
@@ -15,10 +16,13 @@ producing an APK that crashes at install or runtime.
 | Platform | ABIs | Minimum OS | Source of constraint |
 |---|---|---|---|
 | Android | `arm64-v8a`, `x86_64` (emulator), `armeabi-v7a` | API 28 / Android 9 | Mob ships pre-built BEAM/erts tarballs for each supported slice. Android emulators on x86_64 hosts require the `otp-android-x86_64-*` release asset; `armeabi-v7a` works for vanilla Mob apps but remains unsupported for Pythonx-enabled apps. |
-| iOS | `arm64` (device + sim on Apple Silicon), `x86_64` (sim on Intel Macs) | iOS 13 | Mob's iOS template `IPHONEOS_DEPLOYMENT_TARGET` is set to 13.0 and the bundled OTP is arm64-only. Older iOS versions (and 32-bit hardware — i.e. iPhone 5/5c) cannot run Mob. |
+| iOS | `arm64` (device, and the simulator on Apple Silicon Macs) | iOS 17 | Every iOS build targets iOS 17.0 (`arm64-apple-ios17.0`, `-miphoneos-version-min=17.0`, the simulator build `arm64-apple-ios17.0-simulator`), and the bundled OTP is arm64-only. There is no x86_64 simulator build, so an Intel Mac can't run a simulator build. Older iOS versions cannot run Mob. |
 
-This floor is enforced at deploy time by `MobDev.SupportMatrix.check_device/2`,
-called from `mix mob.deploy` before any build kicks off.
+`MobDev.SupportMatrix.check_device/2`, called from `mix mob.deploy`,
+checks this floor together with a feature's own, and only when the project
+enables such a feature: a vanilla project's devices are not checked. iOS
+discovery doesn't report a device's ABI or OS version, so the check passes
+every iOS device.
 
 ---
 
@@ -32,7 +36,7 @@ shows up in `MobDev.SupportMatrix.feature_requirements/1`.
 | Platform | ABIs | Minimum OS | Source of constraint |
 |---|---|---|---|
 | Android | `arm64-v8a`, `x86_64` | API 28 | [Chaquopy](https://chaquo.com/chaquopy/) ships its prebuilt CPython distribution for `arm64-v8a` and `x86_64` only. **They dropped `armeabi-v7a` (32-bit ARM) several releases back.** Pythonx-enabled Mob apps cannot run on 32-bit Android phones, regardless of OS version. |
-| iOS | `arm64` (device + sim) | iOS 13 | [BeeWare's `Python-Apple-support`](https://github.com/beeware/Python-Apple-support) framework targets iOS 13+. Older iPads / iPhones can't load it. |
+| iOS | `arm64` (device + sim) | iOS 17 (the base floor; BeeWare's own is iOS 13) | [BeeWare's `Python-Apple-support`](https://github.com/beeware/Python-Apple-support) framework targets iOS 13+, below Mob's own floor. |
 
 Bundle size adds ~70 MB on iOS, ~30 MB on Android. See
 [`mob_dev/guides/python_embedding.md`](https://github.com/GenericJam/mob_dev/blob/master/guides/python_embedding.md)
@@ -74,11 +78,6 @@ build with output like:
 ```
 Device compatibility check failed.
   ✗ · moto e (Android 10)  [physical]  10.0.0.82:5555
-      - Mob requires android arm64-v8a or x86_64; this device is
-        armeabi-v7a. Mob's BEAM/erts runtime is built for arm64-v8a
-        and x86_64 (emulator) only. 32-bit Android (armeabi-v7a) is
-        not built — the OTP runtime tarballs in mob_dev's GitHub
-        releases don't have an armv7 slice.
       - pythonx requires android arm64-v8a or x86_64; this device is
         armeabi-v7a. Pythonx on Android bundles Chaquopy's prebuilt
         CPython distribution. Chaquopy ships arm64-v8a and x86_64

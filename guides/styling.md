@@ -8,8 +8,8 @@ Mob does not wrap a web renderer — you are writing directly to SwiftUI and Com
 
 | Mob type | iOS (SwiftUI) | Android (Compose) |
 |---|---|---|
-| `:column` | `VStack(alignment: .leading, spacing: 0)` | `Column` |
-| `:row` | `HStack(spacing: 0)` | `Row` |
+| `:column` | `VStack(alignment: .leading, spacing: gap)`; `MobWeightedColumnLayout` when a child has a `weight` | `Column` |
+| `:row` | `HStack(alignment:, spacing: gap)`; `MobWeightedRowLayout` when a child has a `weight` | `Row` |
 | `:wrap` | custom measured `Layout` | `FlowRow` |
 | `:box` | `ZStack(alignment: .topLeading)` | `Box(contentAlignment = Alignment.TopStart)` |
 | `:scroll` | `ScrollView` (vertical or horizontal) | `Column/Row` + `.verticalScroll` / `.horizontalScroll` |
@@ -18,13 +18,21 @@ Mob does not wrap a web renderer — you are writing directly to SwiftUI and Com
 | `:text_field` | `TextField` (`.plain` style; the node's `background`, `border_color` and `corner_radius` draw the box), or a wrapped `UITextField` for `caret: "end"`, `on_compose` and single-line `max_length` | `TextField` (Material 3 filled style) |
 | `:toggle` | `Toggle` | `Switch` inside a `Row` |
 | `:slider` | `Slider` | `Slider` |
-| `:divider` | `Divider` | `HorizontalDivider` |
-| `:spacer` | `Spacer().frame(minWidth:, minHeight:)` | `Spacer(modifier = Modifier.size())` |
-| `:progress` | `ProgressView()` (indeterminate spinner) | `CircularProgressIndicator` |
+| `:divider` | a filled `Rectangle`, `thickness` tall, horizontal in a row or a column | `HorizontalDivider` |
+| `:spacer` | `Spacer()`, or `Spacer().frame(width:, height:)` with a `size` | `Spacer(modifier = Modifier.size())`, or `weight(1)` without a `size` |
+| `:progress` | `ProgressView` with `.progressViewStyle(.linear)` | `LinearProgressIndicator` |
 | `:image` | `AsyncImage` | `AsyncImage` (Coil) |
 | `:lazy_list` | `ScrollView` + `LazyVStack` | `LazyColumn` |
 | `:tab_bar` | `TabView` | `Scaffold` + `NavigationBar` |
-| `:video` | `AVPlayerViewController` (UIKit wrapper) | Stub — requires ExoPlayer (see below) |
+| `:video` | `AVPlayerViewController` (UIKit wrapper) | Not implemented: a black placeholder box naming the `src` (see below) |
+| `:icon` | `Image(systemName:)` (SF Symbol) | `Icon` (Material icon) |
+| `:canvas` | `Canvas` | `Canvas` |
+| `:sheet` | `.sheet` with `presentationDetents` | `ModalBottomSheet` |
+| `:anchored` | panel drawn at the root, placed from an anchor preference | `Popup` |
+| `:web_view` | `WKWebView` | `android.webkit.WebView` in an `AndroidView` |
+| `:camera_preview` | `AVCaptureVideoPreviewLayer` | CameraX `PreviewView` |
+| `:gpu_view` | `MTKView` (Metal) | `GLSurfaceView` |
+| `:native_view` | the view a plugin registered with `MobNativeViewRegistry` | the composable a plugin registered with `MobNativeViewRegistry` |
 
 Platform docs:
 - iOS SwiftUI: [developer.apple.com/documentation/swiftui/views-and-controls](https://developer.apple.com/documentation/swiftui/views-and-controls)
@@ -34,14 +42,14 @@ Platform docs:
 
 ## Common layout props
 
-These props apply to every component via `nodeModifier` (Android) and view modifiers (iOS).
+On Android `nodeModifier` applies these props to every node. On iOS each component applies the ones it supports; the notes say where that differs.
 
 | Prop | iOS | Android | Notes |
 |---|---|---|---|
-| `background` | `.background(Color(argb))` | `Modifier.background(color)` | Drawn before padding so it fills the full area including padding space |
+| `background` | `.background(Color(argb))` | `Modifier.background(color)` | Drawn before padding so it fills the full area including padding space. iOS doesn't draw it on `:toggle`, `:slider`, `:image`, `:progress`, `:divider` or `:canvas` |
 | `padding` | `.padding(EdgeInsets)` | `Modifier.padding(all =)` | Uniform on all sides |
 | `padding_top/right/bottom/left` | `.padding(EdgeInsets)` | `Modifier.padding(top=, end=, bottom=, start=)` | Per-edge; falls back to `padding` for unset edges |
-| `corner_radius` | `.clipShape(RoundedRectangle(cornerRadius:))` | `RoundedCornerShape(dp)` applied to background + clip | Applied after background, before children render |
+| `corner_radius` | `:button` and `:image`: `.clipShape(RoundedRectangle(cornerRadius:))`. `:box` and `:text_field`: the shape of the background and border; a box's children are not clipped | `RoundedCornerShape(dp)` applied to background, border and a clip of the content | Applied after background, before children render. iOS ignores it on `:column`, `:row` and `:text` |
 | `fill_width` | `.frame(maxWidth: .infinity)` | `Modifier.fillMaxWidth()` | Defaults `true` on `:button` and `:box`; `false` on others unless set (a screen's root column fills regardless). Explicit `false` makes a box hug its content. |
 | `clip_width` | `.clipShape` of the leading fraction of the frame (SwiftUI mirrors it in right-to-left) | `drawWithContent` + `clipRect` | Number `0`–`1`; draw-time only, so the node's size and its siblings' layout are unchanged. Keeps the left in LTR, the right in RTL. See [Clipping](components.md#clipping-what-a-node-draws-clip_width-clip_height) |
 | `clip_height` | `.clipShape` of the top fraction of the frame | `drawWithContent` + `clipRect` | Number `0`–`1`; keeps the top part. Both set: the corner where they meet |
@@ -71,9 +79,13 @@ On both platforms, background is applied **before** padding so the color fills t
 | `font_weight` | `Font.weight(_:)` | `fontWeight =` | `"bold"`, `"semibold"`, `"medium"`, `"regular"`, `"light"`, `"thin"` |
 | `italic` | `.italic()` | `fontStyle = FontStyle.Italic` | Boolean |
 | `text_align` | `.multilineTextAlignment()` + `.frame(alignment:)` | `textAlign =` | `"left"` / `"center"` / `"right"` (default: `"left"`) |
-| `letter_spacing` | `.tracking(_:)` | `letterSpacing =` | Float (sp/pt) |
+| `letter_spacing` | `.kerning(_:)` | `letterSpacing =` | Float (sp/pt) |
 | `line_height` | `.lineSpacing(_:)` (derived as `(multiplier - 1.0) × size`) | `lineHeight =` | Float multiplier (e.g. `1.5` = 150%) |
 | `font` | `Font.custom(name, size:)` | `FontFamily` loaded from assets | A `Mob.Theme` font token (`:heading`) or a raw platform-specific name string. Walks `Mob.Theme.font_fallback`, then the system font, if the resolved name can't be loaded — see "Custom fonts" below. |
+
+On a `:button` the label takes fewer of these. iOS applies `text_size`,
+`font_weight`, `italic` and `font`. Android applies `text_size` only: the
+label keeps Material's medium weight and the default face.
 
 iOS font reference: [Font (SwiftUI)](https://developer.apple.com/documentation/swiftui/font)
 Android font reference: [Typography (Compose)](https://developer.android.com/develop/ui/compose/designsystems/custom#typography)
@@ -124,12 +136,12 @@ automatic normalisation for a literal string the way there is for a
 
 **Generic families:** `font: "monospace"` and `"serif"` are the system
 font's monospaced and serif designs on both platforms (SF Mono / New York on
-iOS, `Typeface.create` on Android). `"sans-serif"` is SF on iOS and
-Android's default face; `"rounded"` is SF Rounded on iOS, and Android, which
-has no rounded family, draws its default face. `font_weight` and `italic`
-still apply. On Android `"sans-serif"` and `"rounded"` count as unresolved,
-so a `font_fallback` list after them is still tried there — see
-`MOB_FONTS.md` §6.
+iOS, Compose's `FontFamily.Monospace` / `FontFamily.Serif` on Android).
+`"sans-serif"` is SF on iOS and `FontFamily.SansSerif` on Android;
+`"rounded"` is SF Rounded on iOS, and Android, which has no rounded family,
+draws its default face. `font_weight` and `italic` still apply. On Android
+`"rounded"` counts as unresolved, so a `font_fallback` list after it is
+still tried there — see `MOB_FONTS.md` §6.
 
 **Fallback:** set `Mob.Theme.font_fallback` (same value shape as a `fonts`
 entry) to an ordered list of names tried when the resolved font can't be
@@ -143,18 +155,20 @@ design (named tokens, plugin defaults, precedence, fallback).
 
 | Prop | Applies to |
 |---|---|
-| `background` | All components |
-| `text_color` | `:text`, `:button` |
-| `color` | `:slider`, `:toggle`, `:progress`, `:divider` |
-| `border_color` | `:text_field` |
-| `placeholder_color` | `:text_field` |
+| `background` | All components on Android; on iOS all but `:toggle`, `:slider`, `:image`, `:progress`, `:divider` and `:canvas` |
+| `text_color` | `:text`, `:button`, `:icon`, `:text_field` |
+| `color` | `:slider`, `:progress`, `:divider`; `:toggle` on Android only |
+| `border_color` | `:text_field`, `:box` (with `border_width`) |
+| `placeholder_color` | `:text_field`, `:image` |
+| `caret_color` | `:text_field` |
+| `scrim`, `drag_indicator_color` | `:sheet` |
 
 Color values are resolved in this order:
 
 1. **Semantic theme token** (`:primary`, `:surface`, `:on_surface`, etc.) — resolved via the active `Mob.Theme`
 2. **Palette atom** (`:blue_500`, `:gray_200`, etc.) — resolved from the built-in palette
 3. **Raw ARGB integer** (`0xFFFF5733`) — used as-is
-4. **Unknown atom** — serialised as a string; the native side treats it as a no-op color
+4. **Unknown atom** — logged as a warning, then serialised as a string, which native can't parse as a color
 
 iOS color rendering: all ARGB integers are passed as `UIColor(argb:)` via the NIF and converted to `Color(_:)` in SwiftUI.
 Android: ARGB integers are passed as `Long` and converted with `Color(long)`.
@@ -174,11 +188,11 @@ Android reference: [Color (Compose)](https://developer.android.com/develop/ui/co
 | `keyboard: :decimal` | `.keyboardType(.decimalPad)` | `KeyboardType.Decimal` |
 | `keyboard: :phone` | `.keyboardType(.phonePad)` | `KeyboardType.Phone` |
 | `keyboard: :url` | `.keyboardType(.URL)` | `KeyboardType.Uri` |
-| `return_key: :done` | `ToolbarItem` "Done" button dismisses keyboard | `ImeAction.Done` |
-| `return_key: :next` | Keyboard stays open (next field focus handled by app) | `ImeAction.Next` |
-| `return_key: :go` | n/a (treated as done) | `ImeAction.Go` |
-| `return_key: :search` | n/a (treated as done) | `ImeAction.Search` |
-| `return_key: :send` | n/a (treated as done) | `ImeAction.Send` |
+| `return_key: :done` (default) | `.submitLabel(.done)`; return closes the keyboard | `ImeAction.Done` |
+| `return_key: :next` | `.submitLabel(.next)`; the keyboard stays open (next field focus handled by app) | `ImeAction.Next` |
+| `return_key: :go` | `.submitLabel(.go)`; return closes the keyboard | `ImeAction.Go` |
+| `return_key: :search` | `.submitLabel(.search)`; return closes the keyboard | `ImeAction.Search` |
+| `return_key: :send` | `.submitLabel(.send)`; return closes the keyboard | `ImeAction.Send` |
 
 iOS reference: [TextField (SwiftUI)](https://developer.apple.com/documentation/swiftui/textfield)
 Android reference: [TextField (Compose)](https://developer.android.com/develop/ui/compose/text/user-input)
@@ -225,17 +239,16 @@ Android's `verticalScroll` modifier also applies `.imePadding()` so the keyboard
 
 | Prop | iOS | Android |
 |---|---|---|
-| `src` | `AVPlayer(url:)` | ExoPlayer (requires setup — see below) |
-| `autoplay` | `player.play()` on appear | Same |
-| `loop` | `AVPlayerLooper` | `Player.REPEAT_MODE_ONE` |
-| `controls` | `AVPlayerViewController.showsPlaybackControls` | `PlayerControlView` |
+| `src` | `AVPlayer(url:)` | Not implemented |
+| `autoplay` | `player.play()` on appear | Not implemented |
+| `loop` | `AVPlayerLooper` | Not implemented |
+| `controls` | `AVPlayerViewController.showsPlaybackControls` | Not implemented |
 
-**Android note:** The Android video player is currently a stub. Full playback requires adding ExoPlayer (now bundled as `androidx.media3:media3-exoplayer`) to `android/app/build.gradle`:
-
-```groovy
-implementation "androidx.media3:media3-exoplayer:1.3.1"
-implementation "androidx.media3:media3-ui:1.3.1"
-```
+**Android note:** the generated `MobBridge.kt` has no video player. `:video`
+draws a black box with the text "Video: <src>". Adding Media3 ExoPlayer
+(`androidx.media3:media3-exoplayer`, `androidx.media3:media3-ui`) to
+`android/app/build.gradle` is not enough on its own: the `MobVideoPlayer`
+composable in `MobBridge.kt` also has to be replaced with a player.
 
 iOS reference: [AVPlayerViewController](https://developer.apple.com/documentation/avkit/avplayerviewcontroller)
 Android reference: [Media3 ExoPlayer](https://developer.android.com/media/media3/exoplayer)
@@ -249,11 +262,11 @@ Android reference: [Media3 ExoPlayer](https://developer.android.com/media/media3
 | `tabs` | `TabView` with `.tabItem { Label(...) }` | `Scaffold` + `NavigationBar` + `NavigationBarItem` |
 | `active` | `TabView(selection:)` binding | `selectedItem` state |
 | `on_tab_select` | `Binding.set` calls NIF | `onClick` calls NIF |
-| Tab `icon` | SF Symbol name (string) | Material icon name resolved via string lookup |
+| Tab `icon` | Mob icon name mapped to an SF Symbol, or a raw SF Symbol name | Material icon for a Mob icon name |
 
-iOS tab icons are SF Symbols — pass the symbol name as a string (e.g. `"house"`, `"person.fill"`). See [SF Symbols](https://developer.apple.com/sf-symbols/).
+Tab icons take Mob's logical icon names (`"home"`, `"settings"`, `"search"`, `"user"`, …). iOS maps each to an SF Symbol and passes any other string through as an SF Symbol name (e.g. `"person.fill"`). See [SF Symbols](https://developer.apple.com/sf-symbols/).
 
-Android tab icons use Material icons. The same SF Symbol names work as a best-effort match; unrecognised names fall back to a circle. See [Material Symbols](https://fonts.google.com/icons).
+Android maps `home`, `history`, `list`, `qr_code`, `link`, `snowflake`, `star`, `settings`, `search` and `user` to Material icons. Any other name, an SF Symbol name included, draws a star. See [Material Symbols](https://fonts.google.com/icons).
 
 ---
 
@@ -302,10 +315,10 @@ screen or list with no `background` of its own sits on the page colour.
 
 | Prop | iOS | Android |
 |---|---|---|
-| `label` | `Toggle(label, isOn:)` — label text | `Text` inside a `Row` beside `Switch` |
+| `label` | Not read: iOS takes the label from `text` (`Toggle(text, isOn:)`) | `Text` inside a `Row` beside `Switch` |
 | `value` | `isOn` binding initial value | `checked` state |
 | `on_change` | `.onChange(of: isOn)` → NIF | `onCheckedChange` → NIF |
-| `color` | `.tint(Color)` | `SwitchDefaults.colors(checkedThumbColor:)` |
+| `color` | Not applied | `SwitchDefaults.colors(checkedThumbColor:)` |
 
 ### `:slider`
 

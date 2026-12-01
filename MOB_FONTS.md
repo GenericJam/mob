@@ -12,10 +12,6 @@ was checked on the iOS simulator. What's *not* done yet:
   changes compile and the app builds successfully on both platforms. A
   real "this font is missing, does it visibly fall through to the next
   name" check is still open.
-- `mob_dev`'s new dependency on `mob` (needed so `RuntimeManifest` and the
-  asset planner can call `Mob.Font.android_resource_name/1`) is currently
-  a path dependency in `mob_dev/mix.exs`, pending `mob` publishing a
-  version with `Mob.Font` — see the `TEMP` comment there.
 
 This doc is the living reference (same convention `MOB_STYLES.md` and
 `MOB_PLUGINS.md` follow: one doc, kept current, mixing "what's real" and
@@ -44,7 +40,7 @@ frozen proposal.
 
 | Capability | Status | Where |
 |---|---|---|
-| Per-node `font:` prop | ✅ shipped | `ios/mob_nif.m:688-693` → `MobNode.h:199` → `MobRootView.swift` (`resolvedFont`); Android `MobBridge.kt.eex` (`fontFamilyProp`) |
+| Per-node `font:` prop | ✅ shipped | `ios/mob_nif.m` (`MOB_PROP_font`) → `MobNode.h` (`fontFamily`) → `MobRootView.swift` (`resolvedFont`); Android `MobBridge.kt.eex` (`fontFamilyProp`) |
 | App-level font bundling (`priv/fonts/*.ttf`) | ✅ shipped | `mob_dev/lib/mob_dev/native_build.ex` |
 | Plugin font bundling (`assets: %{fonts: [...]}`) | ✅ shipped | `mob_dev/lib/mob_dev/plugin/assets.ex`, merged in `plugin/merge.ex` |
 | Style font bundling (`assets: %{fonts: [...]}` in `priv/mob_style.exs`) | ✅ shipped in mob_dev 0.7.25 (MOB-476); `mix mob.release --ios` bundles app, plugin and style fonts from 0.7.25 (MOB-480) | `mob_dev/lib/mob_dev/style.ex` (`MobDev.Style.fonts!/1`), merged in `native_build.ex` `collect_all_fonts/0` |
@@ -54,7 +50,7 @@ frozen proposal.
 | App-wide default font | ✅ shipped | `Mob.Theme.fonts[:default]` + `Mob.Renderer.inject_font_default/2` |
 | Plugin-declared default font | ✅ shipped | `default_font: %{family:, file:}` manifest field, `Mob.Plugins.apply_default_font/0` |
 | Declared fallback font/chain | ✅ shipped, compile-verified only | `Mob.Theme.font_fallback` pushed via `notify_native/1`; iOS `MobNode.resolveFontFace` / Android `fontFamilyProp` walk it — **not yet confirmed on a physical device** |
-| Generic family names (`monospace`, `serif`, `sans-serif`, `rounded`) | ✅ shipped (iOS: MOB-566) | iOS `MobFontFace.genericDesigns` (`ios/MobFonts.swift`) → system font design; Android `Typeface.create` — see §6 |
+| Generic family names (`monospace`, `serif`, `sans-serif`, `rounded`) | ✅ shipped (iOS: MOB-566) | iOS `MobFontFace.genericDesigns` (`ios/MobFonts.swift`) → system font design; Android `genericFontFamily` → Compose `FontFamily` — see §6 |
 | Named font tokens (`font: :heading`) | ✅ shipped | `Mob.Renderer.resolve_font/3` |
 | Cross-platform font-name consistency | ✅ fixed | see below |
 
@@ -302,19 +298,20 @@ a richer cascade can be added later if it's ever actually needed.
 
 The fragility was that Android's runtime *re-derived* a resource name
 from a string it couldn't be sure matched what was computed at build
-time. The fix: **stop re-deriving it at runtime.** The Android resource
-name is computed once — `Mob.Font.android_resource_name/1` — and
-carried as an exact string in the theme token; Kotlin just looks it up,
-it never normalizes anything.
+time. The fix: **compute the name once.** The Android resource name is
+computed by `Mob.Font.android_resource_name/1` and carried as an exact
+string in the theme token. Kotlin (`resolveOneFontName`) still lowercases
+the name it gets and replaces characters outside `[a-z0-9_]`, which is the
+same rule, so a token's already-computed name passes through unchanged.
 
 **The constraint this ran into:** the normalization logic used to live
 in `mob_dev` (`lib/mob_dev/plugin/assets.ex`) — a **dev-only**
-dependency (`only: [:dev, :test]` in every generated app's `mix.exs`).
+dependency (`only: :dev` in every generated app's `mix.exs`).
 `Mob.Theme` lives in `mob` core and ships **on-device**; core can't
 depend on a dev-only package's function. So the function moved *into*
 `mob` core (`Mob.Font.android_resource_name/1`), and `mob_dev` added a
-regular (non-dev-only, since `mob_dev` itself never ships on-device —
-only the files it produces do) dependency on `mob` so its asset planner
+dependency on `mob` (`runtime: false`, since `mob_dev` itself never ships
+on-device — only the files it produces do) so its asset planner
 can call the same function. This is the one piece of this feature that
 touched `mob_dev` as well as `mob` core.
 
@@ -342,23 +339,24 @@ asset and work as a primary `font` or inside `font_fallback`:
 
 | Name | iOS (`resolvedFont` / `resolvedUIFont`) | Android (`resolveOneFontName`) |
 |---|---|---|
-| `monospace` | `.system(design: .monospaced)` — SF Mono | `Typeface.create("monospace")` |
-| `serif` | `.serif` — New York | `Typeface.create("serif")` |
-| `sans-serif` | `.default` — SF | `Typeface.create("sans-serif")` is `Typeface.DEFAULT`, which `resolveOneFontName` treats as unresolved: the chain moves on, ending at the default face (sans-serif) |
-| `rounded` | `.rounded` — SF Rounded | no such family: the chain moves on, ending at the default face |
+| `monospace` | `.system(design: .monospaced)` — SF Mono | `FontFamily.Monospace` |
+| `serif` | `.serif` — New York | `FontFamily.Serif` |
+| `sans-serif` | `.default` — SF | `FontFamily.SansSerif` |
+| `rounded` | `.rounded` — SF Rounded | no such family: `resolveOneFontName` treats it as unresolved, so the chain moves on, ending at the default face |
 
 `font_weight` and `italic` apply on top, as they do for a named face. On
-iOS the generic names are matched exactly (lower case, as Android's
-`Typeface.create` takes them) and before `UIFont(name:)`, which never loads
+iOS the generic names are matched exactly (lower case, as Android takes
+them) and before `UIFont(name:)`, which never loads
 them: before MOB-566 "monospace" logged `[mob/font] none of (monospace)
-resolved` and drew the proportional system font. Android also takes its
-other system families (`serif-monospace`, `cursive`, `casual`, …); iOS has
+resolved` and drew the proportional system font. Android also takes
+`cursive` as a generic family, and its other system families
+(`serif-monospace`, `casual`, …) through `Typeface.create`; iOS has
 no matching design for those and treats them as unresolved names.
 
-The two platforms part ways when `sans-serif` or `rounded` is followed by
-more names: iOS stops at the generic name, Android skips it and draws the
-next name that loads. `font: "sans-serif"` with `font_fallback: ["Inter"]`
-is SF on iOS and Inter on Android.
+The two platforms part ways when `rounded` is followed by more names:
+iOS stops at the generic name, Android skips it and draws the next name
+that loads. `font: "rounded"` with `font_fallback: ["Inter"]` is SF
+Rounded on iOS and Inter on Android.
 
 ### Where font files come from
 
@@ -410,9 +408,8 @@ separate axis, handled by `font_fallback`, independent of which default
   `theme:` module's struct. The optional `assets: %{fonts: [...]}` ships
   the files the theme names (MOB-476, `MobDev.Style.validate/1` and
   `fonts!/1`).
-- `mob_dev/mix.exs`: new dependency on `mob` (currently a `path: "../mob"`
-  dep pending a published `mob` version with `Mob.Font` — see the `TEMP`
-  comment there), so the asset planner and `RuntimeManifest` can call
+- `mob_dev/mix.exs`: dependency on `mob` (`{:mob, "~> 0.9.26", runtime: false}`),
+  so the asset planner and `RuntimeManifest` can call
   `Mob.Font.android_resource_name/1`.
 
 ## Documentation
@@ -433,6 +430,3 @@ separate axis, handled by `font_fallback`, independent of which default
   device-verified.** A real device check (point `font:` at a name that
   doesn't exist, confirm the fallback list's next name visibly renders)
   is still open.
-- `mob_dev`'s dependency on `mob` is a temporary path dependency —
-  needs to become a real version constraint once `mob` publishes a
-  version containing `Mob.Font`.
