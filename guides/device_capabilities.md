@@ -210,11 +210,11 @@ def handle_info({:files, :cancelled}, socket) do
 end
 ```
 
-> **Platform note:** iOS filters by `UTType`, so an extension narrows the picker even for a custom type. The Android picker currently offers every file whatever `:types` says. Check the result with `Mob.Files.accept/2` to get the same behaviour on both. `{:uti, id}` names an iOS type directly.
+> **Platform note:** iOS filters by `UTType`, so an extension narrows the picker even for a custom type. The Android picker currently offers every file whatever `:types` says, so filter the result there with `Mob.Files.accept/2`. Don't run `accept/2` on iOS picks with semantic groups or MIME types: iOS picks carry no `:mime`, so only extension specs match there (the picker has already filtered anyway). `{:uti, id}` names an iOS type directly.
 
 ## Camera preview
 
-Display a live camera feed inline. The preview needs the `:camera` permission like a capture does, but mounting it doesn't request it: request `:camera` first (see [permissions](permissions.html)). The `<CameraPreview>` render-tree node lives in core, but the preview session API is `MobCamera` (`mob_camera` plugin). The session matters on iOS; on Android the node binds the camera itself (CameraX), and `MobCamera.start_preview/2` only records the facing.
+Display a live camera feed inline. The preview needs the `:camera` permission like a capture does, but mounting it doesn't request it: request `:camera` first (see [permissions](permissions.html)). The `<CameraPreview>` render-tree node lives in core, but the preview session API is `MobCamera` (`mob_camera` plugin). The session matters on iOS; on Android the node binds the camera itself (CameraX) using its own `facing` prop, and `MobCamera.start_preview/2` only records the facing.
 
 ```elixir
 def mount(_params, _session, socket) do
