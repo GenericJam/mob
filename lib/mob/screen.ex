@@ -64,7 +64,7 @@ defmodule Mob.Screen do
 
   @callback render(assigns :: map()) :: map()
 
-  @callback handle_event(event :: String.t(), params :: map(), socket :: socket()) ::
+  @callback handle_event(event :: term(), params :: map(), socket :: socket()) ::
               {:noreply, socket()} | {:reply, map(), socket()}
 
   @callback handle_info(message :: term(), socket :: socket()) ::
@@ -216,7 +216,7 @@ defmodule Mob.Screen do
   Dispatch a UI event to the screen process. Returns `:ok` synchronously once
   the event has been processed and the state updated.
   """
-  @spec dispatch(pid(), String.t(), map()) :: :ok
+  @spec dispatch(pid(), term(), map()) :: :ok
   defdelegate dispatch(pid, event, params), to: Mob.Router
 
   @doc """

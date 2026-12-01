@@ -10,6 +10,15 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Changed
+- **Event typespecs accept any term.** `Mob.Screen.dispatch/3`,
+  `Mob.Router.dispatch/3`, `Mob.Screen.Server.dispatch/3`,
+  `Mob.ComponentServer.dispatch/3`, the `handle_event/3` callbacks of
+  `Mob.Screen` and `Mob.Component`, and `Mob.ScreenCase.render_event/3` took
+  `String.t()` events, though the event reaches `handle_event/3` unchanged.
+  Dialyzer no longer flags atom or tuple events, and `render_event/3` no longer
+  rejects them. (GenericJam/mob#245, #274, thanks @datek)
+
 ### Documentation
 - **The published guides were checked against the code and corrected.**
   Getting started now lists the real toolchain (Xcode 26+, Zig 0.17.0, NDK

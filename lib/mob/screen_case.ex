@@ -181,13 +181,12 @@ defmodule Mob.ScreenCase do
   Dispatch a `handle_event/3` (the explicit-event style) and return the updated
   `View`. In-BEAM only; on a device, drive with `Mob.Test.tap/2`.
   """
-  @spec render_event(View.t(), String.t(), map()) :: View.t()
+  @spec render_event(View.t(), term(), map()) :: View.t()
   def render_event(
         %View{source: :beam, module: module, socket: socket} = view,
         event,
         params \\ %{}
-      )
-      when is_binary(event) do
+      ) do
     {:noreply, socket} = module.handle_event(event, params, socket)
     %{view | socket: socket}
   end

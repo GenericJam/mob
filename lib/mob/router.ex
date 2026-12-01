@@ -248,7 +248,7 @@ defmodule Mob.Router do
   Dispatch a UI event to the screen process. Returns `:ok` synchronously once
   the event has been processed and the state updated.
   """
-  @spec dispatch(pid(), String.t(), map()) :: :ok
+  @spec dispatch(pid(), term(), map()) :: :ok
   def dispatch(pid, event, params), do: GenServer.call(pid, {:event, event, params}, :infinity)
 
   @doc """

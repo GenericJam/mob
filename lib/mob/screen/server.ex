@@ -87,7 +87,7 @@ defmodule Mob.Screen.Server do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
   @doc "Run a user event, returning any navigation action it produced."
-  @spec dispatch(pid(), String.t(), map()) :: {:ok, term() | nil}
+  @spec dispatch(pid(), term(), map()) :: {:ok, term() | nil}
   def dispatch(pid, event, params) do
     # No deadline. The screen returns its nav action in the reply, having
     # already cleared it from its socket, so a timeout here does not fail the
