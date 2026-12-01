@@ -11,12 +11,13 @@ BEAM running on a real iPhone for the first time.
 
 The iOS simulator runs on macOS. The app process is a macOS process. This means:
 
-- `/tmp` is the Mac's `/tmp` — shared between the simulator and the host. OTP
-  can live at a fixed path like `/tmp/otp-ios-sim` and be found at runtime.
+- `/tmp` is the Mac's `/tmp`, and the simulator sees the Mac's filesystem. OTP
+  lives at a host path (`~/.mob/runtime/ios-sim`; `/tmp/otp-ios-sim` for older
+  projects) and is found at runtime.
 - The network stack is the Mac's network stack. EPMD running on the Mac is
   reachable from the simulator on `localhost:4369`.
 - `dlopen` works normally. `.so` NIFs load without restriction.
-- Memory limits are the Mac's limits. The BEAM's default 1 GB virtual super
+- Memory limits are the Mac's limits. The BEAM's default 1 GB literal super
   carrier reservation succeeds.
 - Executables in the bundle can be `exec`'d without restriction.
 
@@ -27,13 +28,24 @@ that gives no obvious error.
 
 ## Happy path
 
+`mix mob.deploy --native` does all of this for you: mob_dev downloads a
+prebuilt runtime (`otp-ios-device-<hash>`, currently OTP 29.1.2 /
+`erts-17.1.1`) and links and bundles it. The steps below explain what that
+runtime and build do, simplified. The runtime's actual recipe is in mob_dev's
+`scripts/release/`: `xcompile_ios_device.sh` (mob's xcomp config and three
+iOS patches, `--without-ssl`), `openssl/ios_device.sh` and
+`openssl/build_crypto_static_ios_device.sh` (static `crypto`), and
+`tarball_ios_device.sh`, which also takes the `crypto`, `public_key` and
+`ssl` applications from the Android build. Start from those if you build your
+own.
+
 ### 1. Build OTP from source for `arm64-apple-ios`
 
 ```bash
 cd /tmp/otp_ios_device_build
 git clone https://github.com/erlang/otp.git
 cd otp
-git checkout OTP-28.1
+git checkout OTP-29.1.2
 
 ./otp_build autoconf
 ./configure \
@@ -42,7 +54,6 @@ git checkout OTP-28.1
   --with-ssl=no \
   --disable-jit \
   --disable-esock \
-  --without-asn1 \
   --without-runtime_tools \
   --without-os_mon \
   CC="xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=17.0 \
@@ -57,9 +68,10 @@ Critical flags and why:
   The simulator's macOS process has no such restriction.
 - `--disable-esock` — `net/if_arp.h` is missing from the iOS SDK; configure
   fails without this.
-- `--without-asn1 --without-runtime_tools --without-os_mon` — these OTP
-  applications contain NIFs that reference ERTS symbols not exported from a
-  static `libbeam.a`. The linker cannot resolve them.
+- `--without-runtime_tools --without-os_mon` — these OTP applications contain
+  NIFs that reference ERTS symbols not exported from a static `libbeam.a`. The
+  linker cannot resolve them. Keep `asn1`: `public_key` needs it, and its NIF
+  is linked statically (`asn1rt_nif.a`, see pitfalls).
 
 ### 2. Assemble the OTP cache
 
@@ -67,7 +79,7 @@ Collect static libs from the build tree into a cache directory:
 
 ```
 cache/otp-ios-device-<hash>/
-  erts-16.1/
+  erts-17.1.1/
     include/          ← copy from build: erts/include/ + erts/aarch64-apple-ios/
     lib/
       libbeam.a            ← from bin/aarch64-apple-ios/
@@ -84,8 +96,8 @@ cache/otp-ios-device-<hash>/
 
 ### 3. Bundle OTP inside the `.app`
 
-On the simulator, `/tmp` is shared with the Mac so OTP can live at a fixed path.
-On the device, `/tmp` is the app's sandbox — empty on every install. OTP must be
+On the simulator, OTP lives at a host path the app reads at launch. On the
+device, `/tmp` is the app's sandbox, empty on every install. OTP must be
 bundled inside the `.app` and the path resolved at runtime:
 
 ```objc
@@ -106,20 +118,25 @@ rsync -a --delete "$OTP_ROOT/mob_qa/"   "$OTP_BUNDLE/mob_qa/"
 mkdir -p "$OTP_BUNDLE/$ERTS_VSN/bin"    # BINDIR must exist (even if empty)
 ```
 
-Compile `mob_beam.m` with `-DMOB_BUNDLE_OTP -DERTS_VSN=\"erts-16.1\" -DOTP_RELEASE=\"28\"`.
+Compile `mob_beam.m` with `-DMOB_BUNDLE_OTP -DERTS_VSN=\"erts-17.1.1\" -DOTP_RELEASE=\"29\"`.
 
-### 4. Cap the BEAM memory super carrier
+### 4. Cap the BEAM literal super carrier
 
-The BEAM reserves a 1 GB virtual address range for its memory super carrier by
-default. macOS grants this without complaint. iOS on real hardware rejects it and
-the process is killed silently before any Elixir code runs. Add `-MIscs 10` to
-the `erl_start` args to cap it at 10 MB:
+The BEAM reserves a 1 GB virtual address range for its literal super carrier by
+default. macOS grants this without complaint. iOS on real hardware rejects it.
+Mob's default flags pass `-MIscs 128` to `erl_start`, a 128 MB reservation iOS
+accepts:
 
 ```c
-#ifdef MOB_BUNDLE_OTP
-"-MIscs", "10",
-#endif
+static const char *s_default_flags[] = {..., "-MIscs", "128", NULL};
 ```
+
+Don't go much lower: an earlier `-MIscs 10` filled up once an embedded
+Livebook ran `Mix.install`, and the VM aborted with
+`literal_alloc: Cannot allocate N bytes`. A `mob_beam_flags` file in the app's
+BEAM directory (written by `mix mob.deploy --schedulers N` or
+`--beam-flags "..."`) replaces the default flags, so include `-MIscs 128` in
+it.
 
 ### 5. Run EPMD as an in-process thread
 
@@ -128,7 +145,11 @@ On the simulator this works because the Mac's EPMD is already running and
 reachable via the shared network stack. On the device, there is no EPMD.
 
 The fix: compile the EPMD sources directly into the app binary and start them
-on a `pthread` before calling `erl_start`:
+on a `pthread` before calling `erl_start`. mob_dev patches two things in the
+EPMD source first: `epmd.c` so it never calls `run_daemon` (`fork()`), and,
+from mob_dev 0.7.34, `epmd_srv.c`'s `do_accept` so the `accept()` errors that
+follow a screen lock are retried quietly instead of exiting the app or
+flooding `beam_stdout.log`:
 
 ```bash
 # In build_device.sh — compile EPMD with renamed main()
@@ -156,12 +177,15 @@ static void* epmd_thread(void *arg) {
 }
 #endif
 
-// ... before erl_start() ...
+// ... before erl_start(), only when port 4369 is free
+// (see "One mob app with distribution per phone" below) ...
 #ifdef MOB_BUNDLE_OTP
-pthread_t epmd_t;
-pthread_create(&epmd_t, NULL, epmd_thread, NULL);
-pthread_detach(epmd_t);
-usleep(300000);  // give EPMD 300ms to bind port 4369
+if (!epmd_held) {
+    pthread_t epmd_t;
+    pthread_create(&epmd_t, NULL, epmd_thread, NULL);
+    pthread_detach(epmd_t);
+    usleep(300000);  // give EPMD 300ms to bind port 4369
+}
 #endif
 ```
 
@@ -171,8 +195,10 @@ which is not permitted in iOS sandboxed apps.
 ### 6. Register third-party NIFs in the static NIF table
 
 iOS cannot `dlopen` `.so` NIFs. All NIFs must be statically linked into the
-binary and registered in `driver_tab_ios.c` (which overrides ERTS's
-`erts_static_nif_tab` by being linked before `libbeam.a`).
+binary and registered in the static NIF table, which overrides ERTS's
+`erts_static_nif_tab` by being linked before `libbeam.a`. mob_dev generates it
+as `priv/generated/driver_tab_ios.zig` from `:static_nifs` in `mob.exs` (`mix
+mob.regen_driver_tab`; `--format c` writes `driver_tab_ios.c`, shown below).
 
 For exqlite's `sqlite3_nif`:
 
@@ -202,6 +228,10 @@ ErtsStaticNif erts_static_nif_tab[] = {
 
 The BEAM on a physical device supports full Erlang distribution — `mix mob.connect`,
 `Mob.Test.*`, hot code push, and direct IEx RPC all work the same as on the simulator.
+One difference: a fast `mix mob.deploy` that reaches a physical iPhone over
+distribution hot-loads the new modules but doesn't write them to the phone, so
+they are gone after the app restarts. Use `mix mob.deploy --native` to make a
+change last.
 
 The node name is determined at startup. A launch that sets `MOB_NODE_HOST` to one of
 the device's own IPv4 addresses gets that address (see below); otherwise the device's
@@ -243,6 +273,26 @@ reconnects without needing a restart.
 
 **If distribution isn't working:** force-quit the app and relaunch it so it picks
 up the current network state. `mix mob.connect` will find it automatically.
+
+### One mob app with distribution per phone
+
+Each mob development app runs its own EPMD on port 4369, and iOS suspends the
+app in the background, its EPMD included. So a phone runs one mob app with
+distribution at a time. A launch that finds 4369 held by another mob app stops
+on the startup error screen ("another mob app on this phone holds EPMD port
+4369", also written to `Documents/mob_diag_dist_port.txt`; mob 0.9.35).
+`mix mob.deploy` and `mix mob.connect` stop the other mob apps they installed
+on the phone before launching, and name each one (mob_dev 0.7.33). The dist
+port on a physical iPhone stays 9101 unless you pass `--dist-port`. See
+[Troubleshooting](troubleshooting.md#iphone-a-second-mob-app-stops-with-another-mob-app-on-this-phone-holds-epmd-port-4369).
+
+### After a screen lock
+
+With mob_dev 0.7.34 or later, locking the phone no longer kills a dev build
+or fills its storage (see step 5). EPMD's and the node's listeners still don't
+come back after a lock, so run `mix mob.connect` again with the cable in; it
+relaunches the app. Over WiFi alone it can't find the phone (it looks for it
+through EPMD), so relaunch the app on the phone first.
 
 ### USB (recommended for development)
 
@@ -356,7 +406,8 @@ pull Documents off the device without needing Xcode.
 
 Mob's `mob_beam.m` does this for every app (`Documents/beam_stdout.log`,
 emptied at each launch). Past 8 MB the log moves to `beam_stdout.log.1`,
-replacing the older one, and a fresh file takes over, so look in both.
+replacing the older one, and a fresh file takes over, so look in both. A
+launch also deletes the previous run's `beam_stdout.log.1` (mob 0.9.36).
 
 ### `system()` unavailable on iOS
 
@@ -407,16 +458,17 @@ bundling:
 
 - Remove `lib/erlang/` (it's a duplicate of the top-level layout)
 - Remove unused OTP apps: `common_test`, `diameter`, `edoc`, `erl_interface`,
-  `eunit`, `inets`, `mnesia`, `parsetools`, `public_key`, `reltool`,
-  `syntax_tools`, `tools`, `xmerl`
+  `eunit`, `inets`, `mnesia`, `parsetools`, `reltool`,
+  `syntax_tools`, `tools`, `xmerl`. Keep `crypto`, `public_key` and `ssl`:
+  HTTPS needs them, and mob's runtime ships them.
 
 Target: `lib/` under 40 MB, total `.app/otp/` bundle under 50 MB.
 
 ### ERTS version vs OTP release version
 
-OTP-28.1 installs as `erts-16.1`, not `erts-16.3` (which is OTP-28.3). The
-`OTP_RELEASE` passed to `-boot` must match the actual release number. Always
-auto-detect:
+OTP 29.1.2 installs as `erts-17.1.1`; the ERTS version doesn't follow the
+OTP release number. The `OTP_RELEASE` passed to `-boot` must match the actual
+release number. Always auto-detect:
 
 ```bash
 ERTS_VSN=$(ls "$OTP_ROOT" | grep '^erts-' | sort -V | tail -1)
@@ -424,7 +476,7 @@ ERTS_VSN=$(ls "$OTP_ROOT" | grep '^erts-' | sort -V | tail -1)
 
 And pass matching compile-time defines:
 ```bash
--DERTS_VSN=\"erts-16.1\" -DOTP_RELEASE=\"28\"
+-DERTS_VSN=\"erts-17.1.1\" -DOTP_RELEASE=\"29\"
 ```
 
 ### `BINDIR` must exist even though binaries can't run
@@ -450,9 +502,9 @@ for f in "$OTP_ROOT"/*.png "$OTP_ROOT"/*.jpg; do
 done
 ```
 
-On the simulator `ROOTDIR` points to the Mac's `/tmp/otp-ios-sim` which is
-writable and populated by the deployer, so assets are always there. On the
-device they must be in the bundle.
+On the simulator `ROOTDIR` points to the runtime on the Mac
+(`~/.mob/runtime/ios-sim`), which the deployer populates, so assets are
+always there. On the device they must be in the bundle.
 
 ### Crash dump is written to Documents, not /tmp
 

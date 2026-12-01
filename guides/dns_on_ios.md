@@ -38,9 +38,9 @@ first in the chain.
 
 ## What mob already does for you
 
-Before any of this matters, `Mob.App.start/0` runs
-`Mob.App.configure_ios_inet_db/0` on iOS (both simulator and device),
-which switches the lookup chain to `[:file]` and seeds `localhost`.
+Before any of this matters, the `start/0` that `use Mob.App` gives your
+app module runs `Mob.App.configure_ios_inet_db/0` on iOS (both simulator
+and device), which switches the lookup chain to `[:file]` and seeds `localhost`.
 That's the minimum needed so `Node.connect`, `:erpc.call`, and
 `gen_tcp.connect/3` with a binary host don't crash the calling
 process on the first lookup. Apps don't have to do anything for
@@ -220,9 +220,10 @@ in-process and works either way.
 | Per-host setup required? | No | Yes (`resolve/1` per hostname, or `preresolve/1` for a batch) |
 | Code surface | One function call at startup | NIF + Elixir wrapper |
 
-**Default to `configure_pure_beam`.** It covers everything most apps
-talk to (consumer Wi-Fi or cellular + public-internet endpoints) with
-one line of setup.
+**Default to `configure_pure_beam`.** It covers public-internet endpoints
+on consumer Wi-Fi with one line of setup. On cellular, carriers commonly
+block its default public resolvers (`:nxdomain`): `preresolve/1` the
+hosts you call, or pass `:nameservers` you know are reachable.
 
 **Reach for `resolve/1` per-host** when you specifically need the
 Apple-resolver behaviour from the table above. The two compose — the
@@ -393,7 +394,7 @@ GenServer.call(Req.FinchSupervisor, ...)
 ```
 
 Fix: explicitly start the HTTP client and the cert store in your
-`on_start/0`, after `Mob.DNS.preresolve/1`:
+`on_start/0`, before `Mob.DNS.preresolve/1`:
 
 ```elixir
 def on_start do
@@ -411,7 +412,7 @@ end
 Same pattern for `:finch`/`:mint`/`:httpoison`/`:tesla` if you're
 using those directly.
 
-### 2. TLS trust store — `:castore` or `:public_key.cacerts_load!/0`
+### 2. TLS trust store — `:castore` or `:public_key.cacerts_load/0`
 
 Mint's HTTPS path verifies the server certificate by default and
 needs a CA bundle. On iOS-device builds the default
@@ -424,7 +425,7 @@ options:
 Req.get(url, connect_options: [transport_opts: [cacertfile: ...]])
 
 # Option B — load the OS CA store (OTP 25+)
-:public_key.cacerts_load!()
+:ok = :public_key.cacerts_load()
 Req.get(url, connect_options: [
   transport_opts: [cacerts: :public_key.cacerts_get()]
 ])
@@ -447,12 +448,13 @@ the seeded IP until you call `resolve/1` again, which replaces it.
 For long-running apps that talk to volatile endpoints, schedule a
 periodic re-resolve.
 
-### 4. Hot-push doesn't re-run `on_start/0`
+### 4. A hot load doesn't re-run `on_start/0`
 
 `mix mob.deploy` (without `--native`) hot-loads new BEAMs via
-`:code.load_binary` — the running app's `on_start/0` is *not*
-re-invoked, and the on-disk `.beam` files in the app's Documents
-dir aren't updated. If you change `on_start/0` (e.g., to add the
-`ensure_all_started` calls above), use `mix mob.deploy --native`
-to actually reinstall the app with the new beams on disk so a
-restart will pick them up.
+`:code.load_binary` when it reaches the app over distribution — the
+running app's `on_start/0` is *not* re-invoked. On a simulator, emulator
+or Android device it also writes the BEAMs to the device, so restarting
+the app runs the new `on_start/0`. A physical iPhone gets the hot load
+only: if you change `on_start/0` (e.g., to add the `ensure_all_started`
+calls above), use `mix mob.deploy --native` to put the new beams on disk
+so a restart will pick them up.

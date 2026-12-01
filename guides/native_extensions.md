@@ -63,13 +63,15 @@ and any required source files in one Igniter run.
 | Feature | What it gives you |
 |---|---|
 | `liveview` | Phoenix LiveView mode — app renders a local web view |
-| `camera` | Camera permission + capture API |
-| `photo_library` | Photo picker + saving |
+| `camera` | Camera permission entries in Info.plist and AndroidManifest.xml (the capture API is the `mob_camera` plugin) |
+| `photo_library` | iOS `NSPhotoLibraryAddUsageDescription` for saving (the picker is the `mob_photos` plugin) |
 | `file_sharing` | iOS Files-app integration + Android FileProvider |
-| `location` | Coarse + fine location permissions and API |
-| `notifications` | Push notifications (entitlement + APNs / FCM glue) |
+| `location` | Location permission entries (the API is the `mob_location` plugin) |
+| `notifications` | iOS push entitlement (`aps-environment`); the API is the `mob_notify` plugin, sending is `mob_push` |
 | `pythonx` | Embedded CPython interpreter on iOS + Android |
 | `mlx` | Apple MLX tensor math + EMLX Nx backend (iOS) |
+| `nxeigen` | NxEigen Nx backend (Eigen, CPU) on iOS + Android |
+| `tflite` | TensorFlow Lite models via `nx_tflite_mob` on iOS + Android |
 
 ```bash
 mix mob.enable camera photo_library     # multiple in one command
