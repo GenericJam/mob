@@ -15,13 +15,14 @@ defmodule Mob.Permissions do
   Plugins can add their own capabilities (`mob_location` owns `:location`,
   `mob_photos` owns `:media` and `:media_save`): the plugin registers a native handler that the platform
   permission registry dispatches to. `request/2` therefore accepts any atom and
-  lets the native layer decide whether it is a known capability — an unrecognized
-  one returns `badarg` from the NIF (surfacing as an `ArgumentError`).
+  lets the native layer decide whether it is a known capability — on iOS an
+  unrecognized one returns `badarg` from the NIF (surfacing as an
+  `ArgumentError`); the Android template answers `{:permission, cap, :denied}`.
 
   Capabilities that need *no* permission: haptics, keyboard, clipboard, share sheet, file picker.
 
-  > **Beyond `request/2`**: each capability also needs a matching
-  > `Info.plist` key (iOS) and `AndroidManifest.xml` entry (plugins add
+  > **Beyond `request/2`**: each capability except `:notifications` also needs
+  > a matching `Info.plist` key (iOS), and each needs its `AndroidManifest.xml` entry (plugins add
   > theirs at native build). Without the iOS key, a location request is
   > silently suppressed (no dialog, no event), and a camera, microphone or
   > photo-library request terminates the app. See

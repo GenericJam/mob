@@ -44,8 +44,8 @@ defmodule Mob.Files do
     * **iOS** filters by `UTType`, which it can derive from an extension even
       for an unregistered custom type. So `types: ["livemd"]` *strictly* limits
       the picker to `.livemd` files.
-    * **Android** currently ignores `:types`: the generated bridge always
-      opens the picker with `*/*`, so the user can tap any file. (SAF itself
+    * **Android** currently ignores `:types`: the generated `MainActivity`
+      always opens the picker with `*/*`, so the user can tap any file. (SAF itself
       filters by MIME type only, so even once wired, a custom extension with
       no registered MIME (`.livemd`) could not be narrowed at the picker.)
 
@@ -61,8 +61,10 @@ defmodule Mob.Files do
       end
 
   `accept/2` matches on the result's `name`/`mime`, so it enforces extensions,
-  MIME types, and semantic groups. A `{:uti, _}` spec can't be checked from the
-  result and is treated as already-enforced by the iOS picker.
+  MIME types, and semantic groups on Android. iOS picks carry no `:mime`, so
+  there only extension specs can match (the iOS picker has already filtered).
+  A `{:uti, _}` spec can't be checked from the result and is treated as
+  already-enforced by the iOS picker.
 
   ## "Open with" — files handed to us by another app
 
@@ -152,8 +154,8 @@ defmodule Mob.Files do
   @doc """
   Return the document another app asked us to open, or `:none`.
 
-  Call once from your root screen's `mount/3`. The item has the same shape as
-  `pick/2` results:
+  Call once from your root screen's `mount/3`. The item has the shape of
+  `pick/2` results, with `mime:` on both platforms:
 
       %{path: "/tmp/demo.livemd", name: "demo.livemd",
         mime: "text/markdown", size: 1234}

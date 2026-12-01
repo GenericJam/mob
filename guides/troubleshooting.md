@@ -513,7 +513,7 @@ logical viewport. The intended contract is documented in
 lands in the dead centre of the rendered canvas regardless of actual
 pixel size or device density. `MobBridge.kt` is generated once per app
 and never re-rendered, so a `MobCanvas` written by hand (mob_new
-templates have generated one since 0.3.1) can still be a 1 coord =
+templates have generated one since 0.1.33) can still be a 1 coord =
 1 pixel renderer.
 
 **Fix:** Copy `MobCanvas`, `drawCanvasOp` and `canvasFloat` from a
