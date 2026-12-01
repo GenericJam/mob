@@ -169,7 +169,7 @@ escape hatch.
 
   # Theme struct module. Provides color / spacing / radius / type-scale
   # tokens consumed by every component when this style is active.
-  theme: Mob.Theme.Material3
+  theme: MobM3.Theme
 }
 ```
 
@@ -214,7 +214,7 @@ native views for each primitive it wants to restyle visually.
   style_spec_version: 1,
   description: "Material Design 3 (Material You)",
 
-  theme: Mob.Theme.Material3,
+  theme: MobM3.Theme,
 
   # Per-component native overrides. Each entry maps a built-in
   # primitive atom to a platform-specific view. mob_dev's compile
