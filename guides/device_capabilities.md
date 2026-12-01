@@ -2,17 +2,22 @@
 
 All device APIs in Mob follow a consistent pattern: call the function from a callback (returning the socket unchanged), then handle the result in `handle_info/2`. APIs never block the screen process.
 
-Since 0.7.0, several capabilities ship as first-party **plugins** rather than in core: `MobCamera` (`mob_camera`), `MobPhotos` (`mob_photos`), `MobLocation` (`mob_location`), `MobBiometric` (`mob_biometric`), `MobScanner` (`mob_scanner`), and `MobNotify` (`mob_notify`). Activating one is the same two steps for each — add the dep, list it in `mob.exs`:
+Since 0.7.0, several capabilities ship as first-party **plugins** rather than in core: `MobCamera` (`mob_camera`), `MobPhotos` (`mob_photos`), `MobLocation` (`mob_location`), `MobBiometric` (`mob_biometric`), `MobScanner` (`mob_scanner`), and `MobNotify` (`mob_notify`). Activating one is the same steps for each — add the dep, list it in `mob.exs`, and trust its signing key once:
 
 ```elixir
 # mix.exs
-{:mob_camera, "~> 0.1"}
+{:mob_camera, "~> 0.2"}
 
 # mob.exs
 config :mob, :plugins, [:mob_camera]
 ```
 
-See the [Plugins guide](plugins.md). Everything else on this page (haptics, clipboard, share, files, audio, motion, storage, web view, alerts) is core.
+```bash
+mix deps.get
+mix mob.plugin.trust mob_camera
+```
+
+See the [Plugins guide](plugins.md). Everything else on this page (haptics, keyboard, clipboard, share, files, audio, text-to-speech, motion, deep links, storage, web view, alerts) is core.
 
 ## Permissions
 
@@ -33,16 +38,16 @@ def handle_info({:permission, :camera, :denied}, socket) do
 end
 ```
 
-**Capabilities that require permission:** `:camera`, `:microphone`, `:photo_library`, `:location`, `:notifications`
+**Capabilities that require permission:** `:camera` (registered by `mob_camera`), `:microphone`, `:photo_library`, `:notifications`, plus `:location` (registered by `mob_location`) and `:media` / `:media_save` (registered by `mob_photos`)
 
 **No permission needed:** haptics, keyboard, clipboard, share sheet, file picker.
 
 > **`Mob.Permissions.request/2` is only half the picture.** Each
 > permission-gated capability also needs an `Info.plist` usage
 > description (iOS) and `AndroidManifest.xml` `uses-permission` entry
-> (Android). The default `mix mob.new` template covers camera +
-> microphone on iOS and most capabilities on Android, but leaves
-> location, photo library, etc. for you to add explicitly. See
+> (Android). The default `mix mob.new` template covers the microphone;
+> each plugin adds the entries for its own capabilities at build time
+> (`mob_camera` the camera, `mob_location` location, and so on). See
 > [permissions](permissions.html) for the per-capability table, the
 > iOS-specific gotchas, and a diagnostic checklist for "the dialog
 > never appears".
@@ -165,15 +170,17 @@ end
 
 ## Photos
 
-Browse and pick from the photo library. `MobPhotos` ships in the `mob_photos` plugin. Requires `:photo_library` permission.
+Browse and pick from the photo library. `MobPhotos` ships in the `mob_photos` plugin. The picker runs out of process, so `pick/2` needs no permission; enumerating the whole library (`MobPhotos.list_media/2`) needs `:media`.
 
 ```elixir
 socket = MobPhotos.pick(socket)
 socket = MobPhotos.pick(socket, max: 5)  # pick up to 5
 
-def handle_info({:photos, :picked, photos}, socket) do
-  # photos is a list of %{path: path, width: w, height: h} maps
-  {:noreply, Mob.Socket.assign(socket, :photos, photos)}
+def handle_info({:photos, :picked, items}, socket) do
+  # items is a list of %{path: path, type: type, name: name, size: bytes,
+  #   width: w, height: h} maps; type is :image | :video on iOS,
+  #   "image" | "video" on Android
+  {:noreply, Mob.Socket.assign(socket, :photos, items)}
 end
 
 def handle_info({:photos, :cancelled}, socket) do
@@ -187,20 +194,25 @@ Open the system file picker:
 
 ```elixir
 socket = Mob.Files.pick(socket)
-socket = Mob.Files.pick(socket, types: ["public.pdf", "public.text"])  # iOS UTI strings
-socket = Mob.Files.pick(socket, types: ["application/pdf", "text/plain"])  # Android MIME types
+socket = Mob.Files.pick(socket, types: [:pdf, :text])           # semantic groups
+socket = Mob.Files.pick(socket, types: ["livemd"])              # an extension
+socket = Mob.Files.pick(socket, types: ["application/pdf"])     # a MIME type
 
 def handle_info({:files, :picked, files}, socket) do
-  # files is a list of %{path: path, name: name, size: bytes} maps
+  # files is a list of %{path: path, name: name, mime: mime, size: bytes} maps
   {:noreply, Mob.Socket.assign(socket, :files, files)}
+end
+
+def handle_info({:files, :cancelled}, socket) do
+  {:noreply, socket}
 end
 ```
 
-> **Platform note:** `types` uses iOS UTI strings on iOS (`"public.pdf"`) and MIME type strings on Android (`"application/pdf"`). To support both platforms with the same call, pass both forms — the platform ignores strings it doesn't recognise. See [Platform-specific props](components.md#platform-specific-props) for a cleaner pattern.
+> **Platform note:** iOS filters by `UTType`, so an extension narrows the picker even for a custom type. Android filters by MIME type only, so a custom extension with no registered MIME type can't narrow it there. Check the result with `Mob.Files.accept/2` to get the same behaviour on both. `{:uti, id}` names an iOS type directly.
 
 ## Camera preview
 
-Display a live camera feed inline (no OS permission dialog for preview). The `<CameraPreview>` render-tree node lives in core, but the preview session API is `MobCamera` (`mob_camera` plugin):
+Display a live camera feed inline (no OS permission dialog for preview). The `<CameraPreview>` render-tree node lives in core, but the preview session API is `MobCamera` (`mob_camera` plugin). The session matters on iOS; on Android the node binds the camera itself (CameraX), and `MobCamera.start_preview/2` only records the facing.
 
 ```elixir
 def mount(_params, _session, socket) do
@@ -334,10 +346,12 @@ socket = Mob.Motion.start(socket)
 socket = Mob.Motion.start(socket, interval_ms: 100)
 socket = Mob.Motion.stop(socket)
 
-def handle_info({:motion, %{ax: ax, ay: ay, az: az, gx: gx, gy: gy, gz: gz}}, socket) do
+def handle_info({:motion, %{accel: {ax, ay, az}, gyro: {_gx, _gy, _gz}, timestamp: _ms}}, socket) do
   {:noreply, Mob.Socket.assign(socket, :motion, %{ax: ax, ay: ay, az: az})}
 end
 ```
+
+`accel` is in m/s² with gravity included, `gyro` in rad/s. Add `sensors: [:accelerometer, :gyro, :magnetometer]` to also get `mag` and `heading` (see `Mob.Motion`).
 
 ## Biometric authentication
 
@@ -350,7 +364,13 @@ def handle_info({:biometric, :success}, socket) do
   {:noreply, Mob.Socket.assign(socket, :authenticated, true)}
 end
 
-def handle_info({:biometric, :failure, reason}, socket) do
+# The user or the system cancelled
+def handle_info({:biometric, :failure}, socket) do
+  {:noreply, socket}
+end
+
+# No hardware, nothing enrolled, locked out, or repeated mismatch
+def handle_info({:biometric, :not_available}, socket) do
   {:noreply, socket}
 end
 ```
@@ -365,13 +385,15 @@ iOS uses Face ID / Touch ID. Android uses `BiometricPrompt`.
 socket = MobScanner.scan(socket)
 
 def handle_info({:scan, :result, %{type: type, value: value}}, socket) do
-  # type: :qr | :ean | :upc | etc.
+  # type: :qr, :ean13, :ean8, :code128, ... (see MobScanner)
   {:noreply, Mob.Socket.assign(socket, :scanned, value)}
 end
 
 def handle_info({:scan, :cancelled}, socket) do
   {:noreply, socket}
 end
+
+# Also possible: {:scan, :permission_denied} and {:scan, :not_available}
 ```
 
 ## Notifications

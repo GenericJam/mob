@@ -10,10 +10,10 @@ platform-approved background mechanisms.
 For most server-driven work, use push notifications:
 
 1. The app registers with APNs or FCM via `MobNotify.register_push/1`.
-   (`MobNotify` ships in the `mob_notify` plugin — add the dep + activate in
-   `mob.exs`; see the [Plugins guide](plugins.md). Delivery of
-   `{:notification, notif}` and `{:push_token, ...}` messages is core
-   behavior.)
+   (`MobNotify` ships in the `mob_notify` plugin — add the dep, activate it in
+   `mob.exs` and trust it with `mix mob.plugin.trust mob_notify`; see the
+   [Plugins guide](plugins.md). Delivery of `{:notification, notif}` and
+   `{:push_token, ...}` messages is core behavior.)
 2. The device token is sent to your server.
 3. Your server sends a notification through `mob_push`.
 4. The OS delivers or stores the notification.
@@ -49,10 +49,11 @@ audio, and other entitlement-backed modes. These wakeups are constrained by the
 OS and usually provide a short execution window rather than an always-on
 process.
 
-The opt-in `mob_background` plugin (`{:mob_background, "~> 0.1"}` + `config :mob,
-:plugins, [:mob_background]`) exposes `MobBackground.keep_alive/0` for apps that
-legitimately use audio. It keeps iOS execution alive through the audio
-background mode. Do not
+The opt-in `mob_background` plugin (`{:mob_background, "~> 0.3"}` + `config :mob,
+:plugins, [:mob_background]` + `mix mob.plugin.trust mob_background`) exposes
+`MobBackground.keep_alive/0` for apps that legitimately use audio. It keeps iOS
+execution alive through the audio background mode, which the app's
+`Info.plist` must declare (`UIBackgroundModes` `audio`). Do not
 use this just to hide a server listener in the background; Apple expects the
 declared background mode to match a user-visible app capability.
 

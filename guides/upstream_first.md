@@ -43,8 +43,8 @@ for a capability that meets all three of these:
 
 A capability often splits. The generic I/O goes in a plugin, and the app's DSP
 stays in the app and links against the plugin's C ABI. `mob_midi` works this
-way on Android: it exposes `priv/include/mob_midi.h`, and Magpie's audio
-engine sends and receives MIDI through that ABI.
+way: it exposes `priv/include/mob_midi.h` (Android, and iOS since 0.4.0), and
+Magpie's audio engine sends and receives MIDI through that ABI.
 
 If you're not sure, ask in Linear (team `MOB`) before you write the second
 copy. An issue that names the apps that need the capability is enough.
@@ -60,8 +60,8 @@ copy. An issue that names the apps that need the capability is enough.
   the per-platform sections of a plugin manifest say where the real
   implementation is. A platform without one answers
   `{:error, :unsupported}` from a stub, and the moduledoc has a support table
-  that says so. `mob_midi`'s C ABI is Android-only, and its iOS stubs answer
-  `:unsupported`. `mob_audio_capture` shows how to document a stub that is
+  that says so. `mob_midi`'s moduledoc has one per function, per platform.
+  `mob_audio_capture` shows how to document a stub that is
   permanent because the platform forbids the capability; it predates the
   convention and answers `{:error, :unsupported_on_platform}`.
 - **The host is a platform too.** On the host (`mix test`, dev) the NIF isn't
@@ -164,9 +164,9 @@ Plugins to copy:
 
 | Plugin | Shows |
 |--|--|
-| `mob_midi` | One API on both platforms; `{:error, :unsupported}` on the host (`MobMidi.Platform`); tagged errors (`:queue_full`, `:not_open`); a C ABI (`priv/include/mob_midi.h`, Android today) other native code links against; `MobMidi.SelfTest` |
+| `mob_midi` | One API on both platforms; `{:error, :unsupported}` on the host (`MobMidi.Platform`); tagged errors (`:queue_full`, `:not_open`); a C ABI (`priv/include/mob_midi.h`, Android and iOS) other native code links against; `MobMidi.SelfTest` |
 | `mob_sensors` | `{:error, :unavailable}` per sensor, a per-platform support table in the moduledoc, `MobSensors.SelfTest` |
-| `mob_background` | A platform service (a foreground service on Android, an `AVAudioSession` keep-alive on iOS) behind one module, with `host_requirements` for the manifest fragment. It ships no `selftest` yet |
+| `mob_background` | A platform service (a foreground service on Android, an `AVAudioSession` keep-alive on iOS) behind one module, with `host_requirements` for the manifest fragment; `MobBackground.SelfTest` |
 | `mob_audio_capture` | An honest one-platform plugin: the iOS stub is permanent and the README says why |
 
 App-local native code that should move:
@@ -179,9 +179,11 @@ App-local native code that should move:
 | Magpie | `c_src/magpie_audio.c` (`archs: [:android]`) | AAudio in and out | Sampler output, recorder input, `Magpie.Audio` with `Native` and `Fake` |
 
 All four open low-latency audio streams through AAudio on Android, loaded with
-`dlopen`, and both iOS sides open their own RemoteIO unit. A shared audio I/O
-plugin (streams, devices, sample rate, underrun counters, permission
-handling) would let each app keep only its DSP, and give Humdinger and Magpie
-an iOS side without writing one each. The apps' existing behaviour + fake
-split and their `info/0` and `stats/0` readbacks should carry over into the
-plugin.
+`dlopen`, and both iOS sides open their own RemoteIO unit. `mob_audio_io` is
+the shared audio I/O plugin for this: it owns the streams (AAudio, RemoteIO /
+VoiceProcessingIO), lists devices, reports underruns and overruns in
+`MobAudioIo.status/0`, and calls the app's DSP through
+`priv/include/mob_audio_io.h`. Moving onto it lets each app keep only its DSP,
+and gives Humdinger and Magpie an iOS side without writing one each. The
+apps' existing behaviour + fake split and their `info/0` and `stats/0`
+readbacks should carry over.
