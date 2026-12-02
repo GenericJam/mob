@@ -1208,6 +1208,132 @@ defmodule Mob.RendererTest do
   end
 
   # ── Component type name serialization ────────────────────────────────────
+  describe "web view allow-list serialization" do
+    test "joins a ~MOB list before it reaches the wire" do
+      node =
+        ~MOB(<WebView url="https://a.example" allow={["https://a.example", "https://b.example"]} />)
+
+      assert rendered_props(node, :ios)["allow"] ==
+               "https://a.example,https://b.example"
+    end
+
+    test "joins a raw map list before it reaches the wire" do
+      node = %{
+        type: :web_view,
+        props: %{allow: ["https://a.example", "https://b.example"]},
+        children: []
+      }
+
+      assert rendered_props(node, :android)["allow"] ==
+               "https://a.example,https://b.example"
+    end
+
+    test "passes a string through unchanged" do
+      allow = "https://a.example,https://b.example"
+
+      nodes = [
+        %{type: :web_view, props: %{allow: allow}, children: []},
+        Mob.UI.webview(url: "https://a.example", allow: allow)
+      ]
+
+      for node <- nodes do
+        assert rendered_props(node, :ios)["allow"] == allow
+      end
+    end
+
+    test "Mob.UI.webview/1 preserves list, empty-list, and nil semantics" do
+      list = Mob.UI.webview(url: "https://a.example", allow: ["https://a.example"])
+      empty = Mob.UI.webview(url: "https://a.example", allow: [])
+      unrestricted = Mob.UI.webview(url: "https://a.example", allow: nil)
+
+      assert rendered_props(list, :ios)["allow"] == "https://a.example"
+      assert rendered_props(empty, :ios)["allow"] == <<0>>
+      refute Map.has_key?(rendered_props(unrestricted, :ios), "allow")
+    end
+
+    test "keeps an omitted allow prop in native allow-all mode" do
+      sigil_props = rendered_props(~MOB(<WebView url="https://a.example" />), :ios)
+      ui_props = rendered_props(Mob.UI.webview(url: "https://a.example"), :android)
+
+      nil_props =
+        rendered_props(%{type: :web_view, props: %{allow: nil}, children: []}, :ios)
+
+      refute Map.has_key?(sigil_props, "allow")
+      assert ui_props["allow"] == ""
+      refute Map.has_key?(nil_props, "allow")
+    end
+
+    test "~MOB encodes an empty list as escaped NUL with no raw NUL on the wire" do
+      node = ~MOB(<WebView url="https://a.example" allow={[]} />)
+
+      assert rendered_props(node, :ios)["allow"] == <<0>>
+
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      assert json =~ ~S("allow":"\u0000")
+      refute String.contains?(json, <<0>>)
+    end
+
+    test "normalizes allow after merging the active platform block" do
+      node = %{
+        type: :web_view,
+        props: %{
+          allow: ["https://base.example"],
+          ios: %{allow: []},
+          android: %{allow: ["https://android.example"]}
+        },
+        children: []
+      }
+
+      assert rendered_props(node, :ios)["allow"] == <<0>>
+      assert rendered_props(node, :android)["allow"] == "https://android.example"
+    end
+
+    test "rejects a non-string list entry" do
+      node = %{
+        type: :web_view,
+        props: %{allow: ["https://a.example", 42]},
+        children: []
+      }
+
+      assert_raise ArgumentError, ~r/allow.*list.*strings/, fn ->
+        rendered_props(node, :android)
+      end
+    end
+
+    test "rejects a value that is neither a string nor a list" do
+      nodes = [
+        %{type: :web_view, props: %{allow: 42}, children: []},
+        Mob.UI.webview(url: "https://a.example", allow: false)
+      ]
+
+      for node <- nodes do
+        assert_raise ArgumentError, ~r/allow.*string.*list of strings.*nil/, fn ->
+          rendered_props(node, :ios)
+        end
+      end
+    end
+
+    test "rejects empty and comma-containing list entries" do
+      for allow <- [[""], ["", ""], ["https://a.example/path,broader"]] do
+        node = %{type: :web_view, props: %{allow: allow}, children: []}
+
+        assert_raise ArgumentError, ~r/non-empty strings without commas/, fn ->
+          rendered_props(node, :android)
+        end
+      end
+    end
+
+    test "rejects non-empty strings with an empty comma-separated segment" do
+      for allow <- [",", ",,", "https://a.example,,", ",https://a.example"] do
+        node = %{type: :web_view, props: %{allow: allow}, children: []}
+
+        assert_raise ArgumentError, ~r/non-empty comma-separated prefixes/, fn ->
+          rendered_props(node, :ios)
+        end
+      end
+    end
+  end
+
   # The renderer converts atom types to strings via Atom.to_string/1.
   # Multi-word types (PascalCase in the native layer, snake_case in Elixir) are
   # the risky ones: a mismatch between "web_view" and "webview" causes a silent

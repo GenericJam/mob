@@ -99,8 +99,16 @@ defmodule Mob.UI do
 
   Props:
     * `:url` — URL to load (required)
-    * `:allow` — list of URL prefixes that navigation is permitted to (default: allow all).
-      Blocked attempts arrive as `{:webview, :blocked, url}` in `handle_info`.
+    * `:allow` — list of URL-prefix strings, or a comma-separated string, that
+      navigation is permitted to. `nil` and `""` allow every URL; an empty list
+      blocks every URL. On iOS this applies to the initial load, later
+      navigation, and re-renders. Generated Android apps need the regenerated
+      `MobBridge.kt` from the next mob_new release to enforce the initial URL
+      and updated `:allow` values; older generated bridges check only later
+      navigation against the value captured at mount. Blocked attempts arrive
+      as `{:webview, :blocked, url}` in `handle_info`. Invalid values—including
+      empty list entries, list entries containing commas, and non-empty strings
+      with empty comma-separated segments—raise `ArgumentError` at render time.
     * `:show_url` — show a native URL label above the WebView (default: false)
     * `:title` — static title label above the WebView; overrides `:show_url`
     * `:width`, `:height` — dimensions in dp/pts; omit to fill parent
@@ -110,10 +118,12 @@ defmodule Mob.UI do
   def webview(props) when is_list(props), do: webview(Map.new(props))
 
   def webview(%{} = props) do
-    allow_str = (props[:allow] || []) |> Enum.join(",")
-
     node_props =
-      %{url: props[:url] || "", allow: allow_str, show_url: props[:show_url] || false}
+      %{
+        url: props[:url] || "",
+        allow: Map.get(props, :allow, ""),
+        show_url: props[:show_url] || false
+      }
       |> then(fn p -> if props[:title], do: Map.put(p, :title, props[:title]), else: p end)
       |> then(fn p -> if props[:width], do: Map.put(p, :width, props[:width]), else: p end)
       |> then(fn p -> if props[:height], do: Map.put(p, :height, props[:height]), else: p end)

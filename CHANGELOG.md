@@ -10,6 +10,14 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Fixed
+- **WebView allow lists are normalized consistently before native rendering.**
+  Lists from `Mob.UI.webview/1`, `~MOB`, and raw nodes are joined, an empty list
+  is encoded as allow-nothing instead of allow-all, `nil` and `""` retain their
+  allow-all meaning, and values that could silently broaden a restriction are
+  rejected. Android apps need the regenerated `MobBridge.kt` from the next
+  mob_new release to apply the list to the initial URL and re-renders. (MOB-587)
+
 ## [0.9.37] - 2026-12-01
 
 ### Changed
