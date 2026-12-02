@@ -899,13 +899,25 @@ Embeds a native web view. Communicates bidirectionally with JS via the `window.m
 > and `allow="https://a.example,https://b.example"` allow those two prefixes.
 >
 > iOS enforces the list on the initial load and later navigation, and uses an
-> updated list after a re-render. Generated Android apps need the regenerated
-> `MobBridge.kt` from the next mob_new release for those same guarantees. In
+> updated list after a re-render. A changed URL or policy tears down the old
+> native view before a replacement loads; an identical permitted re-render
+> retains its page. Generated Android apps need the regenerated `MobBridge.kt`
+> and the new `MobWebViewLifecycle.kt` from mob_new 0.6.25 for those same
+> guarantees. In
 > apps generated before that fix, Android loads the initial `url` without an
 > allow-list check, then checks later page-initiated navigation and redirects
 > against the list captured at mount; changing `allow` on a re-render has no
 > effect. Consequently, `allow={[]}` does not block the initial Android page in
 > those apps, although it blocks subsequent navigation from that page.
+>
+> This is a navigation filter, not a network sandbox. iOS checks the initial
+> URL and every main-frame and iframe navigation, including form submissions.
+> Android checks the initial URL and the main-frame navigations Android
+> WebView reports to its client: links, script navigation, and redirects. It
+> does not report POST form submissions or HTTP(S) iframe navigations, so on
+> Android an allowed page can still submit a form to, or frame, an unlisted
+> URL. Images, scripts, API calls, and other subresources fetched by an allowed
+> document are never filtered on either platform.
 
 ### `:camera_preview`
 

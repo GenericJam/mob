@@ -103,12 +103,15 @@ defmodule Mob.UI do
       navigation is permitted to. `nil` and `""` allow every URL; an empty list
       blocks every URL. On iOS this applies to the initial load, later
       navigation, and re-renders. Generated Android apps need the regenerated
-      `MobBridge.kt` from the next mob_new release to enforce the initial URL
-      and updated `:allow` values; older generated bridges check only later
-      navigation against the value captured at mount. Blocked attempts arrive
+      `MobBridge.kt` and `MobWebViewLifecycle.kt` from mob_new 0.6.25 to
+      enforce the initial URL and updated `:allow` values; older generated
+      bridges check only later navigation against the value captured at mount.
+      Blocked attempts arrive
       as `{:webview, :blocked, url}` in `handle_info`. Invalid values—including
       empty list entries, list entries containing commas, and non-empty strings
       with empty comma-separated segments—raise `ArgumentError` at render time.
+      It filters navigation, not subresources. Android WebView does not
+      consult it for POST form submissions or HTTP(S) iframe navigations.
     * `:show_url` — show a native URL label above the WebView (default: false)
     * `:title` — static title label above the WebView; overrides `:show_url`
     * `:width`, `:height` — dimensions in dp/pts; omit to fill parent

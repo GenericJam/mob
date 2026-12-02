@@ -15,8 +15,16 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   Lists from `Mob.UI.webview/1`, `~MOB`, and raw nodes are joined, an empty list
   is encoded as allow-nothing instead of allow-all, `nil` and `""` retain their
   allow-all meaning, and values that could silently broaden a restriction are
-  rejected. Android apps need the regenerated `MobBridge.kt` from the next
-  mob_new release to apply the list to the initial URL and re-renders. (MOB-587)
+  rejected. A URL or policy change now tears down the prior iOS WebView before
+  loading a replacement, including unanimated tab switches; identical permitted
+  re-renders retain the live page. Existing iOS builds must include the new
+  `ios/MobWebViewLifecycle.swift` beside `MobRootView.swift`; the current Zig
+  build discovers it automatically. Android apps need the regenerated
+  `MobBridge.kt` and the new `MobWebViewLifecycle.kt` from mob_new 0.6.25 for
+  the matching lifecycle and initial/update enforcement. The list filters
+  navigation, not network traffic: it never covers subresources, and Android
+  WebView does not consult it for POST form submissions or HTTP(S) iframe
+  navigations. (MOB-587)
 
 ## [0.9.37] - 2026-12-01
 
