@@ -10,6 +10,8 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+## [0.9.38] - 2026-12-02
+
 ### Fixed
 - **WebView allow lists are normalized consistently before native rendering.**
   Lists from `Mob.UI.webview/1`, `~MOB`, and raw nodes are joined, an empty list
