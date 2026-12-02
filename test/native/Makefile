@@ -11,7 +11,7 @@ CC      ?= clang
 CFLAGS  ?= -fobjc-arc -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?= -framework Foundation
 
-BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test erts_dir_test touch_throttle_test log_cap_test weighted_stack_test
+BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test erts_dir_test touch_throttle_test log_cap_test weighted_stack_test webview_lifecycle_test
 
 .PHONY: run ios-nif clean
 run: $(BINS)
@@ -54,6 +54,9 @@ log_cap_test: log_cap_test.c ../../ios/mob_log_cap.h
 # macOS (MOB-569); the test file stubs the renderer types it reads.
 weighted_stack_test: weighted_stack_test.swift ../../ios/MobWeightedStack.swift
 	xcrun swiftc -parse-as-library -O ../../ios/MobWeightedStack.swift $< -o $@
+
+webview_lifecycle_test: webview_lifecycle_test.swift ../../ios/MobWebViewLifecycle.swift
+	xcrun swiftc -parse-as-library -O ../../ios/MobWebViewLifecycle.swift $< -o $@
 
 clean:
 	rm -f $(BINS)

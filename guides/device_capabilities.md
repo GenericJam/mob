@@ -673,7 +673,13 @@ def handle_info({:webview, :eval_result, result}, socket) do
 end
 ```
 
-Props: `:url` (required), `:allow` (list of URL prefixes — blocks others), `:show_url` (native URL bar), `:title` (static label overriding `:show_url`), `:width`, `:height`.
+Props: `:url` (required), `:allow` (list or comma-separated string of
+navigation prefixes; `nil`/`""` allow all and `[]` blocks all), `:show_url`
+(native URL bar), `:title` (static label overriding `:show_url`), `:width`,
+`:height`. Changing `:url` or `:allow` tears down the prior native view before
+loading a replacement; an identical permitted re-render retains the page. The
+allow list does not filter document subresources, and on Android it does not
+cover POST form submissions or HTTP(S) iframe navigations.
 
 > **Platform note:** WebView is supported on both iOS and Android.
 

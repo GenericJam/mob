@@ -1813,6 +1813,7 @@ private struct MobWebView: View {
     let node: MobNode
 
     var body: some View {
+        let request = MobWebViewRequest(url: node.webViewUrl, allow: node.webViewAllow)
         VStack(spacing: 0) {
             if let title = node.webViewTitle {
                 Text(title)
@@ -1822,13 +1823,16 @@ private struct MobWebView: View {
                     .padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            MobWKWebView(node: node)
+            if !request.isIdle {
+                MobWKWebView(request: request)
+                    .id(request)
+            }
         }
     }
 }
 
 private struct MobWKWebView: UIViewRepresentable {
-    let node: MobNode
+    let request: MobWebViewRequest
     // Whether this WebView's screen is the one on show rather than the one the
     // two-slot presenter keeps parked: the webview NIFs act on the shown one.
     @Environment(\.mobScreenIsActive) private var isActive
@@ -1837,7 +1841,7 @@ private struct MobWKWebView: UIViewRepresentable {
     // attached (the first load starts in makeUIView) and while it is torn down.
     @Environment(\.mobSceneId) private var sceneId
 
-    func makeCoordinator() -> Coordinator { Coordinator(node: node) }
+    func makeCoordinator() -> Coordinator { Coordinator(request: request) }
 
     func makeUIView(context: Context) -> WKWebView {
         context.coordinator.sceneId = sceneId
@@ -1850,22 +1854,44 @@ private struct MobWKWebView: UIViewRepresentable {
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.navigationDelegate = context.coordinator
         mob_webview_attach(wv, isActive)
-        if let urlStr = node.webViewUrl, let url = URL(string: urlStr) {
-            wv.load(URLRequest(url: url))
+        context.coordinator.lifecycle.apply { action in
+            switch action {
+            case .idle:
+                break
+            case let .load(url):
+                wv.load(URLRequest(url: url))
+            case let .block(url):
+                mobWithSceneId(context.coordinator.sceneId) {
+                    mob_deliver_webview_blocked($0, url)
+                }
+            }
         }
         return wv
     }
 
     func updateUIView(_ wv: WKWebView, context: Context) {
         mob_webview_attach(wv, isActive)
-        context.coordinator.node = node
         context.coordinator.sceneId = sceneId
     }
 
+    static func dismantleUIView(_ wv: WKWebView, coordinator: Coordinator) {
+        coordinator.lifecycle.release {
+            mob_webview_attach(wv, false)
+            wv.stopLoading()
+            wv.navigationDelegate = nil
+            let content = wv.configuration.userContentController
+            content.removeScriptMessageHandler(forName: "mob")
+            content.removeAllUserScripts()
+            wv.removeFromSuperview()
+        }
+    }
+
     class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var node: MobNode
+        let lifecycle: MobWebViewLifecycle
         var sceneId: String?
-        init(node: MobNode) { self.node = node }
+        init(request: MobWebViewRequest) {
+            lifecycle = MobWebViewLifecycle(request: request)
+        }
 
         // JS → Elixir: window.mob.send(data) arrives here. Delegates to
         // mob_deliver_webview_message() in mob_nif.m with the window scene this
@@ -1884,10 +1910,7 @@ private struct MobWKWebView: UIViewRepresentable {
             guard let url = action.request.url?.absoluteString else {
                 decisionHandler(.allow); return
             }
-            let allowStr = node.webViewAllow ?? ""
-            let allowList = allowStr.split(separator: ",").map(String.init).filter { !$0.isEmpty }
-            guard !allowList.isEmpty else { decisionHandler(.allow); return }
-            if allowList.contains(where: { url.hasPrefix($0) }) {
+            if lifecycle.request.allows(url) {
                 decisionHandler(.allow)
             } else {
                 decisionHandler(.cancel)
