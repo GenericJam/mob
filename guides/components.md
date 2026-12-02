@@ -872,7 +872,7 @@ Embeds a native web view. Communicates bidirectionally with JS via the `window.m
 | Prop | Type | Description |
 |------|------|-------------|
 | `url` | string | Initial URL to load (required) |
-| `allow` | string | Comma-separated URL prefixes that are allowed to navigate; others are blocked and delivered as `{:webview, :blocked, url}`. See the warning below |
+| `allow` | string or list of strings | URL prefixes that are allowed to navigate; a string uses commas to separate prefixes. Other URLs are blocked and delivered as `{:webview, :blocked, url}`. See the note below |
 | `show_url` | boolean | Show the native URL bar. iOS only |
 | `title` | string | Static title label, overrides `show_url` |
 | `width` | number | Fixed width in dp/pt |
@@ -888,11 +888,24 @@ Embeds a native web view. Communicates bidirectionally with JS via the `window.m
 """
 ```
 
-> **`allow` must be a comma-separated string in the tag or a map.** Both
-> platforms read `allow` only as a string. A list (`allow={["https://example.com"]}`)
-> is ignored without a warning, and the web view then allows every URL.
-> `Mob.UI.webview/1` is the exception: it takes a list and joins it for you.
-> `allow="https://a.example,https://b.example"` allows two prefixes.
+> **`allow` accepts the same values from every node-building API.** A list is
+> joined before it reaches either platform, while a comma-separated string is
+> passed through unchanged. Omitting `allow`, passing `nil`, or passing `""`
+> allows every URL. An explicit empty list means allow no URLs. List entries
+> must be non-empty strings without commas, and a non-empty string cannot have
+> an empty comma-separated segment. Invalid values raise `ArgumentError` at
+> render time rather than dropping or broadening the restriction. For
+> example, both `allow={["https://a.example", "https://b.example"]}`
+> and `allow="https://a.example,https://b.example"` allow those two prefixes.
+>
+> iOS enforces the list on the initial load and later navigation, and uses an
+> updated list after a re-render. Generated Android apps need the regenerated
+> `MobBridge.kt` from the next mob_new release for those same guarantees. In
+> apps generated before that fix, Android loads the initial `url` without an
+> allow-list check, then checks later page-initiated navigation and redirects
+> against the list captured at mount; changing `allow` on a re-render has no
+> effect. Consequently, `allow={[]}` does not block the initial Android page in
+> those apps, although it blocks subsequent navigation from that page.
 
 ### `:camera_preview`
 

@@ -193,6 +193,11 @@ defmodule Mob.Renderer do
   # Props whose atom values are resolved as font tokens
   @font_props ~w(font)a
 
+  # Native prefix checks treat a missing or empty allow string as "allow every
+  # URL". A NUL cannot begin a platform URL, so wherever that check runs it
+  # preserves an explicit empty list as an allow-list that matches nothing.
+  @webview_allow_none <<0>>
+
   # ── Component defaults ────────────────────────────────────────────────────
   # Injected for missing styling props. Use semantic tokens so they inherit
   # the active theme automatically. Explicit props, and a `%Mob.Style{}`'s,
@@ -665,6 +670,12 @@ defmodule Mob.Renderer do
       {:id, value} when is_number(value) ->
         [{"id", to_string(value)}]
 
+      {:allow, nil} when type == :web_view ->
+        []
+
+      {:allow, allow} when type == :web_view ->
+        [{"allow", normalize_webview_allow!(allow)}]
+
       {:max_lines, nil} when type == :text ->
         []
 
@@ -683,6 +694,40 @@ defmodule Mob.Renderer do
   end
 
   # ── Token resolution ──────────────────────────────────────────────────────
+
+  defp normalize_webview_allow!(""), do: ""
+
+  defp normalize_webview_allow!(allow) when is_binary(allow) do
+    if allow |> String.split(",") |> Enum.any?(&(&1 == "")) do
+      raise ArgumentError,
+            "web_view allow string must contain non-empty comma-separated prefixes, " <>
+              "got: #{inspect(allow)}"
+    end
+
+    allow
+  end
+
+  defp normalize_webview_allow!([]), do: @webview_allow_none
+
+  defp normalize_webview_allow!(allow) when is_list(allow) do
+    valid? =
+      Enum.all?(allow, fn prefix ->
+        is_binary(prefix) and prefix != "" and not String.contains?(prefix, ",")
+      end)
+
+    if valid? do
+      Enum.join(allow, ",")
+    else
+      raise ArgumentError,
+            "web_view allow must be a string or a list of non-empty strings without commas, " <>
+              "got: #{inspect(allow)}"
+    end
+  end
+
+  defp normalize_webview_allow!(allow) do
+    raise ArgumentError,
+          "web_view allow must be a string, a list of strings, or nil, got: #{inspect(allow)}"
+  end
 
   # Color props — two-step: theme semantic map → base palette
   defp resolve_token(key, value, ctx) when is_atom(value) and key in @color_props do
