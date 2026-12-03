@@ -285,6 +285,12 @@ struct MobNodeView: View {
         self.screenRoot = screenRoot
     }
 
+    // A weighted node is clipped on its weighted frame by MobLayoutWeight, so
+    // its own (content-sized) frame must not clip first (MOB-602).
+    private var clipRadius: CGFloat {
+        MobLayoutWeight.decorates(node, layoutWeightAxis) ? 0 : node.cornerRadius
+    }
+
     var body: some View {
         Group {
             switch node.nodeType {
@@ -348,7 +354,8 @@ struct MobNodeView: View {
                     alignment: .topLeading
                 )
                 .padding(node.paddingEdgeInsets)
-                .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
+                .mobBoxBackground(node: node)
+                .modifier(MobCornerClip(radius: clipRadius))
                 .ifLet(node.onTap) { view, tap in
                     view.contentShape(Rectangle()).onTapGesture { tap() }
                 }
@@ -411,7 +418,8 @@ struct MobNodeView: View {
                     view.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(node.paddingEdgeInsets)
-                .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
+                .mobBoxBackground(node: node)
+                .modifier(MobCornerClip(radius: clipRadius))
                 .ifLet(node.onTap) { view, tap in
                     view.contentShape(Rectangle()).onTapGesture { tap() }
                 }
@@ -421,7 +429,7 @@ struct MobNodeView: View {
                 MobWrap(node: node)
 
             case .box:
-                MobBox(node: node)
+                MobBox(node: node, clipRadius: clipRadius)
 
             case .label:
                 // Only span the parent's full width when the caller explicitly
@@ -703,6 +711,12 @@ private struct MobLayoutWeight: ViewModifier {
     let node: MobNode
     let axis: MobLayoutWeightAxis?
 
+    // Whether `body` repaints the node's decoration on a weighted frame.
+    static func decorates(_ node: MobNode, _ axis: MobLayoutWeightAxis?) -> Bool {
+        guard node.layoutWeight > 0, let axis else { return false }
+        return axis == .horizontal ? node.fixedWidth <= 0 : node.fixedHeight <= 0
+    }
+
     @ViewBuilder
     func body(content: Content) -> some View {
         if node.layoutWeight > 0, let axis {
@@ -733,6 +747,7 @@ private struct MobLayoutWeight: ViewModifier {
     private func decorate(_ content: some View) -> some View {
         content
             .mobBoxBackground(node: node)
+            .modifier(MobCornerClip(radius: node.cornerRadius))
             .overlay(
                 RoundedRectangle(cornerRadius: node.cornerRadius)
                     .stroke(node.borderColor.map { Color($0) } ?? Color.clear,
@@ -1155,6 +1170,7 @@ private struct MobBoxSemantics: ViewModifier {
 
 private struct MobBox: View {
     let node: MobNode
+    let clipRadius: CGFloat
 
     var body: some View {
         let alignment: Alignment = boxAlignmentFromString(node.boxAlign)
@@ -1206,6 +1222,7 @@ private struct MobBox: View {
         }
         .padding(node.paddingEdgeInsets)
         .mobBoxBackground(node: node)
+        .modifier(MobCornerClip(radius: clipRadius))
         .overlay(
             // Border opt-in via border_color + border_width on the BEAM side.
             // When width is 0 (default) the stroke draws nothing — no perf cost.
@@ -1225,55 +1242,6 @@ private struct MobBox: View {
         // extracted from MobNodeView.
         .modifier(MobBoxSemantics(node: node))
         // (offset is applied uniformly by MobNodeView's body; not here)
-    }
-}
-
-// Backgrounds for `MobBox`. When the active theme has `glass: true` the BEAM
-// renderer sets `useGlass` on every box that has a `background:` so we swap
-// the solid fill for a translucent material. Liquid Glass landed on iOS 26;
-// on older systems we fall back to `.ultraThinMaterial` (visually similar,
-// less expensive). Without `useGlass` the original solid behaviour is kept.
-private extension View {
-    @ViewBuilder
-    func mobBoxBackground(node: MobNode) -> some View {
-        let radius = node.cornerRadius
-        let shape: AnyShape =
-            radius > 0
-            ? AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            : AnyShape(Rectangle())
-        let fill = node.backgroundColor.map { Color($0) }
-
-        if node.useGlass {
-            // The glass surface must still carry the node's `background:`. The BEAM
-            // only sets `useGlass` on boxes that asked for a background, so dropping
-            // the colour here made every glassy box collapse to the same neutral
-            // grey: selected/active chips became indistinguishable from unselected
-            // siblings, and semantic fills (warning, accent, avatar variants) all
-            // rendered identically. Android ignores `glass:` and keeps its solid
-            // fill, so the same app stayed legible there and not here.
-            //
-            // `Glass.clear` (vs `Glass.regular`) — the surface is noticeably
-            // more transparent; what's behind shows through. Card-style
-            // surfaces look "floating" rather than "frosted". Switch to
-            // `.regular` if a tinted, opaque-leaning glass is wanted.
-            if #available(iOS 26.0, *) {
-                // `Glass.tint` takes an Optional, so a box whose background failed
-                // to resolve still gets plain untinted clear glass.
-                self.glassEffect(.clear.tint(fill), in: shape)
-            } else {
-                // Pre-26 approximation. A material blurs whatever is behind it, so
-                // the fill goes *behind* the material (a later `.background` sits
-                // further back) and reads as frosted colour rather than being
-                // painted over by the grey.
-                self.background(.ultraThinMaterial, in: shape)
-                    .background(fill ?? Color.clear, in: shape)
-            }
-        } else {
-            // `in: shape` so the solid fill is clipped to the corner radius — without
-            // it the fill is a plain rectangle and only the (separately-stroked)
-            // border looks rounded, leaving square fill corners on non-glass boxes.
-            self.background(fill ?? Color.clear, in: shape)
-        }
     }
 }
 

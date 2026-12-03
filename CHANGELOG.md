@@ -10,6 +10,16 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Fixed
+- **iOS: `corner_radius` on a Box, Column or Row clips its children**, as
+  Android always has. A full-bleed child (progress bands, a cover image) now
+  keeps the rounded ends on iOS instead of drawing square corners over them.
+  Column and Row also draw their `background:` in the rounded shape. A radius
+  of 0 still clips nothing, and changing the radius keeps the children's view
+  state. Existing iOS builds must include the new `ios/MobCornerClip.swift`
+  and `ios/MobBoxDecoration.swift` beside `MobRootView.swift`; the Zig build
+  discovers them automatically. (MOB-602)
+
 ## [0.9.38] - 2026-12-02
 
 ### Fixed
