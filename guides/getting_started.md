@@ -7,6 +7,12 @@ Mob runs on iOS and Android. Pick your target — you don't need both.
 → [Both platforms](#both-platforms)
 → [LiveView projects](#liveview-projects)
 
+`mix mob.new my_app` gives your app the bundle ID `com.example.my_app`. Apple
+rejects `com.example.*` IDs and underscores, so if you'll publish, generate
+with your own reverse-DNS prefix: `MOB_BUNDLE_PREFIX=com.acme mix mob.new myapp`
+gives `com.acme.myapp`. [mob_new's README](https://hexdocs.pm/mob_new/readme.html#bundle-id)
+covers this, and how to give an existing project its own iOS ID.
+
 ---
 
 ## iOS only
