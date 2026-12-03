@@ -11,7 +11,7 @@ CC      ?= clang
 CFLAGS  ?= -fobjc-arc -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?= -framework Foundation
 
-BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test erts_dir_test touch_throttle_test log_cap_test weighted_stack_test webview_lifecycle_test
+BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test erts_dir_test touch_throttle_test log_cap_test weighted_stack_test webview_lifecycle_test corner_clip_test
 
 .PHONY: run ios-nif clean
 run: $(BINS)
@@ -57,6 +57,12 @@ weighted_stack_test: weighted_stack_test.swift ../../ios/MobWeightedStack.swift
 
 webview_lifecycle_test: webview_lifecycle_test.swift ../../ios/MobWebViewLifecycle.swift
 	xcrun swiftc -parse-as-library -O ../../ios/MobWebViewLifecycle.swift $< -o $@
+
+# Renders SwiftUI views through the shipped ios/MobCornerClip.swift on macOS
+# (MOB-602): the rounded clip, radius 0 clipping nothing, and view state kept
+# across a radius change.
+corner_clip_test: corner_clip_test.swift ../../ios/MobCornerClip.swift
+	xcrun swiftc -parse-as-library -O ../../ios/MobCornerClip.swift $< -o $@
 
 clean:
 	rm -f $(BINS)

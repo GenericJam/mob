@@ -9,3 +9,5 @@ erts_dir_test
 weighted_stack_test
 log_cap_test
 webview_lifecycle_test
+touch_throttle_test
+corner_clip_test
