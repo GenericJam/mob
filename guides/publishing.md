@@ -13,9 +13,9 @@ release loop you'll do for every build.
 
 ### One-time setup (per app)
 
-- **Pick a real bundle ID** — `com.example.*` won't fly with Apple
-- **Update `ios/Info.plist`** — bundle ID, display name, semver version
-- **Update `android/app/build.gradle`** — `applicationId` to match
+- **Pick a real bundle ID** — Apple rejects `com.example.*` and underscores. New projects: generate with `MOB_BUNDLE_PREFIX=com.acme mix mob.new myapp`. Existing projects: set `ios_bundle_id` in `mob.exs`, which mob_dev stamps into the iOS build ([how](https://hexdocs.pm/mob_dev/publishing_to_testflight.html#1-1-pick-a-real-bundle-id))
+- **Update `ios/Info.plist`** — display name, semver version (and the bundle ID, unless you set `ios_bundle_id`)
+- **Update `android/app/build.gradle`** — `applicationId`, if Android should leave `com.example.*` too (it can differ from the iOS ID)
 - **Keep usage strings in Info.plist** — counterintuitive but important. Don't strip `NSCameraUsageDescription` etc. just because your app doesn't use them. The framework's NIFs reference those APIs and Apple's secondary scanner will reject the build. ([why](https://hexdocs.pm/mob_dev/publishing_to_testflight.html#1-3-keep-usage-strings-in-info-plist-counterintuitive-read-this))
 - **Register the App ID** at [developer.apple.com](https://developer.apple.com/account/resources/identifiers/list) — manual web-portal step
 - **Create an Apple Distribution certificate** — Xcode → Settings → Accounts → Manage Certificates → +
@@ -57,7 +57,7 @@ uploads an `.aab` to Google Play (set up once with
 
 ## Common surprises
 
-- **Bundle ID can't be `com.example.*`** — Apple validates the prefix
+- **Bundle ID can't be `com.example.*` or contain underscores** — Apple validates it
 - **App ID registration is manual** — `mix mob.provision` can't auto-create
   it (Apple's API limitations under `xcodebuild`). One-time web step.
 - **Distribution cert is separate from your dev cert** — Xcode Settings creates it
