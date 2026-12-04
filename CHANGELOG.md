@@ -68,6 +68,9 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   guide, "Testing alerts and action sheets".
 
 ### Changed
+- **Docs: screen orientation.** Device Capabilities shows mob_dev 0.7.37's
+  `orientations: :portrait | :landscape | :all` in `mob.exs`, which locks both
+  the iPhone and the Android launcher activity.
 - **Docs: push registration failures.** The Push Notifications and Device
   Capabilities guides show mob_notify 0.3.0's
   `{:push_token_error, :android, reason}` and keep a catch-all

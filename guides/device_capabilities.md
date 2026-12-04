@@ -586,7 +586,7 @@ for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {
 ## Screen orientation
 
 Which way the app may turn is a build setting for both platforms. mob_dev
-(newer than 0.7.36) stamps it into the iOS bundle's iPhone
+(0.7.37 or later) stamps it into the iOS bundle's iPhone
 `UISupportedInterfaceOrientations` and into `android:screenOrientation` on the
 activity the Android launcher opens, on every native build and release:
 
