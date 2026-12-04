@@ -21,6 +21,17 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   `on_tap` takes no touches, so the canvas keeps its drag. Android needs
   mob_new's matching `MobBridge.kt` change. See the components guide,
   `:box` and `:canvas`. (MOB-608)
+- **Per-screen status and navigation bar appearance.** A root node's
+  `system_bars: :light_content | :dark_content | :auto` sets the bars' icons
+  for as long as that screen shows. `:auto` (the default) picks whichever
+  contrasts better with what is behind the bars: a Scroll, or a square Column or
+  Row, root's opaque `background`, else the theme's `:background`. So a dark
+  app in light mode, or a dark camera screen, gets light icons instead of
+  following the phone's light/dark setting. iOS applies it in
+  `MobHostingController`; Android needs mob_new's matching `MainActivity.kt`
+  and `MobBridge.kt` change, which also paints the root's background under
+  the bars as iOS does, so release this together with that mob_new change.
+  See the theming guide, "Status and navigation bars". (MOB-604)
 
 ### Changed
 - **Docs: push registration failures.** The Push Notifications and Device

@@ -1299,7 +1299,11 @@ static BOOL mob_tap_set_leased(int set, uint64_t epoch) {
 static void mob_scene_release_set(int set) {
     mob_release_tap_set(set);
     if (set == 0)
-        [MobViewModel.shared setRoot:nil transition:@"none" replacesStack:NO current:nil];
+        [MobViewModel.shared setRoot:nil
+                          transition:@"none"
+                       replacesStack:NO
+                          systemBars:nil
+                             current:nil];
 }
 
 static ERL_NIF_TERM mob_make_string(ErlNifEnv *env, NSString *string) {
@@ -4184,6 +4188,12 @@ static ERL_NIF_TERM nif_set_root(ErlNifEnv *env, int argc, const ERL_NIF_TERM ar
     id replacesRaw = ((NSDictionary *)json)[@"replaces_stack"];
     BOOL replacesStack = [replacesRaw isKindOfClass:[NSNumber class]] && [replacesRaw boolValue];
 
+    // The root's status bar content (MOB-604), resolved by Mob.Renderer on
+    // every frame. Nil from an older renderer: the bar keeps its last style.
+    id rootProps = ((NSDictionary *)json)[@"props"];
+    id barsRaw = [rootProps isKindOfClass:[NSDictionary class]] ? rootProps[@"system_bars"] : nil;
+    NSString *systemBars = [barsRaw isKindOfClass:[NSString class]] ? barsRaw : nil;
+
     // Shown only if the set is still leased when the main thread gets to it:
     // the window can close between the commit above and then, and the next
     // window to take the set must not come up on this tree (the model looked
@@ -4192,6 +4202,7 @@ static ERL_NIF_TERM nif_set_root(ErlNifEnv *env, int argc, const ERL_NIF_TERM ar
     [model setRoot:node
            transition:transitionStr
         replacesStack:replacesStack
+           systemBars:systemBars
               current:^BOOL {
                 return mob_tap_set_leased(set, epoch);
               }];
