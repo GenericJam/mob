@@ -367,4 +367,25 @@ screen is now current.
 
 ## System back
 
-The framework handles the system back gesture (Android hardware back / swipe, iOS edge-pan) automatically. If there is a screen behind the current one in the active stack, it pops. At the root of a secondary stack in a `tab_bar/1`/`drawer/1` layout, back switches to the first stack (the Android convention — see [Navigation](navigation.md#tabs-and-multi-stack-state)). At the root of the first (or only) stack, the app exits. You do not need to handle `{:mob, :back}` unless you want to override this behaviour.
+The framework handles the system back gesture (Android hardware back / swipe, iOS edge-pan) automatically. If there is a screen behind the current one in the active stack, it pops. At the root of a secondary stack in a `tab_bar/1`/`drawer/1` layout, back switches to the first stack (the Android convention — see [Navigation](navigation.md#tabs-and-multi-stack-state)). At the root of the first (or only) stack, the app exits.
+
+A screen that must ask before it's left (unsaved work, a half-finished scan) defines `handle_back/1`. Return `{:pop, socket}` to let back go ahead, or `{:stay, socket}` to stay, for example after showing a confirmation:
+
+```elixir
+def handle_back(%{assigns: %{pages: []}} = socket), do: {:pop, socket}
+
+def handle_back(socket) do
+  {:stay,
+   Mob.Alert.alert(socket,
+     title: "Discard #{length(socket.assigns.pages)} pages?",
+     buttons: [
+       [label: "Discard", style: :destructive, action: :discard],
+       [label: "Keep", style: :cancel]
+     ]
+   )}
+end
+
+def handle_info({:alert, :discard}, socket), do: {:noreply, Mob.Socket.pop_screen(socket)}
+```
+
+Both platforms only report the gesture and the router decides, so `{:stay, socket}` covers the Android back button and gesture and the iOS edge swipe alike: nothing moves until the screen pops itself. The window's router waits for `handle_back/1`, so keep it quick and never call the router synchronously from it (`Mob.Screen.get_socket/1`, `dispatch/3`, …). Test it with `Mob.ScreenCase.render_back/1`, or `Mob.Test.back/2` on a device.

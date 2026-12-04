@@ -246,6 +246,37 @@ defmodule Mob.ScreenCaseTest do
     end
   end
 
+  # MOB-611
+  defmodule DraftScreen do
+    use Mob.Screen
+
+    def mount(params, _session, socket),
+      do: {:ok, Mob.Socket.assign(socket, pages: Map.get(params, :pages, 0), confirming: false)}
+
+    def render(_assigns), do: %{type: :column, props: %{}, children: []}
+
+    def handle_back(%{assigns: %{pages: 0}} = socket), do: {:pop, socket}
+    def handle_back(socket), do: {:stay, Mob.Socket.assign(socket, :confirming, true)}
+  end
+
+  describe "render_back/1" do
+    test "{:stay, socket}: no navigation, and the screen's new state" do
+      view = DraftScreen |> mount_screen(%{pages: 2}) |> render_back()
+
+      assert navigated_to(view) == nil
+      assert assigns(view).confirming
+    end
+
+    test "{:pop, socket}: back goes ahead" do
+      view = DraftScreen |> mount_screen(%{pages: 0}) |> render_back()
+      assert navigated_to(view) == {:pop}
+    end
+
+    test "a screen without handle_back/1 goes back" do
+      assert CounterScreen |> mount_screen() |> render_back() |> navigated_to() == {:pop}
+    end
+  end
+
   # tree/1's :device clause must route to Mob.Test.tree/1 (the logical render
   # tree, shape %{type, props, children}) — NOT Mob.Test.view_tree/1, which is
   # the native accessibility tree (shape %{type, label, value, frame}) the query

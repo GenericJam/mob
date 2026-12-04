@@ -537,28 +537,22 @@ defmodule Mob.Router do
     {:noreply, deliver_links(take_stored_links(state.nif), :launch, state)}
   end
 
-  # System back gesture (Android hardware/swipe, iOS edge-pan). Handled here so
-  # every screen gets back navigation without implementing anything. If a
-  # WebView is present in this router's window and has internal history,
-  # navigate within it first.
+  # System back gesture (Android back button/gesture, iOS edge-pan). Native
+  # never navigates on its own: both platforms only report the gesture, so
+  # every screen gets back navigation here without implementing anything. A
+  # WebView in this router's window with history of its own goes back within
+  # the page first. Then a screen that defines handle_back/1 decides (MOB-611).
   def handle_info({:mob, :back}, state) do
-    if state.render_mode == :render && webview_can_go_back?(state) do
-      webview_go_back(state)
-      {:noreply, state}
-    else
-      case {Mob.Nav.history(state.nav), Mob.Nav.back_target(state.nav)} do
-        {[_ | _], _} ->
-          {:noreply, apply_nav_action({:pop}, state, :async)}
+    cond do
+      state.render_mode == :render && webview_can_go_back?(state) ->
+        webview_go_back(state)
+        {:noreply, state}
 
-        # Nothing left to pop on a secondary stack: fall back to the first one
-        # rather than exiting and discarding every parked stack.
-        {[], {:switch, target}} ->
-          {:noreply, apply_nav_action({:switch_tab, target}, state, :async)}
+      screen_back(state.current) == :stay ->
+        {:noreply, state}
 
-        {[], :exit} ->
-          if state.render_mode == :render, do: state.nif.exit_app()
-          {:noreply, state}
-      end
+      true ->
+        {:noreply, system_back(state)}
     end
   end
 
@@ -641,6 +635,37 @@ defmodule Mob.Router do
     {:ok, fun.()}
   catch
     :exit, reason -> {:exit, reason}
+  end
+
+  # The current screen's handle_back/1 answer, `:pop` for a screen without one.
+  # A screen that crashes answering counts as :stay: no answer is no consent to
+  # leave. The exit then restarts (remounts) it like any crash, and the restart
+  # limit pops a screen that keeps crashing.
+  defp screen_back(%{module: module, pid: pid}) do
+    if function_exported?(module, :handle_back, 1) do
+      case safe_call(fn -> Mob.Screen.Server.back(pid) end) do
+        {:ok, decision} -> decision
+        {:exit, _reason} -> :stay
+      end
+    else
+      :pop
+    end
+  end
+
+  defp system_back(state) do
+    case {Mob.Nav.history(state.nav), Mob.Nav.back_target(state.nav)} do
+      {[_ | _], _} ->
+        apply_nav_action({:pop}, state, :async)
+
+      # Nothing left to pop on a secondary stack: fall back to the first one
+      # rather than exiting and discarding every parked stack.
+      {[], {:switch, target}} ->
+        apply_nav_action({:switch_tab, target}, state, :async)
+
+      {[], :exit} ->
+        if state.render_mode == :render, do: state.nif.exit_app()
+        state
+    end
   end
 
   defp start_screen(module, params, state), do: start_screen(module, params, make_ref(), state)

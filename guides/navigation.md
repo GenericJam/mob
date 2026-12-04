@@ -112,7 +112,7 @@ def handle_info({:tap, :back}, socket) do
 end
 ```
 
-The system back gesture (Android hardware back / iOS edge-pan) calls this automatically. You do not need to handle it manually in most cases.
+The system back gesture (Android hardware back / iOS edge-pan) calls this automatically. You do not need to handle it manually in most cases; a screen that must confirm first defines `handle_back/1` (see [Screen Lifecycle](screen_lifecycle.md#system-back)).
 
 ### `pop_to/2`
 

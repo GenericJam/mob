@@ -143,6 +143,17 @@ defmodule Mob.Screen.Server do
   @spec hot_reload(pid()) :: :ok
   def hot_reload(pid), do: GenServer.cast(pid, :__mob_hot_reload__)
 
+  @doc """
+  Ask this screen's `handle_back/1` what the system back gesture should do:
+  `:pop` or `:stay`. Only for a screen module that defines it.
+
+  No deadline, like `dispatch/3`: the router acts on the answer, and a timeout
+  would turn a slow `handle_back/1` into a navigation the screen may have
+  refused.
+  """
+  @spec back(pid()) :: :pop | :stay
+  def back(pid), do: GenServer.call(pid, :back, :infinity)
+
   # ── GenServer ─────────────────────────────────────────────────────────────
 
   # MOB-310. Every callback runs app code, and a crash's reason and stacktrace
@@ -307,6 +318,13 @@ defmodule Mob.Screen.Server do
   end
 
   defp do_handle_call(:get_socket, _from, state), do: {:reply, state.socket, state}
+
+  defp do_handle_call(:back, _from, state) do
+    {decision, socket} = Mob.Screen.__back__(state.module, state.socket)
+
+    {:noreply, state} = after_forward(socket, state)
+    {:reply, decision, state}
+  end
 
   defp do_handle_call(:discard_persisted_state, _from, state) do
     if state.module.__mob_persist__(), do: Mob.ScreenState.delete(state.module, state.socket)
