@@ -28,6 +28,17 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   `{:push_token_error, :android, reason}` and keep a catch-all
   `handle_info/2` in their examples: a screen that defines `handle_info/2`
   loses `Mob.Screen`'s default catch-all, and an unmatched message crashes it.
+- **Docs: observing a running app with Insider.** The Agentic Coding guide
+  shows how an agent records a running dev app (iOS simulator, Android
+  emulator or phone; not a physical iPhone, whose node isn't on loopback)
+  with [Insider](https://hexdocs.pm/insider)'s
+  `insider-lab` CLI and `mix mob.insider` (mob_dev 0.7.37 or later): when to
+  reach for it rather than `Mob.Test` or a test, the dev-only config line apps
+  generated before it need, and the mark, act, digest loop. Dev builds
+  deployed with `mix mob.deploy` only: `mix mob.release` (mob_dev 0.7.37 or
+  later) forces Insider's environment to production, so Insider refuses
+  release builds. Troubleshooting points to it for an app that misbehaves
+  while the logs show nothing.
 
 ## [0.9.39] - 2026-12-03
 
