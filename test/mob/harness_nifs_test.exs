@@ -23,16 +23,21 @@ defmodule Mob.HarnessNifsTest do
     body
   end
 
-  # Each `{"name", arity, nif_…}` entry of iOS's nif_funcs[], with every `#if`
-  # enclosing it.
+  # Each `{"name", arity, nif_…}` entry of iOS's nif_funcs[], with the
+  # conditions of the `#if` branches enclosing it (an `#else` or `#elif`
+  # branch is `:else`: it does not hold its `#if`'s condition).
   defp ios_registrations do
     @ios
     |> block("static ErlNifFunc nif_funcs[] = {", "\n};")
     |> String.split("\n")
     |> Enum.reduce({[], []}, fn line, {acc, stack} ->
       cond do
-        m = Regex.run(~r/^\s*#\s*if\S*\s+(.*)$/, line) ->
-          {acc, [Enum.at(m, 1) | stack]}
+        m = Regex.run(~r/^\s*#\s*(if|ifdef|ifndef)\s+(.*)$/, line) ->
+          [_, directive, condition] = m
+          {acc, [condition(directive, condition) | stack]}
+
+        Regex.match?(~r/^\s*#\s*(else|elif)\b/, line) ->
+          {acc, [:else | Enum.drop(stack, 1)]}
 
         Regex.match?(~r/^\s*#\s*endif/, line) ->
           {acc, Enum.drop(stack, 1)}
@@ -48,10 +53,14 @@ defmodule Mob.HarnessNifsTest do
     |> elem(0)
   end
 
+  defp condition("if", condition), do: condition
+  defp condition("ifdef", name), do: "defined(#{name})"
+  defp condition("ifndef", name), do: "!#{name}"
+
   test "names exactly the NIFs iOS compiles out of release builds" do
     gated =
-      for {nif, guards} <- ios_registrations(),
-          Enum.any?(guards, &(&1 =~ "!MOB_RELEASE")),
+      for {nif, conditions} <- ios_registrations(),
+          Enum.any?(conditions, &(is_binary(&1) and &1 =~ "!MOB_RELEASE")),
           into: MapSet.new(),
           do: nif
 

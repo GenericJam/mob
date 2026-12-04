@@ -269,14 +269,17 @@ defmodule Mob.Device do
 
   `:scale` is the device-pixel ratio. Available in release builds on both
   platforms. On Android, an app whose generated `MobBridge.kt` predates its
-  `screenInfo` method gets zeros.
+  `screenInfo` method gets zeros, and `:error` means the NIF couldn't reach
+  the JVM.
   """
-  @spec screen_info() :: %{
-          width: float(),
-          height: float(),
-          scale: float(),
-          safe_area: %{top: float(), bottom: float(), left: float(), right: float()}
-        }
+  @spec screen_info() ::
+          %{
+            width: float(),
+            height: float(),
+            scale: float(),
+            safe_area: %{top: float(), bottom: float(), left: float(), right: float()}
+          }
+          | :error
   def screen_info, do: :mob_nif.screen_info()
 
   @typedoc "A concrete interface orientation."
