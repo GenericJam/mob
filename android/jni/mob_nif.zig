@@ -44,6 +44,7 @@ const tap_handle_codec = @import("tap_handle_codec.zig");
 const touch_throttle = @import("touch_throttle.zig");
 const stored_queue = @import("mob_stored_queue.zig");
 const battery = @import("mob_battery.zig");
+const release = @import("mob_release.zig");
 
 // ── Logging tag for NIFs that log to Android logcat ──────────────────────
 
@@ -5887,30 +5888,41 @@ fn nifLoad(env: ?*erts.ErlNifEnv, priv: *?*anyopaque, info: erts.ERL_NIF_TERM) c
         return -1;
     }
 
-    // Test harness method IDs — optional. Apps without the harness build
-    // (release variants, downstream consumers that don't link it) won't
-    // have these and that's fine; the test NIFs return :not_loaded.
-    cacheOptional(jenv, "uiTree", "()Ljava/lang/String;", &Bridge.ui_tree);
-    cacheOptional(jenv, "uiViewTree", "()Ljava/lang/String;", &Bridge.ui_view_tree);
+    // Public bridge methods: bound in every build.
     cacheOptional(jenv, "screenInfo", "()[F", &Bridge.screen_info);
-    cacheOptional(jenv, "screenshot", "(Ljava/lang/String;ID)[B", &Bridge.screenshot);
-    cacheOptional(jenv, "scrollInfo", "(Ljava/lang/String;)Ljava/lang/String;", &Bridge.scroll_info);
     cacheOptional(jenv, "orientationLock", "(I)V", &Bridge.orientation_lock);
     cacheOptional(jenv, "keepAwake", "(I)V", &Bridge.keep_awake);
-    cacheOptional(jenv, "scrollTo", "(Ljava/lang/String;DD)Z", &Bridge.scroll_to);
-    cacheOptional(jenv, "elementFrames", "()Ljava/lang/String;", &Bridge.element_frames);
-    cacheOptional(jenv, "tapXy", "(FF)Z", &Bridge.tap_xy);
-    cacheOptional(jenv, "tapByLabel", "(Ljava/lang/String;)Z", &Bridge.tap_by_label);
-    cacheOptional(jenv, "typeText", "(Ljava/lang/String;)Z", &Bridge.type_text);
-    cacheOptional(jenv, "deleteBackward", "()Z", &Bridge.delete_backward);
-    cacheOptional(jenv, "clearText", "()Z", &Bridge.clear_text);
-    cacheOptional(jenv, "longPressXy", "(FFJ)Z", &Bridge.long_press_xy);
-    cacheOptional(jenv, "swipeXy", "(FFFF)Z", &Bridge.swipe_xy);
-    cacheOptional(jenv, "pressDownXy", "(FFJ)I", &Bridge.press_down_xy);
-    cacheOptional(jenv, "pressMoveXy", "(FF)I", &Bridge.press_move_xy);
-    cacheOptional(jenv, "pressUpXy", "(FF)I", &Bridge.press_up_xy);
-    cacheOptional(jenv, "renderStats", "()Ljava/lang/String;", &Bridge.render_stats);
-    cacheOptional(jenv, "renderStatsEnable", "(Z)Z", &Bridge.render_stats_enable);
+
+    // Test harness method IDs: optional, and never bound in a release build
+    // (MOB-510). An unbound method makes its harness NIF return
+    // {:error, :not_loaded} and capabilities/0 report it false: the same
+    // contract as an app whose MobBridge predates the method. This is the
+    // runtime counterpart of iOS's `#if !MOB_RELEASE` and gates the same set,
+    // screenshot and native_stats included. A runtime gate because debug
+    // and release APKs link the same .so; mob_init_bridge sets MOB_RELEASE=1
+    // for a non-debuggable app (mob_release.zig).
+    if (release.harnessEnabled(jni.getenv("MOB_RELEASE"))) {
+        cacheOptional(jenv, "uiTree", "()Ljava/lang/String;", &Bridge.ui_tree);
+        cacheOptional(jenv, "uiViewTree", "()Ljava/lang/String;", &Bridge.ui_view_tree);
+        cacheOptional(jenv, "screenshot", "(Ljava/lang/String;ID)[B", &Bridge.screenshot);
+        cacheOptional(jenv, "scrollInfo", "(Ljava/lang/String;)Ljava/lang/String;", &Bridge.scroll_info);
+        cacheOptional(jenv, "scrollTo", "(Ljava/lang/String;DD)Z", &Bridge.scroll_to);
+        cacheOptional(jenv, "elementFrames", "()Ljava/lang/String;", &Bridge.element_frames);
+        cacheOptional(jenv, "tapXy", "(FF)Z", &Bridge.tap_xy);
+        cacheOptional(jenv, "tapByLabel", "(Ljava/lang/String;)Z", &Bridge.tap_by_label);
+        cacheOptional(jenv, "typeText", "(Ljava/lang/String;)Z", &Bridge.type_text);
+        cacheOptional(jenv, "deleteBackward", "()Z", &Bridge.delete_backward);
+        cacheOptional(jenv, "clearText", "()Z", &Bridge.clear_text);
+        cacheOptional(jenv, "longPressXy", "(FFJ)Z", &Bridge.long_press_xy);
+        cacheOptional(jenv, "swipeXy", "(FFFF)Z", &Bridge.swipe_xy);
+        cacheOptional(jenv, "pressDownXy", "(FFJ)I", &Bridge.press_down_xy);
+        cacheOptional(jenv, "pressMoveXy", "(FF)I", &Bridge.press_move_xy);
+        cacheOptional(jenv, "pressUpXy", "(FF)I", &Bridge.press_up_xy);
+        cacheOptional(jenv, "renderStats", "()Ljava/lang/String;", &Bridge.render_stats);
+        cacheOptional(jenv, "renderStatsEnable", "(Z)Z", &Bridge.render_stats_enable);
+    } else {
+        logi_nif("nif_load: MOB_RELEASE=1, test harness not bound", .{});
+    }
 
     logi_nif("Mob NIF loaded (Compose backend)", .{});
     g_nif_loaded.store(true, .release);

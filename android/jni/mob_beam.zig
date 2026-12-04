@@ -24,6 +24,7 @@ const std = @import("std");
 const jni = @import("mob_zig.zig");
 const init_args = @import("mob_init_args.zig");
 const erts_dir = @import("mob_erts_dir.zig");
+const release = @import("mob_release.zig");
 const build_options = @import("build_options");
 
 // ── Comptime build flags ──────────────────────────────────────────────────
@@ -201,6 +202,19 @@ export fn mob_init_bridge(env: *jni.JNIEnv, activity: jni.JObject) callconv(.c) 
     const get_app_info = jni.getMethodID(env, ctx_cls, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
     const app_info = jni.callObjectMethod(env, activity, get_app_info);
     const app_info_cls = jni.findClass(env, "android/content/pm/ApplicationInfo");
+
+    // A release (non-debuggable) APK runs with MOB_RELEASE=1, the Android
+    // counterpart of iOS's -DMOB_RELEASE: Mob.Dist starts no EPMD or
+    // distribution listener, and nifLoad binds no test harness. Set here,
+    // before nativeStartBeam, so the BEAM and the NIF both see it. Reading the
+    // flag from the APK covers every app, including those generated before
+    // this existed. See mob_release.zig.
+    const flags_fid = jni.getFieldID(env, app_info_cls, "flags", "I");
+    if (release.isReleaseBuild(jni.getIntField(env, app_info, flags_fid))) {
+        _ = jni.setenv("MOB_RELEASE", "1", 1);
+        logi("mob_init_bridge: release build (not debuggable): MOB_RELEASE=1, no distribution, no test harness", .{});
+    }
+
     const fid = jni.getFieldID(env, app_info_cls, "nativeLibraryDir", "Ljava/lang/String;");
     const jdir = jni.getObjectField(env, app_info, fid);
     if (jni.getStringUTFChars(env, jdir)) |dir| {

@@ -10,6 +10,20 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Security
+- **Android release builds no longer run Erlang distribution or the test
+  harness.** A release APK used to start EPMD (4369) and a distribution
+  listener (9100) on localhost, like a dev build. Any app on the phone could
+  connect and get a shell with the app's permissions. The Android launcher now
+  sets `MOB_RELEASE=1` for a non-debuggable APK before the BEAM starts, so
+  `Mob.Dist.ensure_started/1` does nothing, as it already did on iOS. The
+  test-harness NIFs (tap/type/swipe, view and element trees, scroll,
+  screenshot, native stats) aren't bound either: they return
+  `{:error, :not_loaded}` and `Mob.Test.capabilities/1` reports them `false`.
+  `screen_info` stays available. Existing apps pick this up by rebuilding
+  against this mob. No regeneration needed. Debug builds and `mix mob.deploy`
+  are unchanged. (MOB-510)
+
 ### Fixed
 - **`Mob.Device.battery_level/0`, `battery_state/0`, `os_version/0` and
   `model/0` return real values on Android** (MOB-456). They returned `-1`,

@@ -189,6 +189,47 @@ defmodule Mob.DistTest do
     end
   end
 
+  describe "release mode (MOB_RELEASE)" do
+    # The Android launcher sets MOB_RELEASE=1 for a non-debuggable APK, the
+    # iOS one for a -DMOB_RELEASE build (MOB-510). In that mode ensure_started
+    # must not start distribution or EPMD.
+    setup do
+      previous = System.get_env("MOB_RELEASE")
+
+      on_exit(fn ->
+        if previous,
+          do: System.put_env("MOB_RELEASE", previous),
+          else: System.delete_env("MOB_RELEASE")
+      end)
+
+      :ok
+    end
+
+    test "release_mode? is true only for exactly \"1\"" do
+      System.put_env("MOB_RELEASE", "1")
+      assert Mob.Dist.release_mode?()
+
+      for value <- ["", "0", "true", "10"] do
+        System.put_env("MOB_RELEASE", value)
+        refute Mob.Dist.release_mode?(), "MOB_RELEASE=#{inspect(value)} must not count"
+      end
+
+      System.delete_env("MOB_RELEASE")
+      refute Mob.Dist.release_mode?()
+    end
+
+    test "ensure_started starts no node and never reaches the platform NIF" do
+      System.put_env("MOB_RELEASE", "1")
+      alive_before = Node.alive?()
+
+      # Outside release mode this calls :mob_nif.platform(), which raises on
+      # the host; returning :ok proves the release branch short-circuited.
+      assert Mob.Dist.ensure_started(node: :"mob_release_test@127.0.0.1", delay: 0) == :ok
+      Process.sleep(50)
+      assert Node.alive?() == alive_before
+    end
+  end
+
   describe "env_dist_port/0" do
     setup do
       # Save+restore so test order doesn't matter and env mutations don't
