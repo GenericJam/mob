@@ -630,7 +630,7 @@ defmodule Mob.Screen.Server do
 
     # MOB-610. Nothing would receive the answer to an alert this screen showed
     # once it has stopped, so it closes with the screen.
-    Mob.Alert.__close_all__(state.socket)
+    Mob.Alert.__close_all__(state.socket, state.nif)
 
     # MOB-156. A screen stopping is when a leaked component becomes visible —
     # its owner is gone and nothing else is going to notice. Run after the

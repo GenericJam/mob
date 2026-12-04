@@ -23,6 +23,8 @@ defmodule Mob.TestAlertsTest do
 
     def tap(id, action), do: complete(id, fn _actions -> action end)
 
+    def alert_dismiss(id), do: complete(id, fn _actions -> nil end)
+
     def open_ids, do: __MODULE__ |> :ets.tab2list() |> Enum.map(&elem(&1, 0))
 
     defp complete(id, pick) do
@@ -254,6 +256,31 @@ defmodule Mob.TestAlertsTest do
       FakeNative.tap(id, :delete)
 
       assert_receive {:screen_got, ScanScreen, {:alert, :delete}}
+    end
+
+    test "a component's open alert closes, unanswered, when the component stops",
+         %{router: router} do
+      {:ok, _} = ProcessHelpers.ensure_component_registry()
+
+      {:ok, component} =
+        Mob.ComponentServer.start(
+          module: AskingComponent,
+          id: :asker,
+          screen_pid: Mob.Screen.get_screen_pid(router),
+          props: %{},
+          platform: :no_render,
+          nif: FakeNative
+        )
+
+      send(component, {:component_event, "ask", "{}"})
+      Mob.ComponentServer.render_props(component)
+      assert [_open] = FakeNative.open_ids()
+
+      ProcessHelpers.stop_pid(component)
+      settle(router)
+
+      assert FakeNative.open_ids() == []
+      refute_received {:screen_got, _, _}
     end
   end
 

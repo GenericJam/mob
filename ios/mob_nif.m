@@ -9641,14 +9641,15 @@ static NSMutableDictionary<NSNumber *, MobOpenAlert *> *g_mob_open_alerts;
 // dismissed yet (UIKit drops the request, and its completion with it), so
 // that waits for the presentation to finish.
 static void mob_alert_take_down(UIAlertController *ac, void (^then)(void)) {
-    if (ac.isBeingPresented && ac.transitionCoordinator) {
+    // animateAlongsideTransition answers NO when it won't run the completion
+    // (no transition after all): then dismiss now rather than never.
+    if (ac.isBeingPresented && ac.transitionCoordinator &&
         [ac.transitionCoordinator
             animateAlongsideTransition:nil
                             completion:^(id<UIViewControllerTransitionCoordinatorContext> _) {
                               mob_alert_take_down(ac, then);
-                            }];
+                            }])
         return;
-    }
     if (ac.presentingViewController && !ac.isBeingDismissed)
         [ac dismissViewControllerAnimated:YES completion:then];
     else
@@ -9670,14 +9671,17 @@ static void mob_alert_complete(ErlNifSInt64 alertId, NSString *action) {
 
     mob_alert_take_down(open.controller, ^{
       ErlNifEnv *env = enif_alloc_env();
-      ERL_NIF_TERM msg =
-          enif_make_tuple3(env, enif_make_atom(env, "mob_alert"), enif_make_int64(env, alertId),
-                           enif_make_atom(env, action ? [action UTF8String] : "nil"));
-      if (open.hasOwner) {
-          ErlNifPid owner = open.owner;
-          enif_send(NULL, &owner, env, msg);
-      } else {
-          mob_send_window_message(open.sceneId, env, msg);
+      ERL_NIF_TERM (^message)(void) = ^ERL_NIF_TERM {
+        return enif_make_tuple3(env, enif_make_atom(env, "mob_alert"),
+                                enif_make_int64(env, alertId),
+                                enif_make_atom(env, action ? [action UTF8String] : "nil"));
+      };
+      ErlNifPid owner = open.owner;
+      // A screen that has stopped since (popped, or remounted after a crash)
+      // can't take it: the window's router hands it to its current screen.
+      if (!open.hasOwner || !enif_send(NULL, &owner, env, message())) {
+          enif_clear_env(env);
+          mob_send_window_message(open.sceneId, env, message());
       }
       enif_free_env(env);
     });

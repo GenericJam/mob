@@ -54,8 +54,11 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   screen whose socket showed it: the screen itself, the screen that handed a
   task its socket, or the screen a component belongs to. Before, it went to
   whichever screen was current when the alert was answered. The answer still
-  arrives if the callback dropped the socket. And an alert kept on a screen's
-  socket closes, unanswered, when that screen stops (it is popped, say).
+  arrives if the callback dropped the socket; if that screen has stopped by
+  then, it goes to the window's current screen. A screen that is no longer on
+  top gets its answer but can't push or pop from it. And an alert kept on a
+  screen's socket closes, unanswered, when that screen stops (it is popped,
+  say), as a component's does when the component stops.
 
   Release order: this mob first (as 0.9.40), then mob_new's matching
   `MobBridge.kt` and `beam_jni.c` change, whose generated apps link mob's

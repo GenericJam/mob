@@ -75,7 +75,13 @@ defmodule Mob.Alert do
   screen a task was handed the socket by, or the screen a component belongs
   to. It gets the answer even after it has pushed another screen on top. An
   alert the screen kept on its socket closes, unanswered, when that screen
-  stops (it is popped, say).
+  stops (it is popped, say), and a component's when the component stops.
+
+  Only the screen on top may navigate. A screen that gets an answer after it
+  has moved on (another screen is pushed over it, say, which happens easily
+  with an alert a task showed) can't push or pop from that `handle_info/2`:
+  the router drops navigation from a screen that isn't on top. If the screen
+  has stopped, the answer goes to the window's current screen instead.
   """
 
   @typedoc "A button of an open alert, as `Mob.Test.alerts/1` reports it."
@@ -220,11 +226,14 @@ defmodule Mob.Alert do
   end
 
   @doc false
-  # The screen that showed these alerts is stopping: close them unanswered, so
-  # no dialog is left up that nothing would receive the answer to.
-  @spec __close_all__(Mob.Socket.t()) :: :ok
-  def __close_all__(socket) do
-    if native_loaded?(), do: Enum.each(__open__(socket), &:mob_nif.alert_dismiss(&1.id))
+  # The screen or component that showed these alerts is stopping: close them
+  # unanswered, so no dialog is left up for something that is gone. `nif` is
+  # the stopping process's native layer; off a device it has no alerts.
+  @spec __close_all__(Mob.Socket.t(), module()) :: :ok
+  def __close_all__(socket, nif) do
+    if function_exported?(nif, :alert_dismiss, 1),
+      do: Enum.each(__open__(socket), &nif.alert_dismiss(&1.id))
+
     :ok
   end
 
