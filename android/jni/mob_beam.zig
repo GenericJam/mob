@@ -208,10 +208,12 @@ export fn mob_init_bridge(env: *jni.JNIEnv, activity: jni.JObject) callconv(.c) 
     // distribution listener, and nifLoad binds no test harness. Set here,
     // before nativeStartBeam, so the BEAM and the NIF both see it. Reading the
     // flag from the APK covers every app, including those generated before
-    // this existed. See mob_release.zig.
+    // this existed. See mob_release.zig. Only written when not already "1":
+    // on an Activity re-create the BEAM is running and may be in getenv, and
+    // bionic's setenv isn't safe against that.
     const flags_fid = jni.getFieldID(env, app_info_cls, "flags", "I");
     if (release.isReleaseBuild(jni.getIntField(env, app_info, flags_fid))) {
-        _ = jni.setenv("MOB_RELEASE", "1", 1);
+        if (release.harnessEnabled(jni.getenv("MOB_RELEASE"))) _ = jni.setenv("MOB_RELEASE", "1", 1);
         logi("mob_init_bridge: release build (not debuggable): MOB_RELEASE=1, no distribution, no test harness", .{});
     }
 

@@ -12,17 +12,19 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ### Security
 - **Android release builds no longer run Erlang distribution or the test
-  harness.** A release APK used to start EPMD (4369) and a distribution
-  listener (9100) on localhost, like a dev build. Any app on the phone could
-  connect and get a shell with the app's permissions. The Android launcher now
-  sets `MOB_RELEASE=1` for a non-debuggable APK before the BEAM starts, so
-  `Mob.Dist.ensure_started/1` does nothing, as it already did on iOS. The
-  test-harness NIFs (tap/type/swipe, view and element trees, scroll,
-  screenshot, native stats) aren't bound either: they return
-  `{:error, :not_loaded}` and `Mob.Test.capabilities/1` reports them `false`.
-  `screen_info` stays available. Existing apps pick this up by rebuilding
-  against this mob. No regeneration needed. Debug builds and `mix mob.deploy`
-  are unchanged. (MOB-510)
+  harness.** A release APK started EPMD (4369) and a distribution listener
+  (9100) on localhost, like a dev build. Any app on the phone could reach
+  them, and any app that knew the cookie (for example an app hardcoding one
+  in `Mob.Dist.ensure_started/1`) got a remote shell with the app's
+  permissions. The Android launcher now sets `MOB_RELEASE=1` for a
+  non-debuggable APK before the BEAM starts, so `Mob.Dist.ensure_started/1`
+  does nothing, as on iOS. The test-harness NIFs (tap/type/swipe, view and
+  element trees, scroll, screenshot, native stats) aren't bound either. They
+  return `{:error, :not_loaded}`, and `Mob.Test.capabilities/1` reports them
+  `false`. Android has no release opt-in for `screenshot` like iOS's
+  `MOB_ENABLE_SCREENSHOT`. `screen_info` stays available. Existing apps pick
+  this up by rebuilding against this mob, without regenerating. Debug builds
+  and `mix mob.deploy` are unchanged. (MOB-510)
 
 ### Fixed
 - **`Mob.Device.battery_level/0`, `battery_state/0`, `os_version/0` and
