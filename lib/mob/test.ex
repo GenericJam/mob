@@ -172,7 +172,9 @@ defmodule Mob.Test do
   Android that is a per-*app* fact, since each harness NIF bails when its
   cached `MobBridge` method is absent and the bridge is generated once and
   never re-rendered; on iOS it is per-*configuration*, since the whole harness
-  is compiled out of release builds. Apps generated before `mob_new` 0.4.32
+  is compiled out of release builds. Android release (non-debuggable) builds
+  bind none of the harness methods, so every harness probe reports `false`
+  there too. Apps generated before `mob_new` 0.4.32
   have no synthetic-input methods in their bridge at all and report `false` for
   every one of them; regenerate with a new enough `mob_new` to pick them up.
 
@@ -561,7 +563,8 @@ defmodule Mob.Test do
     * On **Android** each harness NIF checks a cached `MobBridge` method and
       returns `{:error, :not_loaded}` when it is absent. `MobBridge.kt` is
       app-owned and generated once, so an app built from an older template
-      silently lacks methods a newer one has.
+      silently lacks methods a newer one has. A release (non-debuggable) APK
+      runs with `MOB_RELEASE=1` and binds none of them.
     * On **iOS** the whole harness is compiled out of release builds, leaving
       the Erlang stubs behind.
 
