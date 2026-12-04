@@ -243,11 +243,11 @@ commands for the running app (install the CLI with
 `mix escript.install hex insider_lab`; on Android run
 `mix mob.connect --no-iex` first for the tunnels; a physical iPhone's node
 isn't on loopback, which `insider-lab` refuses). Dev builds deployed with
-`mix mob.deploy` only: `mix mob.release` forces Insider's environment to
-production, so Insider refuses release builds. Loop: `capabilities --load`, `welcome`,
+`mix mob.deploy` only: mob_dev marks them as development, with no config in
+the app, and `mix mob.release` forces Insider's environment to production, so
+Insider refuses release builds. Loop: `capabilities --load`, `welcome`,
 `start --component logger`, `mark`, act, `digest --since-mark --human`,
-`events`, `stop`. For state you can name, write a test instead. Full setup,
-including the dev-only config line older apps need:
+`events`, `stop`. For state you can name, write a test instead. Full setup:
 [Observing a running app with Insider](guides/agentic_coding.md#observing-a-running-app-with-insider).
 
 ### Visual verify (MCP, slower, image-based — only when needed)
