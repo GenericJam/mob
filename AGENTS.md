@@ -664,18 +664,20 @@ These are the things we've burned ourselves on. Following them isn't optional.
    can route a callback from an old native tree into the current screen. A sender
    must also copy the tag into its delivery environment while holding that
    mutex; the table's `tag_env` may be freed as soon as the lock is released.
-   Change events, animation-delayed dismissals, press in/out, on_touch
-   streams, and taps on a node that also declares `on_press_in` /
-   `on_press_out` / `on_touch` may cross renders
-   when both retained registrations have identical PID and tag identity; plain
-   taps and the other gestures stay generation-strict. A plain tap must stay
-   strict because a positional tag (Mob.List's `{:select, id, index}`) from an
-   old tree would select a different row after the list changes. A press
-   node re-renders between a finger's down and up (`on_press_in`, an
-   `on_touch` down), so its tap
-   goes through the tolerant `mob_send_press_tap`. A press_out's routing is
-   copied at touch-down and sent from the copy, so the pair survives any number
-   of renders (`decisions/2026-10-03-press-in-out-and-held-press.md`).
+   Every native event resolves by identity (MOB-509): a handle from an earlier
+   render is delivered while its slot has held the same PID and tag since that
+   render, and dropped once either changed (`resolveTapLocked` /
+   `mob_resolve_tap_locked`). Generation-strict taps dropped 10 of 14 real taps
+   on a screen re-rendering ~30x/s, because `set_root` commits the new table
+   before the UI applies the tree it describes. The price is that a tag must
+   identify its target, not its position: a tag that stays the same while the
+   thing under it changes gets the stale tap. Mob.List rows therefore carry a
+   hash of their item (`{:list, id, :select, index, hash}`, stripped before
+   `handle_info`). A press_out's routing is copied at touch-down and sent from
+   the copy, so the pair survives any number of renders
+   (`decisions/2026-10-03-press-in-out-and-held-press.md`). Every event the
+   bridge drops is counted by kind and reason (`Mob.Test.dropped_events/1`,
+   MOB-512); count new drop paths the same way rather than returning silently.
    Invalidate the building table's generation at `clear_taps` so stale lookup
    never observes a partially rebuilt table.
 

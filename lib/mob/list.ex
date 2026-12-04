@@ -108,9 +108,16 @@ defmodule Mob.List do
       |> Enum.map(fn {item, index} ->
         row = renderer.(item)
 
+        # The tag carries a hash of the item as well as its index. Native taps
+        # resolve by identity: a handle from an earlier render is still
+        # delivered while its slot holds the same pid and tag (MOB-509). With
+        # the index alone, a list that changed under the finger would keep row
+        # 3's tag while showing another item there, and a tap aimed at the old
+        # item would select the new one. The hash changes the tag, so that tap
+        # is dropped instead. Mob.Screen strips it before handle_info.
         %{
           type: :box,
-          props: %{on_tap: {pid, {:list, id, :select, index}}},
+          props: %{on_tap: {pid, {:list, id, :select, index, :erlang.phash2(item)}}},
           children: [row]
         }
       end)

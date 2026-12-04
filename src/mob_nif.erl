@@ -131,6 +131,8 @@
     element_frames/0,
     native_stats/0,
     native_stats_enable/1,
+    dropped_events/0,
+    reset_dropped_events/0,
     %% Peripheral.VendorUsb (Android USB host; iOS returns :unsupported)
     vendor_usb_list_devices/1,
     vendor_usb_request_permission/1,
@@ -274,6 +276,8 @@
     element_frames/0,
     native_stats/0,
     native_stats_enable/1,
+    dropped_events/0,
+    reset_dropped_events/0,
     %% Post-mortem — iOS MetricKit ingest (drain-on-demand)
     post_mortem_ios_drain/0,
     %% Post-mortem — Android ApplicationExitInfo ingest (drain-on-demand)
@@ -494,6 +498,18 @@ native_stats() -> erlang:nif_error(not_loaded).
 %% Enabling also clears the sample window, so a run never reports samples
 %% from an earlier one.
 native_stats_enable(_On) -> erlang:nif_error(not_loaded).
+
+%% dropped_events() -> [{Kind, Reason, Count}]
+%% Native events the bridge dropped instead of delivering, since boot or the
+%% last reset, one entry per kind/reason with a nonzero count (MOB-512). Kind is
+%% tap | press | long_press | double_tap | swipe | change | focus | blur |
+%% submit | select | dismiss | compose | scroll | drag | pinch | rotate |
+%% pointer_move | touch | component; Reason is stale_handle | no_handler |
+%% throttled | no_slot. See Mob.Test.dropped_events/1.
+dropped_events() -> erlang:nif_error(not_loaded).
+
+%% reset_dropped_events() -> ok
+reset_dropped_events() -> erlang:nif_error(not_loaded).
 storage_dir(_Location) -> erlang:nif_error(not_loaded).
 storage_exclude_from_backup(_Path) -> erlang:nif_error(not_loaded).
 storage_excluded_from_backup(_Path) -> erlang:nif_error(not_loaded).

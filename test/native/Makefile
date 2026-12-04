@@ -11,7 +11,7 @@ CC      ?= clang
 CFLAGS  ?= -fobjc-arc -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?= -framework Foundation
 
-BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test code_versions_release_test erts_dir_test touch_throttle_test log_cap_test weighted_stack_test webview_lifecycle_test corner_clip_test
+BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test code_versions_release_test erts_dir_test touch_throttle_test event_drops_test log_cap_test weighted_stack_test webview_lifecycle_test corner_clip_test
 
 .PHONY: run ios-nif clean
 run: $(BINS)
@@ -49,6 +49,9 @@ erts_dir_test: erts_dir_test.c ../../ios/mob_erts_dir.h
 	$(CC) -Wall -Wextra -Werror $< -o $@
 
 touch_throttle_test: touch_throttle_test.c ../../ios/mob_touch_throttle.h
+	$(CC) -Wall -Wextra -Werror $< -o $@
+
+event_drops_test: event_drops_test.c ../../ios/mob_event_drops.h
 	$(CC) -Wall -Wextra -Werror $< -o $@
 
 log_cap_test: log_cap_test.c ../../ios/mob_log_cap.h

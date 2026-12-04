@@ -42,6 +42,7 @@ const jni = @import("mob_zig.zig");
 const erts = @import("mob_erts.zig");
 const tap_handle_codec = @import("tap_handle_codec.zig");
 const touch_throttle = @import("touch_throttle.zig");
+const event_drops = @import("event_drops.zig");
 const stored_queue = @import("mob_stored_queue.zig");
 const battery = @import("mob_battery.zig");
 const release = @import("mob_release.zig");
@@ -1269,7 +1270,7 @@ pub export fn mob_nif_init_state() callconv(.c) c_int {
 // so we don't hold it across potentially-blocking work.
 
 /// Snapshot a TapHandle's routing under the tap_mutex. Returns null if
-/// the handle is unused/out of range. The boolean flag pulls seq too —
+/// the handle does not resolve. The boolean flag pulls seq too —
 /// only the throttled-event senders care about that.
 const TapSnap = struct {
     pid: erts.ErlNifPid,
@@ -1287,15 +1288,55 @@ fn resolveActiveTapLocked(handle: c_int) ?*TapHandle {
     return if (tap.tag_env == null) null else tap;
 }
 
+/// How every native event finds its route (MOB-509): by identity. A handle
+/// from the committed render resolves directly; one from an earlier render
+/// still resolves when its slot has held the same pid and tag ever since that
+/// render (identity_start_generation, carried across unchanged renders by
+/// set_root). That is the window every event can fire in: set_root commits the
+/// new table on the BEAM thread before Compose applies the tree it describes,
+/// and a screen that re-renders ~30x/s is inside it most of the time. Handles
+/// were generation-strict for plain taps, gestures and scrolls, which dropped
+/// 10 of 14 real taps on such a screen. A slot whose pid or tag changed (a
+/// positional tag like Mob.List's `{:select, id, index}` that moved, or another
+/// node now sitting in the slot) restarts its identity run, so an old handle
+/// is still refused rather than routed to what replaced it.
+fn resolveTapLocked(handle: c_int) ?*TapHandle {
+    if (resolveActiveTapLocked(handle)) |active| return active;
+
+    const decoded = tap_handle_codec.decode(handle) orelse return null;
+    if (decoded.slot >= @as(usize, @intCast(tap_active_count))) return null;
+    // `.?` is safe: tap_active_count is only ever set from a build count that a
+    // successful tapGrowLocked produced, so a nonzero count implies the table.
+    const tap = &(tap_tables[tap_active].?)[decoded.slot];
+    if (tap.tag_env == null or !tap_handle_codec.generationWithinIdentity(
+        decoded.generation,
+        tap.identity_start_generation,
+        tap_table_generations[tap_active],
+    )) return null;
+    return tap;
+}
+
 fn copyTap(tap: *const TapHandle, env: ?*erts.ErlNifEnv) TapSnap {
     return .{ .pid = tap.pid, .tag = erts.enif_make_copy(env, tap.tag), .seq = tap.seq };
 }
 
-fn snapTap(handle: c_int, env: ?*erts.ErlNifEnv) ?TapSnap {
+/// Count a dropped event (MOB-512) and log it at debug level. Throttled
+/// samples are counted but not logged: the throttle discards them by design,
+/// at the input rate, and a log write per sample would cost the UI thread more
+/// than the throttle saves. Never call with tap_mutex held: the log writes
+/// synchronously.
+fn noteDrop(kind: event_drops.Kind, reason: event_drops.Reason, handle: c_int) void {
+    event_drops.record(kind, reason);
+    if (reason != .throttled) {
+        logd_nif("dropped {s} event: {s} (handle {d})", .{ @tagName(kind), @tagName(reason), handle });
+    }
+}
+
+fn snapTap(handle: c_int, env: ?*erts.ErlNifEnv, kind: event_drops.Kind) ?TapSnap {
     erts.enif_mutex_lock(tap_mutex);
-    const h = resolveActiveTapLocked(handle) orelse {
+    const h = resolveTapLocked(handle) orelse {
         erts.enif_mutex_unlock(tap_mutex);
-        logd_nif("rejected stale event handle {d}", .{handle});
+        noteDrop(kind, event_drops.unresolved(handle), handle);
         return null;
     };
     const snap = copyTap(h, env);
@@ -1303,64 +1344,12 @@ fn snapTap(handle: c_int, env: ?*erts.ErlNifEnv) ?TapSnap {
     return snap;
 }
 
-fn snapChangeTap(handle: c_int, env: ?*erts.ErlNifEnv) ?TapSnap {
-    erts.enif_mutex_lock(tap_mutex);
-    if (resolveActiveTapLocked(handle)) |active| {
-        const snap = copyTap(active, env);
-        erts.enif_mutex_unlock(tap_mutex);
-        return snap;
-    }
-
-    const decoded = tap_handle_codec.decode(handle) orelse {
-        erts.enif_mutex_unlock(tap_mutex);
-        logd_nif("rejected stale event handle {d}", .{handle});
-        return null;
-    };
-    // `.?` rather than `orelse return null`: this function unlocks explicitly on
-    // every path (no defer), so an early return here would leave tap_mutex held
-    // and freeze every later tap, gesture and render. The unwrap is safe because
-    // tap_active_count is only ever set from a build count that a successful
-    // tapGrowLocked produced, so a nonzero count implies the table exists.
-    const active = if (decoded.slot < @as(usize, @intCast(tap_active_count)))
-        &(tap_tables[tap_active].?)[decoded.slot]
-    else {
-        erts.enif_mutex_unlock(tap_mutex);
-        logd_nif("rejected stale event handle {d}", .{handle});
-        return null;
-    };
-    if (active.tag_env == null or !tap_handle_codec.generationWithinIdentity(
-        decoded.generation,
-        active.identity_start_generation,
-        tap_table_generations[tap_active],
-    )) {
-        erts.enif_mutex_unlock(tap_mutex);
-        logd_nif("rejected stale event handle {d}", .{handle});
-        return null;
-    }
-
-    const snap = copyTap(active, env);
-    erts.enif_mutex_unlock(tap_mutex);
-    return snap;
-}
-
-/// `{:event, tag}` — used by focus/submit/select and the gesture senders
-/// that don't carry a payload.
-fn sendEvent(handle: c_int, comptime atom_name: [:0]const u8) void {
+/// `{atom, tag}` — used by tap, focus/blur/submit/select and the gesture
+/// senders that don't carry a payload.
+fn sendEvent(handle: c_int, comptime atom_name: [:0]const u8, kind: event_drops.Kind) void {
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
-    const msg = erts.makeTuple(env, .{
-        erts.enif_make_atom(env, atom_name.ptr),
-        snap.tag,
-    });
-    var pid = snap.pid;
-    _ = erts.enif_send(null, &pid, env, msg);
-}
-
-fn sendIdentityEvent(handle: c_int, comptime atom_name: [:0]const u8) void {
-    const env = erts.enif_alloc_env() orelse return;
-    defer erts.enif_free_env(env);
-    const snap = snapChangeTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, kind) orelse return;
     const msg = erts.makeTuple(env, .{
         erts.enif_make_atom(env, atom_name.ptr),
         snap.tag,
@@ -1374,7 +1363,7 @@ fn sendIdentityEvent(handle: c_int, comptime atom_name: [:0]const u8) void {
 fn sendChange(handle: c_int, value_term: erts.ERL_NIF_TERM) void {
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapChangeTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .change) orelse return;
     const msg = erts.makeTuple(env, .{
         erts.enif_make_atom(env, "change"),
         snap.tag,
@@ -1387,22 +1376,19 @@ fn sendChange(handle: c_int, value_term: erts.ERL_NIF_TERM) void {
 // ── Tap + change senders ────────────────────────────────────────────────
 
 /// Called from beam_jni.c's `nativeSendTap` JNI stub. Sends `{:tap, tag}`
-/// to the pid registered for `handle`. Generation-strict: a handle from an
-/// earlier render is dropped, so a positional tag (Mob.List's
-/// `{:select, id, index}`) never reaches a row that moved under it.
+/// to the pid registered for `handle`, resolved by identity (resolveTapLocked).
 pub export fn mob_send_tap(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "tap");
+    sendEvent(handle, "tap", .tap);
 }
 
 /// Called from beam_jni.c's `nativeSendPressTap` JNI stub, which the bridge
 /// uses instead of `nativeSendTap` for a node that also declares on_press_in
-/// or on_press_out (MOB-380). Such a node re-renders between the finger's
-/// down and up (press_in usually changes the screen), so its lift fires a
-/// handle from the previous render. Identity-tolerant, like change events:
-/// it still resolves when the slot holds the same pid and tag. Plain taps
-/// stay on the strict `mob_send_tap`.
+/// or on_press_out (MOB-380). It was the identity-tolerant tap while plain
+/// taps were generation-strict; now that every tap resolves by identity
+/// (MOB-509) the two are the same, and this stays for the generated
+/// beam_jni.c that still calls it.
 pub export fn mob_send_press_tap(handle: c_int) callconv(.c) void {
-    sendIdentityEvent(handle, "tap");
+    sendEvent(handle, "tap", .tap);
 }
 
 /// Called from beam_jni.c's `nativeSendDismiss` JNI stub. Sends
@@ -1416,7 +1402,7 @@ pub export fn mob_send_press_tap(handle: c_int) callconv(.c) void {
 /// screen down — or silently drops it if the screen has a catch-all, in which
 /// case the BEAM never learns the sheet closed and can't re-present it (MOB-104).
 pub export fn mob_send_dismiss(handle: c_int) callconv(.c) void {
-    sendIdentityEvent(handle, "dismiss");
+    sendEvent(handle, "dismiss", .dismiss);
 }
 
 pub export fn mob_send_change_str(handle: c_int, utf8: [*:0]const u8) callconv(.c) void {
@@ -1447,21 +1433,19 @@ pub export fn mob_send_change_float(handle: c_int, value: f64) callconv(.c) void
 // ── Focus / blur / submit / select / compose ────────────────────────────
 
 pub export fn mob_send_focus(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "focus");
+    sendEvent(handle, "focus", .focus);
 }
-/// Identity-tolerant, like the iOS final-text blur: focus is lost on the UI
-/// thread, often by the same handler that re-renders (Mob.Keyboard.dismiss/1
-/// next to an assign), and set_root commits the new table on the BEAM thread
-/// before Compose recomposes, so the blur carries the previous render's
-/// handle. A strict check dropped most of those blurs.
+/// Focus is lost on the UI thread, often by the same handler that re-renders
+/// (Mob.Keyboard.dismiss/1 next to an assign), so the blur usually carries the
+/// previous render's handle; identity resolution delivers it (mob#173).
 pub export fn mob_send_blur(handle: c_int) callconv(.c) void {
-    sendIdentityEvent(handle, "blur");
+    sendEvent(handle, "blur", .blur);
 }
 pub export fn mob_send_submit(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "submit");
+    sendEvent(handle, "submit", .submit);
 }
 pub export fn mob_send_select(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "select");
+    sendEvent(handle, "select", .select);
 }
 
 /// `{:compose, tag, %{text, phase}}` — IME composition events. phase is
@@ -1469,7 +1453,7 @@ pub export fn mob_send_select(handle: c_int) callconv(.c) void {
 pub export fn mob_send_compose(handle: c_int, text: ?[*:0]const u8, phase: [*:0]const u8) callconv(.c) void {
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .compose) orelse return;
 
     const text_cstr: [*:0]const u8 = text orelse "";
     const keys = [_]erts.ERL_NIF_TERM{
@@ -1496,22 +1480,22 @@ pub export fn mob_send_compose(handle: c_int, text: ?[*:0]const u8, phase: [*:0]
 // directions stay around for any beam_jni.c stubs that haven't migrated.
 
 pub export fn mob_send_long_press(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "long_press");
+    sendEvent(handle, "long_press", .long_press);
 }
 pub export fn mob_send_double_tap(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "double_tap");
+    sendEvent(handle, "double_tap", .double_tap);
 }
 pub export fn mob_send_swipe_left(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "swipe_left");
+    sendEvent(handle, "swipe_left", .swipe);
 }
 pub export fn mob_send_swipe_right(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "swipe_right");
+    sendEvent(handle, "swipe_right", .swipe);
 }
 pub export fn mob_send_swipe_up(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "swipe_up");
+    sendEvent(handle, "swipe_up", .swipe);
 }
 pub export fn mob_send_swipe_down(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "swipe_down");
+    sendEvent(handle, "swipe_down", .swipe);
 }
 
 // ── Press in / out (MOB-380) ─────────────────────────────────────────────
@@ -1519,8 +1503,8 @@ pub export fn mob_send_swipe_down(handle: c_int) callconv(.c) void {
 // finger is down, and the press itself usually causes one ("listening"). So
 // its routing is resolved at touch-down and kept here until the lift, rather
 // than looked up again from a handle that may be stale by then. Both handles
-// resolve identity-tolerantly, like change events: same slot, pid and tag
-// across renders. Ten slots: one per finger on a different node.
+// resolve by identity, like every event (resolveTapLocked): same slot, pid
+// and tag across renders. Ten slots: one per finger on a different node.
 const MAX_PRESSES: usize = 10;
 const PressSlot = struct {
     env: ?*erts.ErlNifEnv = null,
@@ -1549,7 +1533,7 @@ pub export fn mob_press_begin(in_handle: c_int, out_handle: c_int) callconv(.c) 
     var token: c_int = -1;
     if (out_handle >= 0) {
         const keep = erts.enif_alloc_env() orelse return -1;
-        const snap = snapChangeTap(out_handle, keep) orelse {
+        const snap = snapTap(out_handle, keep, .press) orelse {
             erts.enif_free_env(keep);
             return -1;
         };
@@ -1564,7 +1548,7 @@ pub export fn mob_press_begin(in_handle: c_int, out_handle: c_int) callconv(.c) 
         erts.enif_mutex_unlock(press_mutex);
         if (token < 0) {
             erts.enif_free_env(keep);
-            logd_nif("press slots exhausted; dropping press on handle {d}", .{out_handle});
+            noteDrop(.press, .no_slot, out_handle);
             return -1;
         }
     }
@@ -1575,7 +1559,7 @@ pub export fn mob_press_begin(in_handle: c_int, out_handle: c_int) callconv(.c) 
             return -1;
         };
         defer erts.enif_free_env(env);
-        const snap = snapChangeTap(in_handle, env) orelse {
+        const snap = snapTap(in_handle, env, .press) orelse {
             if (takePress(token)) |slot| erts.enif_free_env(slot.env);
             return -1;
         };
@@ -1601,8 +1585,8 @@ pub export fn mob_press_end(token: c_int) callconv(.c) void {
 // Like press_out, a pointer's routing is resolved once, at its down, and the
 // rest of its stream is sent from that copy: a pad re-renders on every hit,
 // and a handle looked up again at the lift could be stale by then. The down
-// itself resolves identity-tolerantly, because a second finger can land
-// between the BEAM's set_root and Compose applying the tree it describes.
+// itself resolves by identity, because a second finger can land between the
+// BEAM's set_root and Compose applying the tree it describes.
 // The slot also holds the pointer's move throttle (touch_throttle.zig): the
 // per-handle throttle fields are one position per node and clear_taps zeroes
 // them on every render.
@@ -1683,7 +1667,7 @@ pub export fn mob_touch_down(
     move_delta: f64,
 ) callconv(.c) c_int {
     const keep = erts.enif_alloc_env() orelse return -1;
-    const snap = snapChangeTap(handle, keep) orelse {
+    const snap = snapTap(handle, keep, .touch) orelse {
         erts.enif_free_env(keep);
         return -1;
     };
@@ -1714,7 +1698,7 @@ pub export fn mob_touch_down(
     erts.enif_mutex_unlock(touch_mutex);
     if (token < 0) {
         erts.enif_free_env(keep);
-        logd_nif("touch slots exhausted; dropping pointer {d} on handle {d}", .{ pointer_id, handle });
+        noteDrop(.touch, .no_slot, handle);
         return -1;
     }
     sendTouch(env, snap.pid, tag, "down", pointer_id, x, y, w, h, ts);
@@ -1732,6 +1716,7 @@ pub export fn mob_touch_move(token: c_int, x: f64, y: f64, w: f64, h: f64, ts: i
     };
     if (!slot.gate.moveDue(ts, x, y)) {
         erts.enif_mutex_unlock(touch_mutex);
+        event_drops.record(.touch, .throttled);
         return;
     }
     const pid = slot.pid;
@@ -1759,7 +1744,7 @@ pub export fn mob_touch_end(token: c_int, cancelled: c_int, x: f64, y: f64, w: f
 pub export fn mob_send_swipe_with_direction(handle: c_int, direction: [*:0]const u8) callconv(.c) void {
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .swipe) orelse return;
     const msg = erts.makeTuple(env, .{
         erts.enif_make_atom(env, "swipe"),
         snap.tag,
@@ -1797,12 +1782,22 @@ pub export fn mob_set_throttle_config(
 /// Returns true if this sample should emit (and updates last_emit_ns +
 /// last_x/y + seq under the mutex). `default_throttle_ms` and
 /// `default_delta` are the gesture-specific defaults applied when the
-/// per-handle config left those fields at 0.
-fn throttleCheck(handle: c_int, x: f64, y: f64, default_throttle_ms: i32, default_delta: f64) bool {
+/// per-handle config left those fields at 0. A sample it refuses is counted
+/// against `kind`: throttled, or unresolved when the handle no longer resolves.
+fn throttleCheck(handle: c_int, kind: event_drops.Kind, x: f64, y: f64, default_throttle_ms: i32, default_delta: f64) bool {
     erts.enif_mutex_lock(tap_mutex);
-    defer erts.enif_mutex_unlock(tap_mutex);
-    const h = resolveActiveTapLocked(handle) orelse return false;
+    const h = resolveTapLocked(handle) orelse {
+        erts.enif_mutex_unlock(tap_mutex);
+        noteDrop(kind, event_drops.unresolved(handle), handle);
+        return false;
+    };
+    const due = throttleDueLocked(h, x, y, default_throttle_ms, default_delta);
+    erts.enif_mutex_unlock(tap_mutex);
+    if (!due) event_drops.record(kind, .throttled);
+    return due;
+}
 
+fn throttleDueLocked(h: *TapHandle, x: f64, y: f64, default_throttle_ms: i32, default_delta: f64) bool {
     // An unconfigured slot takes the built-in default; a configured one takes
     // what the app asked for, including 0 (raw) for either field.
     const configured = h.throttle_configured != 0;
@@ -1880,10 +1875,10 @@ pub export fn mob_send_scroll(
     vy: f64,
     phase: [*:0]const u8,
 ) callconv(.c) void {
-    if (!isPhaseBoundary(phase) and !throttleCheck(handle, x, y, 33, 1.0)) return;
+    if (!isPhaseBoundary(phase) and !throttleCheck(handle, .scroll, x, y, 33, 1.0)) return;
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .scroll) orelse return;
     const ts_ms = @divTrunc(jni.nowNs(), 1_000_000);
     const payload = buildScrollMap(env, x, y, dx, dy, vx, vy, phase, ts_ms, snap.seq);
     const msg = erts.makeTuple(env, .{
@@ -1903,10 +1898,10 @@ pub export fn mob_send_drag(
     dy: f64,
     phase: [*:0]const u8,
 ) callconv(.c) void {
-    if (!isPhaseBoundary(phase) and !throttleCheck(handle, x, y, 16, 1.0)) return;
+    if (!isPhaseBoundary(phase) and !throttleCheck(handle, .drag, x, y, 16, 1.0)) return;
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .drag) orelse return;
     const ts_ms = @divTrunc(jni.nowNs(), 1_000_000);
     const keys = [_]erts.ERL_NIF_TERM{
         erts.enif_make_atom(env, "x"),
@@ -1937,10 +1932,10 @@ pub export fn mob_send_drag(
 }
 
 pub export fn mob_send_pinch(handle: c_int, scale: f64, velocity: f64, phase: [*:0]const u8) callconv(.c) void {
-    if (!isPhaseBoundary(phase) and !throttleCheck(handle, scale, 0, 16, 0.01)) return;
+    if (!isPhaseBoundary(phase) and !throttleCheck(handle, .pinch, scale, 0, 16, 0.01)) return;
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .pinch) orelse return;
     const ts_ms = @divTrunc(jni.nowNs(), 1_000_000);
     const keys = [_]erts.ERL_NIF_TERM{
         erts.enif_make_atom(env, "scale"),
@@ -1967,10 +1962,10 @@ pub export fn mob_send_pinch(handle: c_int, scale: f64, velocity: f64, phase: [*
 }
 
 pub export fn mob_send_rotate(handle: c_int, degrees: f64, velocity: f64, phase: [*:0]const u8) callconv(.c) void {
-    if (!isPhaseBoundary(phase) and !throttleCheck(handle, degrees, 0, 16, 1.0)) return;
+    if (!isPhaseBoundary(phase) and !throttleCheck(handle, .rotate, degrees, 0, 16, 1.0)) return;
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .rotate) orelse return;
     const ts_ms = @divTrunc(jni.nowNs(), 1_000_000);
     const keys = [_]erts.ERL_NIF_TERM{
         erts.enif_make_atom(env, "degrees"),
@@ -1997,10 +1992,10 @@ pub export fn mob_send_rotate(handle: c_int, degrees: f64, velocity: f64, phase:
 }
 
 pub export fn mob_send_pointer_move(handle: c_int, x: f64, y: f64) callconv(.c) void {
-    if (!throttleCheck(handle, x, y, 33, 4.0)) return;
+    if (!throttleCheck(handle, .pointer_move, x, y, 33, 4.0)) return;
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .pointer_move) orelse return;
     const ts_ms = @divTrunc(jni.nowNs(), 1_000_000);
     const keys = [_]erts.ERL_NIF_TERM{
         erts.enif_make_atom(env, "x"),
@@ -2027,19 +2022,19 @@ pub export fn mob_send_pointer_move(handle: c_int, x: f64, y: f64) callconv(.c) 
 // ── Tier 2: semantic single-fire scroll events ──────────────────────────
 
 pub export fn mob_send_scroll_began(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "scroll_began");
+    sendEvent(handle, "scroll_began", .scroll);
 }
 pub export fn mob_send_scroll_ended(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "scroll_ended");
+    sendEvent(handle, "scroll_ended", .scroll);
 }
 pub export fn mob_send_scroll_settled(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "scroll_settled");
+    sendEvent(handle, "scroll_settled", .scroll);
 }
 pub export fn mob_send_top_reached(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "top_reached");
+    sendEvent(handle, "top_reached", .scroll);
 }
 pub export fn mob_send_scrolled_past(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "scrolled_past");
+    sendEvent(handle, "scrolled_past", .scroll);
 }
 
 // ── Component event sender ──────────────────────────────────────────────
@@ -2063,6 +2058,7 @@ pub export fn mob_send_component_event(
     erts.enif_mutex_lock(component_mutex);
     const slot_index = decodeComponentHandle(handle) orelse {
         erts.enif_mutex_unlock(component_mutex);
+        noteDrop(.component, event_drops.unresolved(handle), handle);
         return;
     };
     const slot = &component_handles[slot_index];
@@ -6000,6 +5996,46 @@ export fn nif_native_stats_enable(
     return erts.ok(env);
 }
 
+// nif_dropped_events/0 — `[{Kind, Reason, Count}]` for every native event
+// kind/reason the bridge has dropped since boot (or the last reset), in
+// event_drops order; kinds with no drops are left out (MOB-512).
+export fn nif_dropped_events(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    _ = argv;
+    var items: [event_drops.kind_count * event_drops.reason_count]erts.ERL_NIF_TERM = undefined;
+    var n: usize = 0;
+    inline for (@typeInfo(event_drops.Kind).@"enum".field_names) |kind_name| {
+        inline for (@typeInfo(event_drops.Reason).@"enum".field_names) |reason_name| {
+            const count = event_drops.count(@field(event_drops.Kind, kind_name), @field(event_drops.Reason, reason_name));
+            if (count > 0) {
+                items[n] = erts.makeTuple(env, .{
+                    erts.enif_make_atom(env, kind_name.ptr),
+                    erts.enif_make_atom(env, reason_name.ptr),
+                    erts.enif_make_uint64(env, count),
+                });
+                n += 1;
+            }
+        }
+    }
+    return erts.makeList(env, items[0..n]);
+}
+
+// nif_reset_dropped_events/0 — zero every counter dropped_events/0 reports.
+export fn nif_reset_dropped_events(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    _ = argv;
+    event_drops.reset();
+    return erts.ok(env);
+}
+
 // ── NIF table + ERL_NIF_INIT entry point ─────────────────────────────────
 // Replaces the static `ErlNifFunc nif_funcs[]` + `ERL_NIF_INIT` macro
 // that used to live at the bottom of mob_nif.c. The entry point is the
@@ -6037,6 +6073,8 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "scroll_info", .arity = 1, .fptr = nif_scroll_info, .flags = 0 },
     .{ .name = "scroll_to", .arity = 3, .fptr = nif_scroll_to, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
     .{ .name = "element_frames", .arity = 0, .fptr = nif_element_frames, .flags = erts.ERL_NIF_DIRTY_JOB_CPU_BOUND },
+    .{ .name = "dropped_events", .arity = 0, .fptr = nif_dropped_events, .flags = 0 },
+    .{ .name = "reset_dropped_events", .arity = 0, .fptr = nif_reset_dropped_events, .flags = 0 },
     // Core mob functions.
     .{ .name = "platform", .arity = 0, .fptr = nif_platform, .flags = 0 },
     .{ .name = "color_scheme", .arity = 0, .fptr = nif_color_scheme, .flags = 0 },

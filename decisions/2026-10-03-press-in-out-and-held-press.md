@@ -1,7 +1,10 @@
 # Press in / out props, and a held press agents can drive
 
 - Date: 2026-10-03
-- Status: accepted
+- Status: accepted. The "plain taps stay generation-strict" part is superseded
+  by MOB-509: every native event now resolves by identity, and Mob.List rows
+  put their item's hash in the tag so a changed list still drops a stale tap
+  (AGENTS.md pre-empt rule 3).
 
 ## Context
 

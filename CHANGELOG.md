@@ -50,6 +50,32 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   mob.deploy` had left in `Documents/otp`. It now ignores them and deletes them
   at boot. Reported by Malian (GenericJam/mob#231). (MOB-581)
 
+### Added
+- **Count the native events the bridge drops: `Mob.Test.dropped_events/1`.**
+  Returns `%{kind => %{reason => count}}` for every event the iOS/Android
+  bridge refused since boot (or since `Mob.Test.reset_dropped_events/1`):
+  kinds `:tap`, `:press`, `:drag`, `:scroll`, `:change`, `:touch`, ...;
+  reasons `:stale_handle`, `:no_handler`, `:throttled`, `:no_slot`. Each drop
+  but a throttled sample is also logged at debug level. `Mob.Test.tap/2` never
+  crosses the bridge, so these losses were invisible to tests; drive the UI
+  natively (`tap_xy/3`, `adb shell input tap`) and compare before and after.
+  See the testing guide. (MOB-512)
+
+### Fixed
+- **Taps no longer get lost on a screen that keeps re-rendering.** A plain
+  `on_tap` resolved its native handle generation-strictly, so a touch that
+  completed a render after the frame it landed on was dropped: 4 of 14 real
+  taps got through on an app re-rendering ~30x/s. Every native event (taps,
+  long press, swipes, drags, scrolls, pinch, focus/submit, ...) now resolves
+  like change events and press taps already did: delivered while the node
+  keeps the same pid and tag, dropped once its slot holds something else.
+  A drag's `ended` that lands as a render commits is no longer lost to the
+  same check. `Mob.List` rows now tag themselves with a hash of their item as
+  well as its index, so a tap on a row whose item changed under the finger is
+  still dropped; `handle_info` still gets `{:select, id, index}`. Tags you
+  write should name their target (`{:delete, item.id}`), not its position.
+  (MOB-509)
+
 ## [0.9.40] - 2026-12-04
 
 ### Added

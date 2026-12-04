@@ -398,6 +398,32 @@ non-`:ok` as a failure — some targets (a SwiftUI `Box` with `on_tap:`, any
 coordinate on a physical iOS device) legitimately report `{:error, :no_effect}`
 and should be driven with `tap/2` by tag instead.
 
+### Counting events the native bridge dropped
+
+`Mob.Test.tap/2` sends straight to the screen process, so it never exercises
+the native bridge, which resolves a touched node's event handle and can refuse
+the event. When a real touch (`tap_xy/3`, `adb shell input tap`, a person)
+seems to do nothing, read the bridge's drop counters:
+
+```elixir
+Mob.Test.reset_dropped_events(node)
+# drive 20 real taps
+Mob.Test.dropped_events(node)
+#=> %{}                                  # every event was delivered
+#=> %{tap: %{stale_handle: 3}}           # 3 never reached the screen
+#=> %{drag: %{throttled: 41}}            # samples the drag throttle discarded
+```
+
+Counts are by kind (`:tap`, `:press`, `:drag`, `:scroll`, `:change`,
+`:touch`, ...) and reason: `:stale_handle` (the handle's node is gone or its
+slot now holds another handler), `:no_handler` (the screen has more
+interactive elements than the handle table holds), `:throttled` (a
+high-frequency sample discarded by design) and `:no_slot` (too many fingers
+down). Every drop but `:throttled` is also logged at debug level. A handle
+from an earlier render still resolves while its node keeps the same pid and
+tag, so on a screen that re-renders continuously a tap is not dropped merely
+because a render landed between the touch and the event.
+
 ### Sampling rendered colors
 
 `Mob.Test.sample_color/2` reads the pixels the app actually drew for an

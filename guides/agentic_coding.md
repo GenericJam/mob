@@ -617,6 +617,15 @@ serial: one synthetic interaction in flight at a time, and exactly one agent
 driving a given device (see
 [Working with agent teams](#working-with-agent-teams)).
 
+A real touch can also be lost before any handler sees it: the native bridge
+refuses an event whose handle no longer resolves. `Mob.Test.tap/2` never
+crosses the bridge, so it can't show this. After driving the UI natively
+(`tap_xy/3`, `adb shell input tap`), `Mob.Test.dropped_events/1` says how many
+events of each kind the bridge dropped and why (`%{tap: %{stale_handle: 3}}`);
+`reset_dropped_events/1` zeroes the counters before a run. A drop is a bug
+report, not noise — except `:throttled`, which is a gesture throttle doing its
+job.
+
 ### Match the evidence to the question
 
 Each question has one cheapest sufficient source of evidence — collect that
