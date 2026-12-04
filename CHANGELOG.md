@@ -16,6 +16,15 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 - **`mob_nif`'s `-harness_nifs` attribute** lists the test-harness NIFs a
   release build refuses, the one list of them. mob_dev's `mix mob.release`
   reads it to fail a release whose app code calls one. (MOB-517)
+- **Count the native events the bridge drops: `Mob.Test.dropped_events/1`.**
+  Returns `%{kind => %{reason => count}}` for every event the iOS/Android
+  bridge refused since boot (or since `Mob.Test.reset_dropped_events/1`):
+  kinds `:tap`, `:press`, `:drag`, `:scroll`, `:change`, `:touch`, ...;
+  reasons `:stale_handle`, `:no_handler`, `:throttled`, `:no_slot`. Each drop
+  but a throttled sample is also logged at debug level. `Mob.Test.tap/2` never
+  crosses the bridge, so these losses were invisible to tests; drive the UI
+  natively (`tap_xy/3`, `adb shell input tap`) and compare before and after.
+  See the testing guide. (MOB-512)
 
 ### Security
 - **Android release builds no longer run Erlang distribution or the test
@@ -49,29 +58,6 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   over a dev install, it loaded the BEAMs (and `mob_beam_flags`) `mix
   mob.deploy` had left in `Documents/otp`. It now ignores them and deletes them
   at boot. Reported by Malian (GenericJam/mob#231). (MOB-581)
-
-### Added
-- **Count the native events the bridge drops: `Mob.Test.dropped_events/1`.**
-  Returns `%{kind => %{reason => count}}` for every event the iOS/Android
-  bridge refused since boot (or since `Mob.Test.reset_dropped_events/1`):
-  kinds `:tap`, `:press`, `:drag`, `:scroll`, `:change`, `:touch`, ...;
-  reasons `:stale_handle`, `:no_handler`, `:throttled`, `:no_slot`. Each drop
-  but a throttled sample is also logged at debug level. `Mob.Test.tap/2` never
-  crosses the bridge, so these losses were invisible to tests; drive the UI
-  natively (`tap_xy/3`, `adb shell input tap`) and compare before and after.
-  See the testing guide. (MOB-512)
-
-### Changed
-- **A tap tag must name its target, not its position.** Native events now
-  survive a render that lands between the touch and the event (below), so a
-  tag that stays the same while what it points at changes gets the late tap.
-  A row tagged `{:delete, idx}` inside `Enum.with_index` can receive a tap
-  aimed at the item that used to sit at `idx`; tag it `{:delete, item.id}`.
-  `Mob.List` does this itself: a row's tag now also carries a hash of its item
-  (its `:id` when it has one), so a tap on a row whose item changed under the
-  finger is dropped. `handle_info` still gets `{:select, id, index}`. (MOB-509)
-
-### Fixed
 - **Taps no longer get lost on a screen that keeps re-rendering.** A plain
   `on_tap` resolved its native handle generation-strictly, so a touch that
   completed a render after the frame it landed on was dropped: 4 of 14 real
@@ -83,6 +69,16 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   shifts the slots after it, so a tap straddling that render is still dropped
   (and counted). A drag's `began`/`ended` resolve the same way, which removes
   the stale-handle cause of a lost `ended` (MOB-511). (MOB-509)
+
+### Changed
+- **A tap tag must name its target, not its position.** Native events now
+  survive a render that lands between the touch and the event (below), so a
+  tag that stays the same while what it points at changes gets the late tap.
+  A row tagged `{:delete, idx}` inside `Enum.with_index` can receive a tap
+  aimed at the item that used to sit at `idx`; tag it `{:delete, item.id}`.
+  `Mob.List` does this itself: a row's tag now also carries a hash of its item
+  (its `:id` when it has one), so a tap on a row whose item changed under the
+  finger is dropped. `handle_info` still gets `{:select, id, index}`. (MOB-509)
 
 ## [0.9.40] - 2026-12-04
 
