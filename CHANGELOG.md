@@ -47,15 +47,20 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   is answered once, whether a tap and an answer race or two answers do.
   `Mob.ScreenCase` gets the same `alerts/1` and `answer_alert/2` for host
   tests, where `Mob.Alert` now skips the native dialog instead of crashing
-  (as does `toast/3`). The record lives on the socket `Mob.Alert` returns, so
-  return it from your callback. (MOB-610)
+  (as does `toast/3`). Tests list an alert only if the screen kept the
+  socket `Mob.Alert` returns, so return it from your callback. (MOB-610)
 
   Two behaviour changes come with it. An alert's answer now goes to the
-  screen that showed it, not to whichever screen is current when it is
-  answered. And an alert closes, unanswered, when that screen stops (it is
-  popped, say). Android needs mob_new's matching `MobBridge.kt` and
-  `beam_jni.c` change, so release this together with it. An app without it
-  shows alerts as before, but tests can't see or answer them, and
+  screen whose socket showed it: the screen itself, the screen that handed a
+  task its socket, or the screen a component belongs to. Before, it went to
+  whichever screen was current when the alert was answered. The answer still
+  arrives if the callback dropped the socket. And an alert kept on a screen's
+  socket closes, unanswered, when that screen stops (it is popped, say).
+
+  Release order: this mob first (as 0.9.40), then mob_new's matching
+  `MobBridge.kt` and `beam_jni.c` change, whose generated apps link mob's
+  new `mob_deliver_alert_answer`. An Android app without that change shows
+  alerts as before, but tests can't see or answer them, and
   `Mob.Test.capabilities/1` reports `alert_answer: false`. See the testing
   guide, "Testing alerts and action sheets".
 

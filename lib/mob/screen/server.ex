@@ -228,6 +228,9 @@ defmodule Mob.Screen.Server do
       module
       |> Mob.Socket.new(platform: platform)
       |> Mob.Socket.put_mob(:scene, scene)
+      # Where a native completion of an alert this socket shows is sent
+      # (MOB-610), even from a task the socket is handed to.
+      |> Mob.Socket.put_mob(:screen_pid, self())
       |> then(fn socket ->
         {insets, status} = initial_safe_area(render_mode, nif, scene)
 
@@ -566,15 +569,19 @@ defmodule Mob.Screen.Server do
     do_handle_info(Mob.VendorUsb.normalize_message(msg), state)
   end
 
-  # An alert or action sheet completed (MOB-610). The router sends it to every
-  # screen in the window; the one that showed alert `id` drops its record and
-  # gets the answer as `{:alert, action}`. Every other screen, and a second
-  # completion of the same alert, is ignored: one alert, one answer.
+  # An alert or action sheet completed (MOB-610). Native sends it here, the
+  # screen whose socket showed it, once: every way the alert closes claims
+  # its id first. The record, if this socket kept it, goes; then the screen
+  # gets the answer as `{:alert, action}`. A nil action means it closed
+  # without one (it couldn't be shown, or its screen stopped).
   defp do_handle_info({:mob_alert, id, action}, state) when is_integer(id) and is_atom(action) do
-    case Mob.Alert.__close__(state.socket, id) do
-      {:ok, socket} -> forward({:alert, action}, %{state | socket: socket})
-      :error -> {:noreply, state}
-    end
+    state =
+      case Mob.Alert.__close__(state.socket, id) do
+        {:ok, socket} -> %{state | socket: socket}
+        :error -> state
+      end
+
+    if is_nil(action), do: {:noreply, state}, else: forward({:alert, action}, state)
   end
 
   # Activated plugins get first crack at every notification. One whose :match

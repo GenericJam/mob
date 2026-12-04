@@ -62,16 +62,20 @@ defmodule Mob.Alert do
   ## Testing
 
   `alert/2` and `action_sheet/2` record what they showed on the socket they
-  return, until it closes, so return that socket from your callback. Off a
-  device, where the native layer isn't loaded, they only record. Tests read
-  the record with `Mob.ScreenCase.alerts/1` or `Mob.Test.alerts/1`, and press
-  a button with `Mob.ScreenCase.answer_alert/2` or `Mob.Test.answer_alert/2`.
+  return, until it closes. The answer arrives whether or not you keep that
+  socket, but tests only see alerts whose socket the screen kept, so return
+  it from your callback. Off a device, where the native layer isn't loaded,
+  they only record. Tests read the record with `Mob.ScreenCase.alerts/1` or
+  `Mob.Test.alerts/1`, and press a button with `Mob.ScreenCase.answer_alert/2`
+  or `Mob.Test.answer_alert/2`.
 
   ## Which screen gets the answer
 
-  The screen that showed the alert, even after it has pushed another screen
-  on top. An alert closes, unanswered, when the screen that showed it stops
-  (it is popped, say).
+  The screen whose socket showed the alert: its own `handle_info/2`, or the
+  screen a task was handed the socket by, or the screen a component belongs
+  to. It gets the answer even after it has pushed another screen on top. An
+  alert the screen kept on its socket closes, unanswered, when that screen
+  stops (it is popped, say).
   """
 
   @typedoc "A button of an open alert, as `Mob.Test.alerts/1` reports it."
@@ -102,13 +106,18 @@ defmodule Mob.Alert do
   window of the screen that showed it, and the result comes back there.
   """
   @spec alert(Mob.Socket.t(), keyword()) :: Mob.Socket.t()
-  def alert(socket, opts) do
+  def alert(socket, opts), do: __alert__(socket, opts, :mob_nif)
+
+  @doc false
+  # `alert/2` with the native layer injectable, for tests.
+  @spec __alert__(Mob.Socket.t(), keyword(), module()) :: Mob.Socket.t()
+  def __alert__(socket, opts, nif) do
     title = to_string(opts[:title] || "")
     message = to_string(opts[:message] || "")
     buttons = opts[:buttons] || [[label: "OK", style: :cancel]]
 
-    present(socket, :alert, title, message, buttons, fn id, scene, json ->
-      :mob_nif.alert_open(id, scene, title, message, json)
+    present(socket, :alert, title, message, buttons, nif, fn id, owner, scene, json ->
+      nif.alert_open(id, owner, scene, title, message, json)
     end)
   end
 
@@ -123,8 +132,8 @@ defmodule Mob.Alert do
     title = to_string(opts[:title] || "")
     buttons = opts[:buttons] || []
 
-    present(socket, :action_sheet, title, nil, buttons, fn id, scene, json ->
-      :mob_nif.action_sheet_open(id, scene, title, json)
+    present(socket, :action_sheet, title, nil, buttons, :mob_nif, fn id, owner, scene, json ->
+      :mob_nif.action_sheet_open(id, owner, scene, title, json)
     end)
   end
 
@@ -147,13 +156,21 @@ defmodule Mob.Alert do
   # reads the safe area through it before calling `mount/3`.
   defp native_loaded?, do: :erlang.module_loaded(:mob_nif)
 
-  # Each alert gets an id the native layer keeps with it: the answer comes back
-  # as `{:mob_alert, id, action}`, and the first completion of an id (a tap,
-  # back, out-of-band dismissal or `Mob.Test.answer_alert/2`) is the only one.
-  # Monotonic, so the newest alert, the one in front, has the highest id.
-  defp present(socket, kind, title, message, buttons, open) do
+  # Each alert gets an id the native layer keeps with it, along with the pid
+  # of the screen it belongs to. Every way it closes (a tap, back, an
+  # out-of-band dismissal, `Mob.Test.answer_alert/2`) races through one native
+  # completion that claims the id, so the first one is the only one, and it
+  # is sent to that screen as `{:mob_alert, id, action}`. The screen is the
+  # one whose socket this is: its own, a copy a task was handed, or one of its
+  # components'. So the answer arrives even when the socket `alert/2` returns
+  # is dropped; only `alerts/1` needs it kept. Monotonic, so the newest alert,
+  # the one in front, has the highest id.
+  defp present(socket, kind, title, message, buttons, nif, open) do
     id = System.unique_integer([:positive, :monotonic])
-    shown = if native_loaded?(), do: open.(id, Mob.Scene.of(socket), encode_buttons(buttons))
+
+    shown =
+      if nif != :mob_nif or native_loaded?(),
+        do: open.(id, socket.__mob__[:screen_pid], Mob.Scene.of(socket), encode_buttons(buttons))
 
     case shown do
       tracked when tracked in [nil, :ok] ->

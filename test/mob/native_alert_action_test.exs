@@ -32,13 +32,37 @@ defmodule Mob.NativeAlertActionTest do
     assert @alerts =~ "ac.popoverPresentationController.delegate = open;"
   end
 
-  test "the completion claims the alert before closing it, and answers once it is closed" do
+  test "the completion claims the alert, takes it down, then answers its screen" do
     claim = NativeSource.index_of(@complete, "[g_mob_open_alerts removeObjectForKey:key];")
     missing = NativeSource.index_of(@complete, "if (!open) return;")
-    assert missing < claim
+    take_down = NativeSource.index_of(@complete, "mob_alert_take_down(open.controller, ^{")
+    send = NativeSource.index_of(@complete, "enif_send(NULL, &owner, env, msg);")
+    assert missing < claim and claim < take_down and take_down < send
 
-    assert @complete =~ "[ac dismissViewControllerAnimated:YES completion:deliver];"
     assert @complete =~ ~s|enif_make_atom(env, "mob_alert"), enif_make_int64(env, alertId)|
-    assert @complete =~ "mob_send_window_message(sceneId, env, msg);"
+    assert @complete =~ "mob_send_window_message(open.sceneId, env, msg);"
+  end
+
+  # An alert still animating in drops a dismiss request, and its completion
+  # with it, so an answer then would never arrive.
+  test "taking an alert down waits out its presentation" do
+    take_down =
+      NativeSource.region(
+        @alerts,
+        "static void mob_alert_take_down(",
+        "static void mob_alert_complete("
+      )
+
+    assert take_down =~
+             "if (ac.isBeingPresented && ac.transitionCoordinator) { [ac.transitionCoordinator " <>
+               "animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> _) " <>
+               "{ mob_alert_take_down(ac, then); }]; return; }"
+
+    assert take_down =~ "[ac dismissViewControllerAnimated:YES completion:then];"
+  end
+
+  test "an alert that can't be shown closes at once, unanswered" do
+    assert @alerts =~
+             "if (![buttons isKindOfClass:[NSArray class]] || !vc) { mob_alert_complete(alertId, nil); return; }"
   end
 end

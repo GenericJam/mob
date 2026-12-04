@@ -354,8 +354,11 @@ Mob.Test.settle(node)
 
 An alert is answered once: if a user taps it while `answer_alert/2` presses a
 button, or two answers race, the screen gets one `{:alert, action}`. The
-answer goes to the screen that showed the alert, even if it has pushed
-another screen since, and the alert closes unanswered when that screen stops.
+answer goes to the screen whose socket showed the alert (or the screen that
+handed a task its socket, or a component's screen), even if it has pushed
+another screen since. An alert kept on that socket closes unanswered when
+the screen stops. A callback that drops the socket `Mob.Alert` returns still
+gets the answer, but its alert isn't listed, so tests can't answer it.
 
 `answer_alert/2` returns `{:error, :no_alert}` with nothing open, and
 `{:error, {:no_button, label, labels}}` for a label the alert doesn't have.

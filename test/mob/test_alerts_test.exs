@@ -6,22 +6,62 @@ defmodule Mob.TestAlertsTest do
 
   alias Mob.Test.ProcessHelpers
 
+  # The native layer, as far as Mob.Alert sees it: alert_open keeps the alert
+  # under its id with the screen it belongs to, and every completion (a tap,
+  # alert_answer) claims the id first, then sends {:mob_alert, id, action} to
+  # that screen. Its table belongs to the test process.
+  defmodule FakeNative do
+    def start, do: :ets.new(__MODULE__, [:named_table, :public])
+
+    def alert_open(id, owner, _scene, _title, _message, json) do
+      actions = json |> :json.decode() |> Enum.map(&String.to_atom(&1["action"]))
+      :ets.insert(__MODULE__, {id, owner, actions})
+      :ok
+    end
+
+    def alert_answer(id, index), do: complete(id, &Enum.at(&1, index))
+
+    def tap(id, action), do: complete(id, fn _actions -> action end)
+
+    def open_ids, do: __MODULE__ |> :ets.tab2list() |> Enum.map(&elem(&1, 0))
+
+    defp complete(id, pick) do
+      case :ets.take(__MODULE__, id) do
+        [{^id, owner, actions}] -> send(owner, {:mob_alert, id, pick.(actions)})
+        [] -> :claimed_already
+      end
+
+      :ok
+    end
+  end
+
   defmodule ScanScreen do
     use Mob.Screen
+
+    @discard [
+      title: "Discard 2 pages?",
+      buttons: [
+        [label: "Discard", style: :destructive, action: :discard],
+        [label: "Keep scanning", style: :cancel]
+      ]
+    ]
 
     def mount(%{test: test}, _session, socket), do: {:ok, Mob.Socket.assign(socket, :test, test)}
 
     def render(_assigns), do: %{type: :column, props: %{}, children: []}
 
-    def handle_info({:tap, :close}, socket) do
-      {:noreply,
-       Mob.Alert.alert(socket,
-         title: "Discard 2 pages?",
-         buttons: [
-           [label: "Discard", style: :destructive, action: :discard],
-           [label: "Keep scanning", style: :cancel]
-         ]
-       )}
+    def handle_info({:tap, :close}, socket),
+      do: {:noreply, Mob.Alert.__alert__(socket, @discard, Mob.TestAlertsTest.FakeNative)}
+
+    # The pattern `alert/2`'s docs used to show: the returned socket dropped.
+    def handle_info({:tap, :close_quietly}, socket) do
+      Mob.Alert.__alert__(socket, @discard, Mob.TestAlertsTest.FakeNative)
+      {:noreply, socket}
+    end
+
+    def handle_info({:tap, :close_later}, socket) do
+      Task.start(fn -> Mob.Alert.__alert__(socket, @discard, Mob.TestAlertsTest.FakeNative) end)
+      {:noreply, socket}
     end
 
     def handle_info({:tap, :review}, socket) do
@@ -54,31 +94,33 @@ defmodule Mob.TestAlertsTest do
     def handle_info(_message, socket), do: {:noreply, socket}
   end
 
+  defmodule AskingComponent do
+    use Mob.Component
+
+    def mount(_props, socket), do: {:ok, socket}
+
+    def render(_assigns), do: %{}
+
+    def handle_event("ask", _payload, socket) do
+      opts = [title: "Delete?", buttons: [[label: "Delete", action: :delete]]]
+      {:noreply, Mob.Alert.__alert__(socket, opts, Mob.TestAlertsTest.FakeNative)}
+    end
+  end
+
   defmodule DemoApp do
     @behaviour Mob.App
     import Mob.App
     def navigation(_), do: stack(:scan, root: Mob.TestAlertsTest.ScanScreen)
   end
 
-  # The native layer as alert_answer drives it: pressing button `index`
-  # completes the alert through the router, as a tap does.
-  defmodule PressNif do
-    def alert_answer(id, index) do
-      action = Enum.at([:discard, :dismiss], index)
-      send(:persistent_term.get(__MODULE__), {:mob_alert, id, action})
-      :ok
-    end
-  end
-
   setup do
+    FakeNative.start()
     ProcessHelpers.stop_if_running(Mob.Nav.Registry)
     {:ok, registry} = Mob.Nav.Registry.start_link(DemoApp)
     ProcessHelpers.stop_if_running(:mob_screen)
     {:ok, router} = Mob.Router.start_link(ScanScreen, %{test: self()}, name: :mob_screen)
-    :persistent_term.put(PressNif, router)
 
     on_exit(fn ->
-      :persistent_term.erase(PressNif)
       ProcessHelpers.stop_pid(router)
       ProcessHelpers.stop_pid(registry)
     end)
@@ -91,9 +133,13 @@ defmodule Mob.TestAlertsTest do
     :sys.get_state(Mob.Screen.get_screen_pid(router))
   end
 
-  defp show_alert(router) do
-    :ok = Mob.Test.tap(node(), :close)
+  defp tap_tag(router, tag) do
+    :ok = Mob.Test.tap(node(), tag)
     settle(router)
+  end
+
+  defp show_alert(router) do
+    tap_tag(router, :close)
     [%{id: id}] = Mob.Test.alerts(node())
     id
   end
@@ -115,7 +161,7 @@ defmodule Mob.TestAlertsTest do
   test "answering returns once the screen has the pressed button's action", %{router: router} do
     show_alert(router)
 
-    assert :ok = Mob.Alert.__answer__(router, "Discard", PressNif)
+    assert :ok = Mob.Alert.__answer__(router, "Discard", FakeNative)
 
     assert_received {:screen_got, ScanScreen, {:alert, :discard}}
     assert Mob.Test.alerts(node()) == []
@@ -124,12 +170,12 @@ defmodule Mob.TestAlertsTest do
   test "an alert is answered once when a tap and an answer race", %{router: router} do
     id = show_alert(router)
 
-    # The user's tap completes the alert while answer_alert presses a button.
-    send(router, {:mob_alert, id, :dismiss})
-    assert Mob.Alert.__answer__(router, "Discard", PressNif) in [:ok, {:error, :no_alert}]
+    # The user's tap completes it while answer_alert presses a button.
+    FakeNative.tap(id, :dismiss)
+    assert Mob.Alert.__answer__(router, "Discard", FakeNative) in [:ok, {:error, :no_alert}]
     settle(router)
 
-    assert_received {:screen_got, ScanScreen, {:alert, _first}}
+    assert_received {:screen_got, ScanScreen, {:alert, :dismiss}}
     refute_received {:screen_got, _screen, _second}
   end
 
@@ -138,13 +184,13 @@ defmodule Mob.TestAlertsTest do
 
     results =
       [
-        fn -> Mob.Alert.__answer__(router, "Discard", PressNif) end,
-        fn -> Mob.Alert.__answer__(router, "Keep scanning", PressNif) end
+        fn -> Mob.Alert.__answer__(router, "Discard", FakeNative) end,
+        fn -> Mob.Alert.__answer__(router, "Keep scanning", FakeNative) end
       ]
       |> Enum.map(&Task.async/1)
       |> Task.await_many()
 
-    assert :ok in results
+    assert Enum.all?(results, &(&1 in [:ok, {:error, :no_alert}]))
     settle(router)
 
     assert_received {:screen_got, ScanScreen, {:alert, _first}}
@@ -154,29 +200,72 @@ defmodule Mob.TestAlertsTest do
   test "an alert shown before a push is still listed, and its answer reaches the screen that showed it",
        %{router: router} do
     id = show_alert(router)
-    :ok = Mob.Test.tap(node(), :review)
-    settle(router)
+    tap_tag(router, :review)
     assert Mob.Test.screen(node()) == ReviewScreen
 
     assert [%{id: ^id, screen: ScanScreen}] = Mob.Test.alerts(node())
 
-    assert :ok = Mob.Alert.__answer__(router, "Discard", PressNif)
+    assert :ok = Mob.Alert.__answer__(router, "Discard", FakeNative)
 
     assert_received {:screen_got, ScanScreen, {:alert, :discard}}
     refute_received {:screen_got, ReviewScreen, _}
     assert Mob.Test.alerts(node()) == []
   end
 
-  test "a completion for an alert no screen holds reaches no screen", %{router: router} do
+  describe "the answer reaches the screen however the alert was shown" do
+    test "from a callback that dropped the socket alert/2 returned", %{router: router} do
+      tap_tag(router, :close_quietly)
+      assert Mob.Test.alerts(node()) == []
+
+      [id] = FakeNative.open_ids()
+      FakeNative.tap(id, :discard)
+
+      assert_receive {:screen_got, ScanScreen, {:alert, :discard}}
+    end
+
+    test "from a task the screen handed its socket to", %{router: router} do
+      tap_tag(router, :close_later)
+      assert_eventually(fn -> FakeNative.open_ids() != [] end)
+
+      [id] = FakeNative.open_ids()
+      FakeNative.tap(id, :dismiss)
+
+      assert_receive {:screen_got, ScanScreen, {:alert, :dismiss}}
+    end
+
+    test "from one of the screen's components", %{router: router} do
+      {:ok, _} = ProcessHelpers.ensure_component_registry()
+
+      {:ok, component} =
+        Mob.ComponentServer.start(
+          module: AskingComponent,
+          id: :asker,
+          screen_pid: Mob.Screen.get_screen_pid(router),
+          props: %{},
+          platform: :no_render
+        )
+
+      on_exit(fn -> ProcessHelpers.stop_pid(component) end)
+
+      send(component, {:component_event, "ask", "{}"})
+      Mob.ComponentServer.render_props(component)
+
+      [id] = FakeNative.open_ids()
+      FakeNative.tap(id, :delete)
+
+      assert_receive {:screen_got, ScanScreen, {:alert, :delete}}
+    end
+  end
+
+  test "an alert that couldn't be shown closes without an answer", %{router: router} do
     id = show_alert(router)
-    :ok = Mob.Test.tap(node(), :review)
+
+    # What native sends when it has no window to show it in.
+    send(Mob.Screen.get_screen_pid(router), {:mob_alert, id, nil})
     settle(router)
 
-    send(router, {:mob_alert, id + 1, :discard})
-    settle(router)
-
+    assert Mob.Test.alerts(node()) == []
     refute_received {:screen_got, _, _}
-    assert [%{id: ^id}] = Mob.Test.alerts(node())
   end
 
   test "answer_alert/2 reports what it couldn't answer", %{router: router} do
@@ -194,5 +283,19 @@ defmodule Mob.TestAlertsTest do
 
     refute_received {:screen_got, _, _}
     assert [%{title: "Discard 2 pages?"}] = Mob.Test.alerts(node())
+  end
+
+  defp assert_eventually(check, tries \\ 50) do
+    cond do
+      check.() ->
+        :ok
+
+      tries == 0 ->
+        flunk("condition never held")
+
+      true ->
+        Process.sleep(10)
+        assert_eventually(check, tries - 1)
+    end
   end
 end
