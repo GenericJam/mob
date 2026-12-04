@@ -420,9 +420,12 @@ slot now holds another handler), `:no_handler` (the screen has more
 interactive elements than the handle table holds), `:throttled` (a
 high-frequency sample discarded by design) and `:no_slot` (too many fingers
 down). Every drop but `:throttled` is also logged at debug level. A handle
-from an earlier render still resolves while its node keeps the same pid and
-tag, so on a screen that re-renders continuously a tap is not dropped merely
-because a render landed between the touch and the event.
+from an earlier render still resolves while its node keeps the same slot, pid
+and tag, so on a screen that re-renders continuously a tap is not dropped
+merely because a render landed between the touch and the event. A render that
+adds or removes an interactive node earlier in the tree shifts the slots after
+it, and a tap straddling that render is dropped and counted as
+`:stale_handle`.
 
 ### Sampling rendered colors
 

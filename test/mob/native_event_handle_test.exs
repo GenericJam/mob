@@ -192,49 +192,65 @@ defmodule Mob.NativeEventHandleTest do
     refute @android_source =~ "tap_tables[tap_active][@intCast(handle)]"
   end
 
+  # Names of the functions in `source` whose body calls `callee`. Function
+  # bodies end at a closing brace in column 0 on both platforms.
+  defp callers(source, callee, header_regex) do
+    source
+    |> String.split(~r/\n}\n/)
+    |> Enum.filter(&String.contains?(&1, callee <> "("))
+    |> Enum.flat_map(fn chunk ->
+      case Regex.scan(header_regex, chunk) |> List.last() do
+        [_, name] -> [name]
+        nil -> []
+      end
+    end)
+    |> Enum.reject(&(&1 == callee))
+    |> Enum.sort()
+  end
+
   # MOB-509: senders used to pick between a generation-strict lookup and an
   # identity-tolerant one. The strict one dropped 10 of 14 real taps on a screen
   # re-rendering ~30x/s. Every event now resolves through the identity lookup;
-  # the strict one is only its fast path and set_throttle_config's (which runs
-  # against the tree just committed, so its handles are current by definition).
+  # a sender that calls the strict one directly brings MOB-509 back for its
+  # event. The strict lookup is left to set_throttle_config (which runs against
+  # the tree just committed, so its handles are current by definition).
   test "events resolve only through the identity lookup" do
-    android_strict =
-      Regex.scan(~r/^.*resolveActiveTapLocked\(handle\).*$/m, @android_source)
-      |> List.flatten()
-      |> Enum.map(&String.trim/1)
+    zig_fn = ~r/^(?:pub )?(?:export )?(?:inline )?fn (\w+)\(/m
 
-    assert android_strict == [
-             "if (resolveActiveTapLocked(handle)) |active| return active;",
-             "const h = resolveActiveTapLocked(handle) orelse return;"
+    assert callers(@android_source, "resolveActiveTapLocked", zig_fn) == [
+             "mob_set_throttle_config"
+           ]
+
+    assert callers(@android_source, "resolveTapLocked", zig_fn) == [
+             "snapTap",
+             "throttleCheck"
            ]
 
     [_, resolve] = String.split(@android_source, "fn resolveTapLocked(", parts: 2)
     [resolve, _] = String.split(resolve, "\n}\n", parts: 2)
-    assert resolve =~ "if (resolveActiveTapLocked(handle)) |active| return active;"
-    assert resolve =~ "tap_handle_codec.generationWithinIdentity("
-
-    [_, throttle_config] =
-      String.split(@android_source, "pub export fn mob_set_throttle_config(", parts: 2)
-
-    [throttle_config, _] = String.split(throttle_config, "\n}\n", parts: 2)
-    assert throttle_config =~ "resolveActiveTapLocked(handle) orelse return;"
+    assert resolve =~ "tap_handle_codec.resolve("
 
     refute @android_source =~ "snapChangeTap"
     refute @android_source =~ "sendIdentityEvent"
 
-    # iOS: the identity resolver, set_throttle_config's active-table fallback,
-    # and mob_handle_meta (a seq read, not a route) are the only strict callers.
-    ios_strict =
-      Regex.scan(~r/mob_resolve_active_tap_locked\(/, @ios_source) |> length()
+    objc_fn = ~r/^static [^\n(]*?\*?\b(\w+)\(/m
 
-    # Definition + the three callers.
-    assert ios_strict == 4
+    # mob_handle_meta reads seq for an envelope; it routes nothing.
+    assert callers(@ios_source, "mob_resolve_active_tap_locked", objc_fn) == [
+             "mob_handle_meta",
+             "mob_resolve_tap_locked",
+             "mob_set_throttle_config"
+           ]
+
+    assert callers(@ios_source, "mob_resolve_tap_locked", objc_fn) == [
+             "mob_snap_tap_locked",
+             "mob_throttle_check"
+           ]
 
     [_, ios_resolve] =
       String.split(@ios_source, "static TapHandle *mob_resolve_tap_locked(", parts: 2)
 
     [ios_resolve, _] = String.split(ios_resolve, "\n}\n", parts: 2)
-    assert ios_resolve =~ "mob_resolve_active_tap_locked(ts, handle)"
     assert ios_resolve =~ "mob_generation_within_identity("
 
     refute @ios_source =~ "mob_snap_change_tap"
@@ -279,7 +295,7 @@ defmodule Mob.NativeEventHandleTest do
   test "identity events tolerate stale handles across unchanged renders" do
     assert @android_source =~ "fn resolveTapLocked(handle: c_int) ?*TapHandle"
     assert @android_source =~ "identity_start_generation: u32"
-    assert @android_source =~ "tap_handle_codec.generationWithinIdentity"
+    assert @android_source =~ "tap_handle_codec.resolve("
     assert @android_source =~ "prior.pid.pid == current.pid.pid"
     assert @android_source =~ "erts.enif_compare(prior.tag, current.tag) == 0"
     assert @ios_source =~ "mob_resolve_tap_locked"

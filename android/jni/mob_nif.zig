@@ -1288,32 +1288,24 @@ fn resolveActiveTapLocked(handle: c_int) ?*TapHandle {
     return if (tap.tag_env == null) null else tap;
 }
 
-/// How every native event finds its route (MOB-509): by identity. A handle
-/// from the committed render resolves directly; one from an earlier render
-/// still resolves when its slot has held the same pid and tag ever since that
-/// render (identity_start_generation, carried across unchanged renders by
-/// set_root). That is the window every event can fire in: set_root commits the
-/// new table on the BEAM thread before Compose applies the tree it describes,
-/// and a screen that re-renders ~30x/s is inside it most of the time. Handles
-/// were generation-strict for plain taps, gestures and scrolls, which dropped
-/// 10 of 14 real taps on such a screen. A slot whose pid or tag changed (a
-/// positional tag like Mob.List's `{:select, id, index}` that moved, or another
-/// node now sitting in the slot) restarts its identity run, so an old handle
-/// is still refused rather than routed to what replaced it.
+/// How every native event finds its route (MOB-509): by identity
+/// (tap_handle_codec.resolve). A handle from the committed render resolves;
+/// one from an earlier render still resolves when its slot has held the same
+/// pid and tag ever since that render (identity_start_generation, carried
+/// across unchanged renders by set_root). That is the window every event can
+/// fire in: set_root commits the new table on the BEAM thread before Compose
+/// applies the tree it describes, and a screen that re-renders ~30x/s is inside
+/// it most of the time. Handles were generation-strict for plain taps,
+/// gestures and scrolls, which dropped 10 of 14 real taps on such a screen. A
+/// slot whose pid or tag changed (another node now in the slot, or a tag that
+/// names something else) restarts its identity run, so an old handle is still
+/// refused rather than routed to what replaced it. Component events keep their
+/// own generation-strict table (decodeComponentHandle).
 fn resolveTapLocked(handle: c_int) ?*TapHandle {
-    if (resolveActiveTapLocked(handle)) |active| return active;
-
-    const decoded = tap_handle_codec.decode(handle) orelse return null;
-    if (decoded.slot >= @as(usize, @intCast(tap_active_count))) return null;
-    // `.?` is safe: tap_active_count is only ever set from a build count that a
-    // successful tapGrowLocked produced, so a nonzero count implies the table.
-    const tap = &(tap_tables[tap_active].?)[decoded.slot];
-    if (tap.tag_env == null or !tap_handle_codec.generationWithinIdentity(
-        decoded.generation,
-        tap.identity_start_generation,
-        tap_table_generations[tap_active],
-    )) return null;
-    return tap;
+    const table = tap_tables[tap_active] orelse return null;
+    const committed = table[0..@intCast(tap_active_count)];
+    const slot = tap_handle_codec.resolve(handle, tap_table_generations[tap_active], committed) orelse return null;
+    return &committed[slot];
 }
 
 fn copyTap(tap: *const TapHandle, env: ?*erts.ErlNifEnv) TapSnap {
@@ -1607,6 +1599,9 @@ const TouchSlot = struct {
 var touch_slots: [MAX_TOUCHES]TouchSlot = @splat(TouchSlot{});
 var touch_mutex: ?*erts.ErlNifMutex = null;
 
+// A token that doesn't resolve is not counted as a dropped event: the bridge
+// only holds tokens mob_touch_down returned, and ends each once, so a miss here
+// means the down already failed (and was counted) or the stream already ended.
 fn touchSlotLocked(token: c_int) ?*TouchSlot {
     if (token < 0) return null;
     const raw: u32 = @intCast(token);

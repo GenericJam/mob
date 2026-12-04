@@ -104,6 +104,23 @@ defmodule Mob.ListTest do
       refute a0 == c0
     end
 
+    # A row whose item has an :id keeps its tag while its other fields change,
+    # or a row showing live data (a progress value) would drop every tap that
+    # straddles a render — MOB-509 again, on exactly the screens that re-render.
+    test "an item with an :id keeps its row tag while its other fields change" do
+      pid = self()
+
+      tag = fn items ->
+        [row | _] =
+          List.expand(%{type: :list, props: %{id: :l, items: items}, children: []}, %{}, pid).children
+
+        row.props.on_tap
+      end
+
+      assert tag.([%{id: 7, progress: 0.1}]) == tag.([%{id: 7, progress: 0.9}])
+      refute tag.([%{id: 7, progress: 0.1}]) == tag.([%{id: 8, progress: 0.1}])
+    end
+
     test "uses custom renderer when registered" do
       pid = self()
 

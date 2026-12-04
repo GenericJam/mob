@@ -667,7 +667,10 @@ These are the things we've burned ourselves on. Following them isn't optional.
    Every native event resolves by identity (MOB-509): a handle from an earlier
    render is delivered while its slot has held the same PID and tag since that
    render, and dropped once either changed (`resolveTapLocked` /
-   `mob_resolve_tap_locked`). Generation-strict taps dropped 10 of 14 real taps
+   `tap_handle_codec.resolve`, `mob_resolve_tap_locked`); component events keep
+   their own generation-strict table. Identity is per slot, so a render that
+   adds or removes a handler earlier in the tree still drops a tap straddling
+   it. Generation-strict taps dropped 10 of 14 real taps
    on a screen re-rendering ~30x/s, because `set_root` commits the new table
    before the UI applies the tree it describes. The price is that a tag must
    identify its target, not its position: a tag that stays the same while the

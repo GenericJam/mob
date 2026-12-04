@@ -61,6 +61,16 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   natively (`tap_xy/3`, `adb shell input tap`) and compare before and after.
   See the testing guide. (MOB-512)
 
+### Changed
+- **A tap tag must name its target, not its position.** Native events now
+  survive a render that lands between the touch and the event (below), so a
+  tag that stays the same while what it points at changes gets the late tap.
+  A row tagged `{:delete, idx}` inside `Enum.with_index` can receive a tap
+  aimed at the item that used to sit at `idx`; tag it `{:delete, item.id}`.
+  `Mob.List` does this itself: a row's tag now also carries a hash of its item
+  (its `:id` when it has one), so a tap on a row whose item changed under the
+  finger is dropped. `handle_info` still gets `{:select, id, index}`. (MOB-509)
+
 ### Fixed
 - **Taps no longer get lost on a screen that keeps re-rendering.** A plain
   `on_tap` resolved its native handle generation-strictly, so a touch that
@@ -68,13 +78,11 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   taps got through on an app re-rendering ~30x/s. Every native event (taps,
   long press, swipes, drags, scrolls, pinch, focus/submit, ...) now resolves
   like change events and press taps already did: delivered while the node
-  keeps the same pid and tag, dropped once its slot holds something else.
-  A drag's `ended` that lands as a render commits is no longer lost to the
-  same check. `Mob.List` rows now tag themselves with a hash of their item as
-  well as its index, so a tap on a row whose item changed under the finger is
-  still dropped; `handle_info` still gets `{:select, id, index}`. Tags you
-  write should name their target (`{:delete, item.id}`), not its position.
-  (MOB-509)
+  keeps the same slot, pid and tag, dropped once its slot holds something
+  else. A render that adds or removes an interactive node earlier in the tree
+  shifts the slots after it, so a tap straddling that render is still dropped
+  (and counted). A drag's `began`/`ended` resolve the same way, which removes
+  the stale-handle cause of a lost `ended` (MOB-511). (MOB-509)
 
 ## [0.9.40] - 2026-12-04
 
