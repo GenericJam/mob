@@ -499,10 +499,13 @@ defmodule Mob.Router do
   # A screen exited. Trapping turns this into a message rather than the owner's
   # death — the isolation MOB-112 exists to deliver. A pid we have already
   # dropped from `screens` was stopped deliberately, so its exit is expected.
+  # Any alert fallback it hadn't acknowledged goes to the screen on top now.
   def handle_info({:EXIT, pid, reason}, state) do
+    state = readdress_alert_fallbacks(state, pid)
+
     case Map.pop(state.screens, pid) do
       {nil, _screens} ->
-        {:noreply, state}
+        {:noreply, deliver_alert_fallbacks(state)}
 
       {entry, screens} ->
         state = restart_screen(entry, reason, %{state | screens: screens})
@@ -511,12 +514,21 @@ defmodule Mob.Router do
   end
 
   # MOB-610. Native couldn't hand an alert's answer to the screen that showed
-  # it (that screen stopped), so it belongs to the screen on top. That may be
-  # the very screen that stopped, its EXIT still queued behind this: then the
-  # answer waits for the restart and goes to the replacement.
+  # it (that screen stopped), so it belongs to the screen on top. Held until
+  # that screen acknowledges it: the screen on top may be the very one that
+  # stopped, its EXIT still queued behind this, or a replacement that dies
+  # before reading it. Each EXIT sends what its screen hadn't acknowledged to
+  # the screen on top after it. The screen acknowledges before anything else
+  # it sends here, and its EXIT comes after that, so an answer it took is never
+  # sent on to another screen.
   def handle_info({:mob_alert_fallback, id, action}, state) do
-    state = Map.update(state, :alert_fallbacks, [{id, action}], &(&1 ++ [{id, action}]))
+    fallback = {id, action, nil}
+    state = Map.update(state, :alert_fallbacks, [fallback], &(&1 ++ [fallback]))
     {:noreply, deliver_alert_fallbacks(state)}
+  end
+
+  def handle_info({:mob_alert_fallback_ack, id}, state) do
+    {:noreply, Map.update(state, :alert_fallbacks, [], &List.keydelete(&1, id, 0))}
   end
 
   # Every notification native hands over, as Mob.Notification's JSON envelope.
@@ -772,22 +784,44 @@ defmodule Mob.Router do
       function_exported?(Mob.Screen.Server, :render_sync, 3)
   end
 
+  # Each held fallback not yet sent to a live screen goes to the screen on top,
+  # tagged with this router so the screen can acknowledge it. One whose screen
+  # is still alive waits for its acknowledgement.
   defp deliver_alert_fallbacks(state) do
     pid = state.current && state.current.pid
 
     case Map.get(state, :alert_fallbacks, []) do
-      [_ | _] = pending when is_pid(pid) ->
-        if Process.alive?(pid) do
-          for {id, action} <- pending, do: send(pid, {:mob_alert, id, action})
-          Map.delete(state, :alert_fallbacks)
-        else
-          state
-        end
+      [_ | _] = held when is_pid(pid) ->
+        held =
+          Enum.map(held, fn
+            {id, action, nil} ->
+              send(pid, {:mob_alert_fallback, id, action, self()})
+              {id, action, pid}
+
+            sent ->
+              sent
+          end)
+
+        Map.put(state, :alert_fallbacks, held)
 
       _none_or_no_screen ->
         state
     end
   end
+
+  # `pid` exited without acknowledging these, so they go out again.
+  defp readdress_alert_fallbacks(state, pid) do
+    case Map.get(state, :alert_fallbacks) do
+      nil ->
+        state
+
+      held ->
+        Map.put(state, :alert_fallbacks, Enum.map(held, &unsend(&1, pid)))
+    end
+  end
+
+  defp unsend({id, action, pid}, pid), do: {id, action, nil}
+  defp unsend(fallback, _pid), do: fallback
 
   defp all_entries(state) do
     parked =

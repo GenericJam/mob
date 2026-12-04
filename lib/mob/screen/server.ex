@@ -64,6 +64,8 @@ defmodule Mob.Screen.Server do
     :owner,
     :nif,
     :scene,
+    # MOB-610: ids of alert answers taken from the router's fallback.
+    fallbacks_taken: MapSet.new(),
     persist_on_terminate: true
   ]
 
@@ -582,6 +584,25 @@ defmodule Mob.Screen.Server do
       end
 
     if is_nil(action), do: {:noreply, state}, else: forward({:alert, action}, state)
+  end
+
+  # An alert's answer whose own screen had stopped, handed on by the router
+  # (see Mob.Router). Acknowledged first, so the router stops holding it before
+  # this screen's callback runs and can send anything else. The router sends
+  # an id here at most once, but each id is taken once regardless.
+  defp do_handle_info({:mob_alert_fallback, id, action, router}, state)
+       when is_integer(id) and is_atom(action) and is_pid(router) do
+    send(router, {:mob_alert_fallback_ack, id})
+    taken = Map.get(state, :fallbacks_taken, MapSet.new())
+
+    if MapSet.member?(taken, id) do
+      {:noreply, state}
+    else
+      do_handle_info(
+        {:mob_alert, id, action},
+        Map.put(state, :fallbacks_taken, MapSet.put(taken, id))
+      )
+    end
   end
 
   # Activated plugins get first crack at every notification. One whose :match

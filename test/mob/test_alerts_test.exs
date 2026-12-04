@@ -351,6 +351,50 @@ defmodule Mob.TestAlertsTest do
 
       assert Mob.Screen.get_screen_pid(router) != old
     end
+
+    test "sent to a screen that dies before reading it, goes to its replacement, once",
+         %{router: router} do
+      first = Mob.Screen.get_screen_pid(router)
+      first_ref = Process.monitor(first)
+
+      # Alive when the router sends it the answer, dead before reading it.
+      :sys.suspend(first)
+      send(router, {:mob_alert_fallback, 7, :discard})
+      :sys.get_state(router)
+
+      capture_log(fn ->
+        Process.exit(first, :kill)
+        assert_receive {:DOWN, ^first_ref, :process, ^first, :killed}
+        assert_receive {:screen_got, ScanScreen, {:alert, :discard}}
+      end)
+
+      second = Mob.Screen.get_screen_pid(router)
+      assert second != first
+      assert :sys.get_state(router).alert_fallbacks == []
+
+      # Acknowledged, so the next restart doesn't send it again.
+      second_ref = Process.monitor(second)
+
+      capture_log(fn ->
+        Process.exit(second, :kill)
+        assert_receive {:DOWN, ^second_ref, :process, ^second, :killed}
+        settle(router)
+      end)
+
+      refute_received {:screen_got, _, _}
+    end
+
+    test "is taken once by a screen it reaches twice", %{router: router} do
+      screen = Mob.Screen.get_screen_pid(router)
+      send(screen, {:mob_alert_fallback, 7, :discard, self()})
+      send(screen, {:mob_alert_fallback, 7, :discard, self()})
+      :sys.get_state(screen)
+
+      assert_received {:mob_alert_fallback_ack, 7}
+      assert_received {:mob_alert_fallback_ack, 7}
+      assert_received {:screen_got, ScanScreen, {:alert, :discard}}
+      refute_received {:screen_got, _, _}
+    end
   end
 
   test "an alert that couldn't be shown closes without an answer", %{router: router} do
