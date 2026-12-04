@@ -84,7 +84,7 @@ defmodule Mob.Renderer do
   * `:dark_content` — dark icons, for a light background.
   * `:auto` (or no prop) — whichever reads better against the background
     behind the bars: the root's own opaque `background` when the root is a
-    square `:scroll`, `:column` or `:row` (both platforms paint that colour
+    `:scroll`, or a square `:column` or `:row` (both platforms paint that colour
     under the status bar), else the active theme's `:background`.
 
   Every frame carries the resolved value as the root's `"system_bars"` prop
@@ -395,7 +395,7 @@ defmodule Mob.Renderer do
   # ── System bars (MOB-604) ──────────────────────────────────────────────────
 
   # Root types whose `background` both platforms paint under the status bar:
-  # SwiftUI's `.background(Color)` on a square Scroll, Column or Row reaches
+  # SwiftUI's `.background(Color)` on a Scroll, or a square Column or Row, reaches
   # into the safe area (MOB-602), and MainActivity paints the same colour
   # behind the bars (mob_new's `rootBarBackground`, which must agree with
   # this). A rounded root is cut to its own frame on both.

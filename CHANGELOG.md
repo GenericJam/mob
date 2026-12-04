@@ -14,8 +14,8 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 - **Per-screen status and navigation bar appearance.** A root node's
   `system_bars: :light_content | :dark_content | :auto` sets the bars' icons
   for as long as that screen shows. `:auto` (the default) picks whichever
-  contrasts better with what is behind the bars: a square Scroll, Column or
-  Row root's opaque `background`, else the theme's `:background`. So a dark
+  contrasts better with what is behind the bars: a Scroll, or a square Column or
+  Row, root's opaque `background`, else the theme's `:background`. So a dark
   app in light mode, or a dark camera screen, gets light icons instead of
   following the phone's light/dark setting. iOS applies it in
   `MobHostingController`; Android needs mob_new's matching `MainActivity.kt`
