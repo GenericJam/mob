@@ -400,7 +400,7 @@ end
 
 ## Notifications
 
-`MobNotify` ships in the `mob_notify` plugin — see [its docs](https://hexdocs.pm/mob_notify) for the full API. Delivery (the `{:notification, ...}` and `{:push_token, ...}` messages below) is unchanged core behavior.
+`MobNotify` ships in the `mob_notify` plugin — see [its docs](https://hexdocs.pm/mob_notify) for the full API. Delivery (the `{:notification, ...}` and `{:push_token, ...}` messages below) is unchanged core behavior. mob_notify 0.3.0 and later also send `{:push_token_error, :android, reason}` when Android registration fails, so a screen with its own `handle_info/2` needs a clause for it or a catch-all.
 
 Requires `:notifications` permission.
 
@@ -443,11 +443,20 @@ def handle_info({:push_token, platform, token}, socket) do
   {:noreply, socket}
 end
 
+# Android, mob_notify 0.3.0+: registration failed (reason: FCM error code,
+# or "firebase_unavailable" without a Firebase config).
+def handle_info({:push_token_error, :android, _reason}, socket) do
+  {:noreply, socket}
+end
+
 # Receive push notifications (foreground arrival, background tap, or killed → tapped):
 def handle_info({:notification, %{source: :push} = notif}, socket) do
   # notif.presentation is :foreground or :tap; notif.data holds your custom keys
   {:noreply, socket}
 end
+
+# Defining handle_info/2 replaces Mob.Screen's default catch-all, so keep one.
+def handle_info(_message, socket), do: {:noreply, socket}
 ```
 
 To send from your server, add [`mob_push`](https://hexdocs.pm/mob_push) to your server dependencies.

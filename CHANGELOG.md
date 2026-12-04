@@ -10,6 +10,13 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Changed
+- **Docs: push registration failures.** The Push Notifications and Device
+  Capabilities guides show mob_notify 0.3.0's
+  `{:push_token_error, :android, reason}` and keep a catch-all
+  `handle_info/2` in their examples: a screen that defines `handle_info/2`
+  loses `Mob.Screen`'s default catch-all, and an unmatched message crashes it.
+
 ## [0.9.39] - 2026-12-03
 
 ### Fixed
