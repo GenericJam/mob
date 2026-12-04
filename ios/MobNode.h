@@ -52,6 +52,13 @@ NS_ASSUME_NONNULL_BEGIN
 typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, CGFloat h,
                              int64_t ts);
 
+// accessibility_actions (MOB-608): one named screen-reader action. `perform`
+// sends the action's {:tap, tag}.
+@interface MobAccessibilityAction : NSObject
+@property(nonatomic, copy) NSString *label;
+@property(nonatomic, copy) void (^perform)(void);
+@end
+
 @interface MobNode : NSObject
 
 // Layout
@@ -320,6 +327,8 @@ typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, C
 @property(nonatomic, copy, nullable) NSString *accessibilityId;
 @property(nonatomic, copy, nullable) NSString *accessibilityLabel;
 @property(nonatomic, copy, nullable) NSString *accessibilityRole;
+// Named actions for VoiceOver's actions rotor; empty when the node has none.
+@property(nonatomic, copy) NSArray<MobAccessibilityAction *> *accessibilityActions;
 @property(nonatomic) BOOL disabled;
 
 // Icon — logical name resolved to an SF Symbol on iOS / Material Symbol

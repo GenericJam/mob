@@ -1940,6 +1940,7 @@ static UIColor *color_from_argb(long argb) {
 // corner_radius before sheet) behave exactly as they did. That is the reason
 // for an indexed array rather than a switch inside the enumeration.
 typedef NS_ENUM(NSUInteger, MobPropKey) {
+    MOB_PROP_accessibility_actions,
     MOB_PROP_accessibility_id,
     MOB_PROP_accessibility_label,
     MOB_PROP_accessibility_role,
@@ -2087,6 +2088,7 @@ static NSDictionary<NSString *, NSNumber *> *mob_prop_slots(void) {
       // apart, and every slot after the insertion point reads a different
       // prop's value on every node. This makes that unrepresentable.
       NSString *const names[MOB_PROP__COUNT] = {
+          [MOB_PROP_accessibility_actions] = @"accessibility_actions",
           [MOB_PROP_accessibility_id] = @"accessibility_id",
           [MOB_PROP_accessibility_label] = @"accessibility_label",
           [MOB_PROP_accessibility_role] = @"accessibility_role",
@@ -3057,6 +3059,29 @@ static MobNode *mob_node_from_dict(NSDictionary *dict) {
         id accessibilityRole = pv[MOB_PROP_accessibility_role];
         if ([accessibilityRole isKindOfClass:[NSString class]]) {
             node.accessibilityRole = accessibilityRole;
+        }
+
+        // [{"label": "Move left", "on_action": handle}, …] (MOB-608). Each
+        // action fires its handle as a tap: the screen gets {:tap, tag}.
+        id accessibilityActions = pv[MOB_PROP_accessibility_actions];
+        if ([accessibilityActions isKindOfClass:[NSArray class]]) {
+            NSMutableArray<MobAccessibilityAction *> *actions = [NSMutableArray array];
+            for (id entry in (NSArray *)accessibilityActions) {
+                if (![entry isKindOfClass:[NSDictionary class]])
+                    continue;
+                id label = entry[@"label"];
+                id handle = entry[@"on_action"];
+                if (![label isKindOfClass:[NSString class]] || ![handle isKindOfClass:[NSNumber class]])
+                    continue;
+                MobEventRef ref = mob_event_ref([handle intValue]);
+                MobAccessibilityAction *action = [MobAccessibilityAction new];
+                action.label = label;
+                action.perform = ^{
+                  mob_send_tap(ref);
+                };
+                [actions addObject:action];
+            }
+            node.accessibilityActions = actions;
         }
 
         id disabled = pv[MOB_PROP_disabled];

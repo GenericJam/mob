@@ -355,6 +355,16 @@ defmodule Mob.Renderer do
     Mob.RenderStats.accumulate(:register_tap_us, fn -> nif.register_tap(handler) end)
   end
 
+  defp encode_accessibility_action({label, {pid, _tag} = target}, nif)
+       when is_binary(label) and label != "" and is_pid(pid),
+       do: %{"label" => label, "on_action" => register_handler(nif, target)}
+
+  defp encode_accessibility_action(other, _nif) do
+    raise ArgumentError,
+          "accessibility_actions takes {label, {pid, tag}} entries with a non-empty label, " <>
+            "got: #{inspect(other)}"
+  end
+
   @doc "Return the full color palette map (token → ARGB integer)."
   @spec colors() :: %{atom() => non_neg_integer()}
   def colors, do: @colors
@@ -498,6 +508,12 @@ defmodule Mob.Renderer do
       # widgets where "selection" is the only meaningful interaction.
       {:on_select, {pid, tag}} when is_pid(pid) ->
         [{"on_select", register_handler(nif, {pid, tag})}]
+
+      # Named screen-reader actions (MOB-608): `[{"Move left", {pid, tag}}, …]`.
+      # Each is a VoiceOver custom action / TalkBack CustomAccessibilityAction
+      # on the node's element; invoking one sends `{:tap, tag}`, as on_tap does.
+      {:accessibility_actions, actions} ->
+        [{"accessibility_actions", Enum.map(actions, &encode_accessibility_action(&1, nif))}]
 
       # ── Gestures (Batch 4) ────────────────────────────────────────────────
       # Each maps to a UIGestureRecognizer (iOS) / GestureDetector (Android).

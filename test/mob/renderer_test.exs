@@ -383,6 +383,45 @@ defmodule Mob.RendererTest do
       assert is_integer(decoded["props"]["on_long_press"])
     end
 
+    test "accessibility_actions keep their labels and order, each with its own handle" do
+      pid = self()
+
+      tree = %{
+        type: :box,
+        props: %{
+          accessibility_label: "Top-left corner",
+          accessibility_actions: [
+            {"Move left", {pid, {:nudge, :tl, :left}}},
+            {"Move right", {pid, {:nudge, :tl, :right}}}
+          ]
+        },
+        children: []
+      }
+
+      Renderer.render(tree, :ios, MockNIF)
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+
+      assert [
+               %{"label" => "Move left", "on_action" => left},
+               %{"label" => "Move right", "on_action" => right}
+             ] =
+               :json.decode(json)["props"]["accessibility_actions"]
+
+      assert is_integer(left) and is_integer(right) and left != right
+    end
+
+    test "an accessibility action without a label or a {pid, tag} fails the render" do
+      for bad <- [{"", {self(), :x}}, {:move, {self(), :x}}, {"Move", :x}, "Move"] do
+        assert_raise ArgumentError, ~r/accessibility_actions takes/, fn ->
+          Renderer.render(
+            %{type: :box, props: %{accessibility_actions: [bad]}, children: []},
+            :android,
+            MockNIF
+          )
+        end
+      end
+    end
+
     test "on_double_tap {pid, tag} is replaced by integer handle" do
       pid = self()
       tree = %{type: :button, props: %{on_double_tap: {pid, :zoom}}, children: []}

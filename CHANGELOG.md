@@ -10,6 +10,18 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Added
+- **Named screen-reader actions on a box: `accessibility_actions`.** A list
+  of `{label, {pid, tag}}`; each shows in VoiceOver's actions rotor and
+  TalkBack's actions menu, and choosing one delivers `{:tap, tag}`, as
+  `on_tap` does. With a box's existing `accessibility_label` and the
+  `offset_x`/`offset_y` every node takes (now documented), this makes
+  regions drawn on a `:canvas` reachable: lay an empty labelled box over
+  each one, with actions for what a finger would do there. A box without
+  `on_tap` takes no touches, so the canvas keeps its drag. Android needs
+  mob_new's matching `MobBridge.kt` change. See the components guide,
+  `:box` and `:canvas`. (MOB-608)
+
 ### Changed
 - **Docs: push registration failures.** The Push Notifications and Device
   Capabilities guides show mob_notify 0.3.0's

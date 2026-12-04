@@ -1125,6 +1125,7 @@ private struct MobBoxSemantics: ViewModifier {
     /// passive box with labelled children must keep them visible to VoiceOver.
     private var isAccessibilityControl: Bool {
         node.accessibilityLabel != nil || node.accessibilityRole == "button"
+            || !node.accessibilityActions.isEmpty
     }
 
     // Only .isButton is set explicitly. SwiftUI's AccessibilityTraits has no
@@ -1161,6 +1162,13 @@ private struct MobBoxSemantics: ViewModifier {
             }
             // One OptionSet, so no _ConditionalContent branch on `disabled`.
             .accessibilityAddTraits(traits)
+            // accessibility_actions (MOB-608): VoiceOver's actions rotor. An
+            // empty ForEach adds none, so this needs no branch either.
+            .accessibilityActions {
+                ForEach(Array(node.accessibilityActions.enumerated()), id: \.offset) { _, action in
+                    Button(action.label) { action.perform() }
+                }
+            }
             // .disabled, not .allowsHitTesting: allowsHitTesting(false) makes
             // the view transparent to touches, so a disabled box used as a
             // blocking overlay or dimmed backdrop would pass taps through to

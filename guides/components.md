@@ -273,6 +273,14 @@ A single-child container. Use it to add background, padding, or corner radius to
 | `background` | color | Background color |
 | `corner_radius` | number / token | Corner radius |
 | `fill_width` | boolean | Stretch to fill available width (default `true`; `false` hugs the content) |
+| `accessibility_label` | string | Makes the box one screen-reader element with this name (its children are read as part of it) |
+| `accessibility_role` | `"button"` | Announce the box as a button |
+| `accessibility_actions` | `[{label, {pid, tag}}]` | Named actions a screen-reader user can pick from the element's actions menu (VoiceOver's actions rotor, TalkBack's actions). Choosing one delivers `{:tap, tag}`, as `on_tap` does. |
+
+A box's children stack on top of each other from its top-leading corner, so
+a child can sit anywhere over an earlier one with `offset_x` / `offset_y`
+(pt/dp from that corner; every node takes them). The canvas section below
+uses this to give screen readers regions drawn on a canvas.
 
 ### `:scroll`
 
@@ -757,6 +765,36 @@ ops = [circle(60, 60, 50, color: :primary, width: 4)]
 ~MOB(<Canvas width={120} height={120} draw={ops} on_tap={board_tap} />)
 
 def handle_info({:tap, :board}, socket), do: {:noreply, socket}
+```
+
+**Screen readers and regions on a canvas.** A canvas is one accessibility
+element: VoiceOver and TalkBack can't reach a handle or marker drawn on it.
+Put the canvas in a `:box` and lay an empty, labelled box over each region
+you want reachable, at the region's spot with `offset_x` / `offset_y`. Give
+it `accessibility_actions` for what a finger would do there. A box without
+`on_tap` takes no touches, so the canvas still gets the drag:
+
+```elixir
+grip_boxes =
+  for {grip, {x, y}} <- grips do
+    %{
+      type: :box,
+      props: %{
+        width: 44, height: 44, fill_width: false,
+        offset_x: x - 22, offset_y: y - 22,
+        accessibility_label: label(grip),
+        accessibility_actions:
+          for dir <- [:left, :right, :up, :down],
+              do: {"Move #{dir}", {self(), {:nudge, grip, dir}}}
+      },
+      children: []
+    }
+  end
+
+%{type: :box, props: %{width: w, height: h, fill_width: false},
+  children: [%{type: :canvas, props: %{width: w, height: h, draw: ops, on_touch: drag}, children: []} | grip_boxes]}
+
+def handle_info({:tap, {:nudge, grip, dir}}, socket), do: ...
 ```
 
 ## Overlay components
