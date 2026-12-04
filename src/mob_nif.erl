@@ -72,8 +72,10 @@
     storage_save_to_media_store/2,
     storage_external_files_dir/1,
     %% Alerts / overlays
-    alert_open/5, action_sheet_open/4,
-    alert_answer/2, alert_dismiss/1,
+    alert_open/5,
+    action_sheet_open/4,
+    alert_answer/2,
+    alert_dismiss/1,
     toast_show/2,
     %% WebView
     webview_eval_js/1, webview_eval_js/2,
