@@ -468,8 +468,9 @@ the same handler.
 
 When/if `Mob.List` is migrated to a stateful component, its row selection
 (`{:select, id, index}` in `handle_info/2`) will change to a canonical
-envelope emitted from the list's pid. The bridge converts the raw row tap
-(`{:tap, {:list, id, :select, index}}`), but `Mob.Screen.Server` hands the
+envelope emitted from the list's pid. The bridge converts the row tap
+(`{:tap, {:list, id, :select, index}}`; a real one also carries a hash of the
+item, `{:list, id, :select, index, hash}`), but `Mob.Screen.Server` hands the
 screen the simpler `{:select, id, index}`, which the bridge passes through.
 
 ## Common patterns

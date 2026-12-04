@@ -338,9 +338,10 @@ static TapHandle *mob_resolve_build_tap_locked(MobTapSet *ts, int handle) {
 // screen that re-renders ~30x/s is inside it most of the time. Plain taps,
 // gestures and scrolls were generation-strict, which dropped most real taps on
 // such a screen (measured on Android: 10 of 14). A slot whose PID or tag
-// changed (a positional tag like Mob.List's {:select, id, index} that moved,
-// or another node now in the slot) restarts its identity run, so an old handle
-// is still refused rather than routed to what replaced it.
+// changed (another node now in the slot, or a tag that names something else:
+// Mob.List puts its item's hash in each row's tag for that reason) restarts its
+// identity run, so an old handle is still refused rather than routed to what
+// replaced it.
 static TapHandle *mob_resolve_tap_locked(MobTapSet *ts, int handle) {
     TapHandle *active = mob_resolve_active_tap_locked(ts, handle);
     if (active)

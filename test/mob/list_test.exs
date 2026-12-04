@@ -119,6 +119,9 @@ defmodule Mob.ListTest do
 
       assert tag.([%{id: 7, progress: 0.1}]) == tag.([%{id: 7, progress: 0.9}])
       refute tag.([%{id: 7, progress: 0.1}]) == tag.([%{id: 8, progress: 0.1}])
+      # Unsaved items (`id: nil`) must not all share one key, or rows would be
+      # identified by index alone again.
+      refute tag.([%{id: nil, name: "a"}]) == tag.([%{id: nil, name: "b"}])
     end
 
     test "uses custom renderer when registered" do

@@ -23,6 +23,13 @@ defmodule Mob.List do
         {:noreply, Mob.Socket.assign(socket, :selected, item)}
       end
 
+  Give items an `:id` when they carry live data. A row's tag includes a hash
+  of its item's `:id` (or of the whole item, when it has no `:id`), so a tap
+  that straddles a render still lands when the item is the same, and is
+  dropped when a different item has moved into that row. Without an `:id`, a
+  row whose fields change every render (a progress value) gets a new tag each
+  render, and a tap straddling one is dropped.
+
   ## Custom renderer
 
   Register a renderer in `mount/3` to control how each item looks:
@@ -135,10 +142,10 @@ defmodule Mob.List do
 
   # ── Private ──────────────────────────────────────────────────────────────────
 
-  # An item with an `:id` is identified by it, so a row whose other fields
-  # change every render (a progress value, a live timestamp) keeps its tag and
-  # stays tappable; anything else by its whole value.
-  defp row_key(%{id: item_id}), do: :erlang.phash2(item_id)
+  # An item with a non-nil `:id` is identified by it, so a row whose other
+  # fields change every render (a progress value, a live timestamp) keeps its
+  # tag and stays tappable; anything else by its whole value.
+  defp row_key(%{id: item_id}) when not is_nil(item_id), do: :erlang.phash2(item_id)
   defp row_key(item), do: :erlang.phash2(item)
 
   defp text_row(text) do

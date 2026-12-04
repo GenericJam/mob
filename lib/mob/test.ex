@@ -699,7 +699,8 @@ defmodule Mob.Test do
       screen has more interactive elements than the handle table holds.
     * `:throttled` — a high-frequency sample (scroll, drag, pinch, rotate,
       pointer_move, touch move) the node's throttle discarded by design.
-    * `:no_slot` — every press/touch slot was taken (too many fingers down).
+    * `:no_slot` — every press/touch slot was taken (too many fingers down;
+      Android only, iOS has no slot cap).
 
   Each drop other than `:throttled` is also logged at debug level
   (`dropped tap event: stale_handle (handle N)`; logcat tag `MobNIF` on
