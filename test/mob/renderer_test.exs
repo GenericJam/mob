@@ -1007,11 +1007,16 @@ defmodule Mob.RendererTest do
       end
     end
 
-    test "a rounded or translucent Scroll root follows the theme" do
+    test "a Scroll root's corner_radius does not stop its background reaching the bars" do
+      # Scroll ignores corner_radius, so its colour still fills the status bar.
       Mob.Theme.set(background: :white)
 
       rounded = %{type: :scroll, props: %{background: :black, corner_radius: 8}, children: []}
-      assert root_bars(rounded) == "dark_content"
+      assert root_bars(rounded) == "light_content"
+    end
+
+    test "a translucent Scroll root follows the theme" do
+      Mob.Theme.set(background: :white)
 
       assert root_bars(%{type: :scroll, props: %{background: 0x80000000}, children: []}) ==
                "dark_content"
