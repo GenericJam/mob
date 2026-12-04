@@ -259,6 +259,26 @@ defmodule Mob.Device do
   @spec model() :: String.t()
   def model, do: to_string(:mob_nif.device_model())
 
+  @doc """
+  The screen's size, pixel ratio and the first visible window's safe-area
+  insets, in logical units (points on iOS, dp on Android):
+
+      Mob.Device.screen_info()
+      #=> %{width: 393.0, height: 852.0, scale: 3.0,
+      #     safe_area: %{top: 59.0, bottom: 34.0, left: 0.0, right: 0.0}}
+
+  `:scale` is the device-pixel ratio. Available in release builds on both
+  platforms. On Android, an app whose generated `MobBridge.kt` predates its
+  `screenInfo` method gets zeros.
+  """
+  @spec screen_info() :: %{
+          width: float(),
+          height: float(),
+          scale: float(),
+          safe_area: %{top: float(), bottom: float(), left: float(), right: float()}
+        }
+  def screen_info, do: :mob_nif.screen_info()
+
   @typedoc "A concrete interface orientation."
   @type orientation ::
           :portrait | :portrait_upside_down | :landscape_left | :landscape_right | :unknown

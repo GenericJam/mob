@@ -6221,13 +6221,62 @@ static ERL_NIF_TERM nif_dismiss_keyboard(ErlNifEnv *env, int argc, const ERL_NIF
     return enif_make_atom(env, "ok");
 }
 
+// ── screen_info/0 — unified screen/safe-area shape ───────────────────────────
+//
+// Returns: %{width, height, scale, safe_area: %{top, bottom, left, right}}
+// Width/height are in logical points (already pre-divided by scale on iOS).
+// Android returns the equivalent with px→dp conversion done in the JNI layer.
+//
+// Public API (Mob.Device.screen_info/0), so it ships in release builds: it
+// reads only public UIKit. It sat inside the harness gate below until
+// MOB-517, where a release app that read the screen size quit on launch.
+static ERL_NIF_TERM nif_screen_info(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    __block CGRect bounds = CGRectZero;
+    __block CGFloat scale = 1.0;
+    __block UIEdgeInsets insets = UIEdgeInsetsZero;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      UIScreen *screen = [UIScreen mainScreen];
+      bounds = screen.bounds;
+      scale = screen.scale;
+      // Pull safe-area from the first visible window we find.
+      for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+          if (![s isKindOfClass:[UIWindowScene class]])
+              continue;
+          for (UIWindow *w in [(UIWindowScene *)s windows]) {
+              if (!w.isHidden) {
+                  insets = w.safeAreaInsets;
+                  goto done;
+              }
+          }
+      }
+  done:;
+    });
+
+    ERL_NIF_TERM sa_keys[4] = {enif_make_atom(env, "top"), enif_make_atom(env, "bottom"),
+                               enif_make_atom(env, "left"), enif_make_atom(env, "right")};
+    ERL_NIF_TERM sa_vals[4] = {
+        enif_make_double(env, insets.top), enif_make_double(env, insets.bottom),
+        enif_make_double(env, insets.left), enif_make_double(env, insets.right)};
+    ERL_NIF_TERM safe_area;
+    enif_make_map_from_arrays(env, sa_keys, sa_vals, 4, &safe_area);
+
+    ERL_NIF_TERM keys[4] = {enif_make_atom(env, "width"), enif_make_atom(env, "height"),
+                            enif_make_atom(env, "scale"), enif_make_atom(env, "safe_area")};
+    ERL_NIF_TERM vals[4] = {enif_make_double(env, bounds.size.width),
+                            enif_make_double(env, bounds.size.height), enif_make_double(env, scale),
+                            safe_area};
+    ERL_NIF_TERM result;
+    enif_make_map_from_arrays(env, keys, vals, 4, &result);
+    return result;
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // TEST HARNESS — compiled out of release builds (MOB_RELEASE).
 // ════════════════════════════════════════════════════════════════════════════
 //
 // Everything from here through `nif_swipe_xy` exists for the agent test
-// harness (Mob.Test): walk the iOS accessibility tree, query screen
-// geometry, synthesize taps/swipes/text input. The synthetic-input NIFs
+// harness (Mob.Test): walk the iOS accessibility tree, synthesize
+// taps/swipes/text input. The synthetic-input NIFs
 // reach into UIKit's private `_addTouch:`, `_setHIDEvent:`, `_touchesEvent`,
 // `_clearTouches` and friends — which is fine for development and CI but
 // gets the binary auto-rejected by the App Store validator (error code 50:
@@ -6237,7 +6286,9 @@ static ERL_NIF_TERM nif_dismiss_keyboard(ErlNifEnv *env, int argc, const ERL_NIF
 // them in a release build raises `:nif_error` cleanly because the
 // nif_funcs[] table further down also wraps the test-harness entries in
 // the same `#if !MOB_RELEASE`. That's by design — the test harness isn't
-// supposed to work in shipped apps.
+// supposed to work in shipped apps. The gated NIFs are listed once, as
+// `-harness_nifs` in mob_nif.erl, which `mix mob.release` reads to refuse
+// an app that calls one (MOB-517); keep that list and these gates in step.
 #if !MOB_RELEASE
 
 // ── Test harness helpers (a11y walk, nsstring_to_term, AX framework) ───────────
@@ -6879,51 +6930,6 @@ static ERL_NIF_TERM nif_ui_paint_debug(ErlNifEnv *env, int argc, const ERL_NIF_T
                                 enif_make_atom(env, "alloc_failed"));
     memcpy(bin.data, jsonData.bytes, jsonData.length);
     return enif_make_binary(env, &bin);
-}
-
-// ── screen_info/0 — unified screen/safe-area shape ───────────────────────────
-//
-// Returns: %{width, height, scale, safe_area: %{top, bottom, left, right}}
-// Width/height are in logical points (already pre-divided by scale on iOS).
-// Android returns the equivalent with px→dp conversion done in the JNI layer.
-static ERL_NIF_TERM nif_screen_info(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
-    __block CGRect bounds = CGRectZero;
-    __block CGFloat scale = 1.0;
-    __block UIEdgeInsets insets = UIEdgeInsetsZero;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      UIScreen *screen = [UIScreen mainScreen];
-      bounds = screen.bounds;
-      scale = screen.scale;
-      // Pull safe-area from the first visible window we find.
-      for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-          if (![s isKindOfClass:[UIWindowScene class]])
-              continue;
-          for (UIWindow *w in [(UIWindowScene *)s windows]) {
-              if (!w.isHidden) {
-                  insets = w.safeAreaInsets;
-                  goto done;
-              }
-          }
-      }
-  done:;
-    });
-
-    ERL_NIF_TERM sa_keys[4] = {enif_make_atom(env, "top"), enif_make_atom(env, "bottom"),
-                               enif_make_atom(env, "left"), enif_make_atom(env, "right")};
-    ERL_NIF_TERM sa_vals[4] = {
-        enif_make_double(env, insets.top), enif_make_double(env, insets.bottom),
-        enif_make_double(env, insets.left), enif_make_double(env, insets.right)};
-    ERL_NIF_TERM safe_area;
-    enif_make_map_from_arrays(env, sa_keys, sa_vals, 4, &safe_area);
-
-    ERL_NIF_TERM keys[4] = {enif_make_atom(env, "width"), enif_make_atom(env, "height"),
-                            enif_make_atom(env, "scale"), enif_make_atom(env, "safe_area")};
-    ERL_NIF_TERM vals[4] = {enif_make_double(env, bounds.size.width),
-                            enif_make_double(env, bounds.size.height), enif_make_double(env, scale),
-                            safe_area};
-    ERL_NIF_TERM result;
-    enif_make_map_from_arrays(env, keys, vals, 4, &result);
-    return result;
 }
 
 // ── Test harness (ui_tree, tap, tap_xy, type_text, swipe_xy, etc.) ─────────────
@@ -9259,7 +9265,8 @@ static ERL_NIF_TERM nif_capabilities(ErlNifEnv *env, int argc, const ERL_NIF_TER
     } caps[] = {
         {"view_tree", harness},
         {"ui_tree", harness},
-        {"screen_info", harness},
+        // Public API, in every build (MOB-517).
+        {"screen_info", 1},
         {"tap_xy", harness},
         {"tap_by_label", harness},
         {"long_press_xy", harness},
@@ -10757,7 +10764,6 @@ static ErlNifFunc nif_funcs[] = {
     {"ui_view_tree", 0, nif_ui_view_tree, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"ui_paint_debug", 0, nif_ui_paint_debug, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"ui_debug", 0, nif_ui_debug, ERL_NIF_DIRTY_JOB_CPU_BOUND},
-    {"screen_info", 0, nif_screen_info, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"tap", 1, nif_tap, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"ax_action", 2, nif_ax_action, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"ax_action_at_xy", 3, nif_ax_action_at_xy, ERL_NIF_DIRTY_JOB_IO_BOUND},
@@ -10813,6 +10819,7 @@ static ErlNifFunc nif_funcs[] = {
     {"exit_app", 0, nif_exit_app, 0},
     {"safe_area", 0, nif_safe_area, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"safe_area", 1, nif_safe_area, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"screen_info", 0, nif_screen_info, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"size_class", 0, nif_size_class, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"size_class", 1, nif_size_class, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"scenes", 0, nif_scenes, 0},

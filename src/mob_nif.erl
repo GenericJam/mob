@@ -100,13 +100,14 @@
     device_orientation/0,
     device_lock_orientation/1,
     device_keep_awake/1,
+    %% Screen geometry: public API (Mob.Device.screen_info/0), in every build.
+    screen_info/0,
     %% Test harness — native UI inspection and interaction
     ui_tree/0,
     ui_view_tree/0,
     capabilities/0,
     ui_paint_debug/0,
     ui_debug/0,
-    screen_info/0,
     tap/1,
     ax_action/2,
     ax_action_at_xy/3,
@@ -147,6 +148,41 @@
     %% shape.
     %% DNS — see Mob.DNS and guides/dns_on_ios.md
     resolve_ipv4/1
+]).
+
+%% The test-harness NIFs: what a release build refuses. iOS compiles them out
+%% under MOB_RELEASE (ios/mob_nif.m's nif_funcs[] gates exactly these; `screenshot`
+%% comes back with the `ios_release_screenshot` opt-in) and Android's release
+%% build gates them at runtime (MOB-510), so in a shipped app each one raises or
+%% returns an error. App code must not call them: `mix mob.release` (mob_dev)
+%% reads this attribute from the compiled module, without loading it, and fails
+%% a release whose own BEAMs call one (MOB-517). This is the one list of them:
+%% keep it and the native gates in step (Mob.HarnessNifsTest checks iOS).
+-harness_nifs([
+    {ui_tree, 0},
+    {ui_view_tree, 0},
+    {ui_paint_debug, 0},
+    {ui_debug, 0},
+    {tap, 1},
+    {ax_action, 2},
+    {ax_action_at_xy, 3},
+    {tap_xy, 2},
+    {type_text, 1},
+    {delete_backward, 0},
+    {key_press, 1},
+    {clear_text, 0},
+    {long_press_xy, 3},
+    {press_down_xy, 3},
+    {press_move_xy, 2},
+    {press_up_xy, 2},
+    {swipe_xy, 4},
+    {screenshot, 3},
+    {sample_region, 4},
+    {scroll_info, 1},
+    {scroll_to, 3},
+    {element_frames, 0},
+    {native_stats, 0},
+    {native_stats_enable, 1}
 ]).
 
 -nifs([
