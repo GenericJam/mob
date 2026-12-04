@@ -10,6 +10,13 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Added
+- **`Mob.Device.screen_info/0`**: the screen's size, pixel ratio and safe-area
+  insets in logical units, on both platforms and in release builds.
+- **`mob_nif`'s `-harness_nifs` attribute** lists the test-harness NIFs a
+  release build refuses, the one list of them. mob_dev's `mix mob.release`
+  reads it to fail a release whose app code calls one. (MOB-517)
+
 ### Security
 - **Android release builds no longer run Erlang distribution or the test
   harness.** A release APK started EPMD (4369) and a distribution listener
@@ -34,6 +41,14 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   `:charging`, as on iOS), the OS version from
   `Build.VERSION.RELEASE` (`"15"`) and the model from `Build.MODEL`
   (`"moto g power (2021)"`). Needs a native rebuild (`mix mob.deploy --native`).
+- **iOS release builds keep `:mob_nif.screen_info/0`.** It was compiled out
+  with the test harness, so an app that read the screen size quit on launch
+  in its TestFlight build while every dev build worked; `capabilities` now
+  reports it in every build. (MOB-517)
+- **An iOS release build boots its own bundle, not a dev deploy.** Installed
+  over a dev install, it loaded the BEAMs (and `mob_beam_flags`) `mix
+  mob.deploy` had left in `Documents/otp`. It now ignores them and deletes them
+  at boot. Reported by Malian (GenericJam/mob#231). (MOB-581)
 
 ## [0.9.40] - 2026-12-04
 

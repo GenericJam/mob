@@ -11,7 +11,7 @@ CC      ?= clang
 CFLAGS  ?= -fobjc-arc -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?= -framework Foundation
 
-BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test erts_dir_test touch_throttle_test log_cap_test weighted_stack_test webview_lifecycle_test corner_clip_test
+BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test code_versions_release_test erts_dir_test touch_throttle_test log_cap_test weighted_stack_test webview_lifecycle_test corner_clip_test
 
 .PHONY: run ios-nif clean
 run: $(BINS)
@@ -40,6 +40,10 @@ node_host_test: node_host_test.c ../../ios/mob_node_host.h
 
 code_versions_test: code_versions_test.c ../../ios/mob_code_versions.h
 	$(CC) -Wall -Wextra -Werror $< -o $@
+
+# The header as mob_beam.m compiles it in `mix mob.release` (MOB-581).
+code_versions_release_test: code_versions_test.c ../../ios/mob_code_versions.h
+	$(CC) -Wall -Wextra -Werror -DMOB_RELEASE $< -o $@
 
 erts_dir_test: erts_dir_test.c ../../ios/mob_erts_dir.h
 	$(CC) -Wall -Wextra -Werror $< -o $@

@@ -80,6 +80,11 @@ Rejected:
   directory.
 - Release builds (`MOB_RELEASE`) don't create `<app>.versions/`, but still
   load what is there, as they loaded the legacy override before.
+  **Corrected 2026-12-04 (MOB-581):** that was a bug, not a property to keep.
+  A release installed over a dev install booted the dev deploy, its
+  `mob_beam_flags` included, instead of the code it was signed with
+  (GenericJam/mob#231). Release builds now always load the bundle and delete
+  the deployed versions and the legacy override at boot.
 - `<app>.versions/` outlives the runtime that made it. A `--native` downgrade
   below 0.9.20 is fine (the project's mob lacks the header, so mob_dev
   merges into the legacy directory the old runtime reads). Moving the
