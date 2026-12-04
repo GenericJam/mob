@@ -232,6 +232,21 @@ Tag atoms come from `on_tap: {self(), :tag_atom}` in the render tree. Check the
 screen's `render/1` to find them. After a tap, call `Mob.Test.screen(node)` again
 to confirm navigation happened. Call `Mob.Test.assigns(node)` to confirm state changed.
 
+### Observe what happened (Insider, dev builds only)
+
+When the action ran but state doesn't explain the result (the tap did nothing,
+a screen hangs, something restarts behind a screen that looks fine), record
+the node before guessing: it is the richest signal after `Mob.Test`, and
+richer than screenshots or a log you happened to catch. `mix mob.insider`
+prints the node, cookie file and `insider-lab live` commands for the running
+app (install the CLI with `mix escript.install hex insider_lab`; Android needs
+`mix mob.connect` tunnels first; a physical iPhone's node isn't on loopback,
+which `insider-lab` refuses). Loop: `capabilities --load`, `welcome`,
+`start --component logger`, `mark`, act, `digest --since-mark --human`,
+`events`, `stop`. For state you can name, write a test instead. Full setup,
+including the dev-only config line older apps need:
+[Observing a running app with Insider](guides/agentic_coding.md#observing-a-running-app-with-insider).
+
 ### Visual verify (MCP, slower, image-based — only when needed)
 
 When layout/animation/rendering matters, fall back to the platform MCP
