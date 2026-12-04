@@ -430,7 +430,9 @@ defmodule Mob.Renderer do
       case props do
         %{"background" => argb}
         when type in @bar_backed_roots and is_integer(argb) and argb >= 0xFF000000 ->
-          if square?(props), do: argb, else: resolve_color(:background, ctx.colors)
+          if type == "scroll" or square?(props),
+            do: argb,
+            else: resolve_color(:background, ctx.colors)
 
         _ ->
           resolve_color(:background, ctx.colors)
@@ -441,6 +443,8 @@ defmodule Mob.Renderer do
       else: "dark_content"
   end
 
+  # A Scroll never rounds (corner_radius clips only Box, Column and Row), so
+  # its background always reaches under the bars; only those three check here.
   defp square?(props) do
     case Map.get(props, "corner_radius") do
       radius when is_number(radius) -> radius <= 0
