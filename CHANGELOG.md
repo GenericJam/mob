@@ -10,6 +10,8 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+## [0.9.39] - 2026-12-03
+
 ### Fixed
 - **iOS: `corner_radius` on a Box, Column or Row clips its children**, as
   Android always has. A full-bleed child (progress bands, a cover image) now
@@ -19,6 +21,12 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   state. Existing iOS builds must include the new `ios/MobCornerClip.swift`
   and `ios/MobBoxDecoration.swift` beside `MobRootView.swift`; the Zig build
   discovers them automatically. (MOB-602)
+
+### Changed
+- **Docs: choosing the bundle ID.** Getting Started and Publishing point new
+  apps at `MOB_BUNDLE_PREFIX` when generating, and existing ones at
+  `ios_bundle_id` in `mob.exs`; Apple rejects `com.example.*` and underscores.
+  (#280, for mob_new #140)
 
 ## [0.9.38] - 2026-12-02
 
