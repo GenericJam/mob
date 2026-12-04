@@ -72,7 +72,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ### Changed
 - **A tap tag must name its target, not its position.** Native events now
-  survive a render that lands between the touch and the event (below), so a
+  survive a render that lands between the touch and the event (see Fixed), so a
   tag that stays the same while what it points at changes gets the late tap.
   A row tagged `{:delete, idx}` inside `Enum.with_index` can receive a tap
   aimed at the item that used to sit at `idx`; tag it `{:delete, item.id}`.
