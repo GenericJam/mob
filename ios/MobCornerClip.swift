@@ -4,8 +4,10 @@ import SwiftUI
 // (MOB-602), as Android's nodeModifier does (`m.clip(shape)`): a full-bleed
 // child, such as a progress bar's bands, keeps the parent's rounded ends.
 // Applied after the background and before the border stroke, so the stroke's
-// outer half still draws. A square container (radius 0) is not clipped:
-// children that overflow it stay visible on both platforms.
+// outer half still draws, and a Column or Row background that reaches into the
+// safe area is cut to the node's rounded frame. A square container (radius 0)
+// is not clipped: children that overflow it stay visible on both platforms,
+// and a square Column's background still fills the safe area behind it.
 //
 // The clip is always applied, with a shape that is unbounded at radius 0. An
 // if/else on the radius would be a _ConditionalContent branch: a radius
