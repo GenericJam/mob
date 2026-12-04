@@ -36,17 +36,20 @@ defmodule Mob.NativeAlertActionTest do
     claim = NativeSource.index_of(@complete, "[g_mob_open_alerts removeObjectForKey:key];")
     missing = NativeSource.index_of(@complete, "if (!open) return;")
     take_down = NativeSource.index_of(@complete, "mob_alert_take_down(open.controller, ^{")
-    send = NativeSource.index_of(@complete, "enif_send(NULL, &owner, env, message())")
+
+    send =
+      NativeSource.index_of(@complete, ~s|enif_send(NULL, &owner, env, message("mob_alert"))|)
+
     assert missing < claim and claim < take_down and take_down < send
 
-    assert @complete =~ ~s|enif_make_atom(env, "mob_alert"), enif_make_int64(env, alertId)|
-    # An owner that has stopped since: the window's router takes it instead.
+    # An owner that has stopped since: the window's router gets the fallback
+    # envelope, which it holds for a screen that is still restarting.
     assert @complete =~
-             "if (!open.hasOwner || !enif_send(NULL, &owner, env, message())) { " <>
-               "enif_clear_env(env); mob_send_window_message(open.sceneId, env, message()); }"
+             ~s|if (!open.hasOwner \|\| !enif_send(NULL, &owner, env, message("mob_alert"))) { | <>
+               ~s|enif_clear_env(env); mob_send_window_message(open.sceneId, env, message("mob_alert_fallback")); }|
   end
 
-  test "Android falls back to :mob_screen when the owning screen has stopped" do
+  test "Android falls back to :mob_screen's fallback envelope when the owning screen has stopped" do
     deliver =
       NativeSource.region(
         File.read!(Path.expand("../../android/jni/mob_nif.zig", __DIR__)),
@@ -56,15 +59,28 @@ defmodule Mob.NativeAlertActionTest do
       |> String.replace(~r/\s+/, " ")
 
     owner_first =
-      NativeSource.index_of(deliver, "if (sendAlertAnswer(&owner, id, action)) return;")
+      NativeSource.index_of(
+        deliver,
+        ~s|if (sendAlertAnswer(&owner, "mob_alert", id, action)) return;|
+      )
 
     fallback = NativeSource.index_of(deliver, ~s|erts.atom(env, "mob_screen")|)
     assert owner_first < fallback
+    assert deliver =~ ~s|sendAlertAnswer(&pid, "mob_alert_fallback", id, action);|
   end
 
   # An alert still animating in drops a dismiss request, and its completion
-  # with it, so an answer then would never arrive.
-  test "taking an alert down waits out its presentation" do
+  # with it. The coordinator's completion can run even when
+  # animateAlongsideTransition returns NO, so the retry and the completion
+  # can both arrive: taking it down must happen once.
+  test "taking an alert down waits out its presentation, once" do
+    wait =
+      NativeSource.region(
+        @alerts,
+        "static void mob_alert_after_presented(",
+        "static void mob_alert_take_down("
+      )
+
     take_down =
       NativeSource.region(
         @alerts,
@@ -72,14 +88,22 @@ defmodule Mob.NativeAlertActionTest do
         "static void mob_alert_complete("
       )
 
-    # Only waits when the coordinator promises to run the completion; when it
-    # answers NO, the alert is dismissed now.
-    assert take_down =~
-             "if (ac.isBeingPresented && ac.transitionCoordinator && [ac.transitionCoordinator " <>
-               "animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> _) " <>
-               "{ mob_alert_take_down(ac, then); }]) return;"
+    assert wait =~
+             "completion:^(id<UIViewControllerTransitionCoordinatorContext> _) { mob_alert_after_presented(ac, next); }];"
 
-    assert take_down =~ "[ac dismissViewControllerAnimated:YES completion:then];"
+    # On NO: retry on the next run loop turn, never dismiss in the same turn.
+    assert wait =~
+             "if (!waits) dispatch_async(dispatch_get_main_queue(), ^{ mob_alert_after_presented(ac, next); });"
+
+    refute wait =~ "dismissViewControllerAnimated"
+
+    assert take_down =~ "__block BOOL taken = NO;"
+    gate = NativeSource.index_of(take_down, "if (taken) return; taken = YES;")
+
+    dismiss =
+      NativeSource.index_of(take_down, "[ac dismissViewControllerAnimated:YES completion:then];")
+
+    assert gate < dismiss
   end
 
   test "an alert that can't be shown closes at once, unanswered" do

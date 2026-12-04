@@ -626,11 +626,12 @@ defmodule Mob.Screen.Server do
       Mob.ScreenState.dump(state.module, state.socket)
     end
 
-    result = state.module.terminate(reason, state.socket)
-
     # MOB-610. Nothing would receive the answer to an alert this screen showed
-    # once it has stopped, so it closes with the screen.
+    # once it has stopped, so it closes with the screen. First, so a raising
+    # terminate/2 can't leave it up.
     Mob.Alert.__close_all__(state.socket, state.nif)
+
+    result = state.module.terminate(reason, state.socket)
 
     # MOB-156. A screen stopping is when a leaked component becomes visible —
     # its owner is gone and nothing else is going to notice. Run after the

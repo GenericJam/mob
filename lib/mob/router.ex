@@ -501,9 +501,22 @@ defmodule Mob.Router do
   # dropped from `screens` was stopped deliberately, so its exit is expected.
   def handle_info({:EXIT, pid, reason}, state) do
     case Map.pop(state.screens, pid) do
-      {nil, _screens} -> {:noreply, state}
-      {entry, screens} -> {:noreply, restart_screen(entry, reason, %{state | screens: screens})}
+      {nil, _screens} ->
+        {:noreply, state}
+
+      {entry, screens} ->
+        state = restart_screen(entry, reason, %{state | screens: screens})
+        {:noreply, deliver_alert_fallbacks(state)}
     end
+  end
+
+  # MOB-610. Native couldn't hand an alert's answer to the screen that showed
+  # it (that screen stopped), so it belongs to the screen on top. That may be
+  # the very screen that stopped, its EXIT still queued behind this: then the
+  # answer waits for the restart and goes to the replacement.
+  def handle_info({:mob_alert_fallback, id, action}, state) do
+    state = Map.update(state, :alert_fallbacks, [{id, action}], &(&1 ++ [{id, action}]))
+    {:noreply, deliver_alert_fallbacks(state)}
   end
 
   # Every notification native hands over, as Mob.Notification's JSON envelope.
@@ -757,6 +770,23 @@ defmodule Mob.Router do
       function_exported?(Mob.Sender, :render, 6) and
       function_exported?(Mob.Screen.Server, :render, 3) and
       function_exported?(Mob.Screen.Server, :render_sync, 3)
+  end
+
+  defp deliver_alert_fallbacks(state) do
+    pid = state.current && state.current.pid
+
+    case Map.get(state, :alert_fallbacks, []) do
+      [_ | _] = pending when is_pid(pid) ->
+        if Process.alive?(pid) do
+          for {id, action} <- pending, do: send(pid, {:mob_alert, id, action})
+          Map.delete(state, :alert_fallbacks)
+        else
+          state
+        end
+
+      _none_or_no_screen ->
+        state
+    end
   end
 
   defp all_entries(state) do

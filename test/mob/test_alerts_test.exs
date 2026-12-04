@@ -109,6 +109,21 @@ defmodule Mob.TestAlertsTest do
     end
   end
 
+  defmodule RaisingComponent do
+    use Mob.Component
+
+    def mount(_props, socket), do: {:ok, socket}
+
+    def render(_assigns), do: %{}
+
+    def handle_event("ask", _payload, socket) do
+      opts = [title: "Delete?", buttons: [[label: "Delete", action: :delete]]]
+      {:noreply, Mob.Alert.__alert__(socket, opts, Mob.TestAlertsTest.FakeNative)}
+    end
+
+    def terminate(_reason, _socket), do: raise("hostile terminate")
+  end
+
   defmodule DemoApp do
     @behaviour Mob.App
     import Mob.App
@@ -281,6 +296,60 @@ defmodule Mob.TestAlertsTest do
 
       assert FakeNative.open_ids() == []
       refute_received {:screen_got, _, _}
+    end
+  end
+
+  test "a component's alert closes even when its terminate/2 raises", %{router: router} do
+    {:ok, _} = ProcessHelpers.ensure_component_registry()
+
+    {:ok, component} =
+      Mob.ComponentServer.start(
+        module: RaisingComponent,
+        id: :raiser,
+        screen_pid: Mob.Screen.get_screen_pid(router),
+        props: %{},
+        platform: :no_render,
+        nif: FakeNative
+      )
+
+    send(component, {:component_event, "ask", "{}"})
+    Mob.ComponentServer.render_props(component)
+    assert [_open] = FakeNative.open_ids()
+
+    ref = Process.monitor(component)
+
+    capture_log(fn ->
+      Process.exit(component, :shutdown)
+      assert_receive {:DOWN, ^ref, :process, ^component, _crashed}
+    end)
+
+    assert FakeNative.open_ids() == []
+  end
+
+  describe "native's fallback when the owning screen has stopped" do
+    test "goes to the screen on top", %{router: router} do
+      send(router, {:mob_alert_fallback, 7, :discard})
+      assert_receive {:screen_got, ScanScreen, {:alert, :discard}}
+    end
+
+    test "received before the router has seen the screen exit, waits for its replacement",
+         %{router: router} do
+      old = Mob.Screen.get_screen_pid(router)
+      ref = Process.monitor(old)
+
+      # The fallback is queued ahead of the EXIT: the router still names the
+      # dead screen as current when it reads it.
+      :sys.suspend(router)
+      send(router, {:mob_alert_fallback, 7, :discard})
+
+      capture_log(fn ->
+        Process.exit(old, :kill)
+        assert_receive {:DOWN, ^ref, :process, ^old, :killed}
+        :sys.resume(router)
+        assert_receive {:screen_got, ScanScreen, {:alert, :discard}}
+      end)
+
+      assert Mob.Screen.get_screen_pid(router) != old
     end
   end
 

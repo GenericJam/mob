@@ -302,9 +302,9 @@ defmodule Mob.ComponentServer do
        }) do
     Mob.ComponentRegistry.deregister(screen_pid, id, module, self())
     if handle >= 0, do: nif.deregister_component(handle)
-    result = module.terminate(reason, socket)
-    # MOB-610. An alert the component showed closes with it.
+    # MOB-610. An alert the component showed closes with it. First, so a
+    # raising terminate/2 can't leave it up.
     Mob.Alert.__close_all__(socket, nif)
-    result
+    module.terminate(reason, socket)
   end
 end

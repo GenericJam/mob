@@ -9637,23 +9637,40 @@ static UIViewController *mob_alert_presenter(NSString *sceneId) {
 
 static NSMutableDictionary<NSNumber *, MobOpenAlert *> *g_mob_open_alerts;
 
-// Takes `ac` down, then runs `then`. An alert still animating in can't be
-// dismissed yet (UIKit drops the request, and its completion with it), so
-// that waits for the presentation to finish.
-static void mob_alert_take_down(UIAlertController *ac, void (^then)(void)) {
-    // animateAlongsideTransition answers NO when it won't run the completion
-    // (no transition after all): then dismiss now rather than never.
-    if (ac.isBeingPresented && ac.transitionCoordinator &&
-        [ac.transitionCoordinator
-            animateAlongsideTransition:nil
-                            completion:^(id<UIViewControllerTransitionCoordinatorContext> _) {
-                              mob_alert_take_down(ac, then);
-                            }])
+// Runs `next` once `ac` is no longer animating in: an alert still being
+// presented can't be dismissed yet (UIKit drops the request, and its
+// completion with it). The coordinator's completion can run even when
+// animateAlongsideTransition returns NO, so on NO this also retries on the
+// next run loop turn, and `next` must be one-shot.
+static void mob_alert_after_presented(UIAlertController *ac, void (^next)(void)) {
+    if (!(ac.isBeingPresented && ac.transitionCoordinator)) {
+        next();
         return;
-    if (ac.presentingViewController && !ac.isBeingDismissed)
-        [ac dismissViewControllerAnimated:YES completion:then];
-    else
-        then();
+    }
+    BOOL waits = [ac.transitionCoordinator
+        animateAlongsideTransition:nil
+                        completion:^(id<UIViewControllerTransitionCoordinatorContext> _) {
+                          mob_alert_after_presented(ac, next);
+                        }];
+    if (!waits)
+        dispatch_async(dispatch_get_main_queue(), ^{
+          mob_alert_after_presented(ac, next);
+        });
+}
+
+// Takes `ac` down, then runs `then`, once: the coordinator's completion and
+// the retry can both arrive, and only the first goes on. Main thread only.
+static void mob_alert_take_down(UIAlertController *ac, void (^then)(void)) {
+    __block BOOL taken = NO;
+    mob_alert_after_presented(ac, ^{
+      if (taken)
+          return;
+      taken = YES;
+      if (ac.presentingViewController && !ac.isBeingDismissed)
+          [ac dismissViewControllerAnimated:YES completion:then];
+      else
+          then();
+    });
 }
 
 // The one completion every way an alert closes goes through: a button tapped,
@@ -9671,17 +9688,17 @@ static void mob_alert_complete(ErlNifSInt64 alertId, NSString *action) {
 
     mob_alert_take_down(open.controller, ^{
       ErlNifEnv *env = enif_alloc_env();
-      ERL_NIF_TERM (^message)(void) = ^ERL_NIF_TERM {
-        return enif_make_tuple3(env, enif_make_atom(env, "mob_alert"),
-                                enif_make_int64(env, alertId),
+      ERL_NIF_TERM (^message)(const char *) = ^ERL_NIF_TERM(const char *tag) {
+        return enif_make_tuple3(env, enif_make_atom(env, tag), enif_make_int64(env, alertId),
                                 enif_make_atom(env, action ? [action UTF8String] : "nil"));
       };
       ErlNifPid owner = open.owner;
       // A screen that has stopped since (popped, or remounted after a crash)
-      // can't take it: the window's router hands it to its current screen.
-      if (!open.hasOwner || !enif_send(NULL, &owner, env, message())) {
+      // can't take it: the window's router hands it to the screen on top, as
+      // {mob_alert_fallback, Id, Action}.
+      if (!open.hasOwner || !enif_send(NULL, &owner, env, message("mob_alert"))) {
           enif_clear_env(env);
-          mob_send_window_message(open.sceneId, env, message());
+          mob_send_window_message(open.sceneId, env, message("mob_alert_fallback"));
       }
       enif_free_env(env);
     });

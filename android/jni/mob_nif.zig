@@ -3594,24 +3594,25 @@ pub export fn mob_deliver_alert_action(action: [*:0]const u8) callconv(.c) void 
 pub export fn mob_deliver_alert_answer(jowner: jni.JLong, id: jni.JLong, action: ?[*:0]const u8) callconv(.c) void {
     if (jowner != 0) {
         var owner = pidFromLong(jowner);
-        if (sendAlertAnswer(&owner, id, action)) return;
+        if (sendAlertAnswer(&owner, "mob_alert", id, action)) return;
         // The screen has stopped since (popped, or remounted after a crash):
-        // :mob_screen hands it to its current screen.
+        // :mob_screen hands {:mob_alert_fallback, id, action} to the screen
+        // on top.
     }
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
     var pid: erts.ErlNifPid = undefined;
     if (erts.enif_whereis_pid(env, erts.atom(env, "mob_screen"), &pid) == 0) return;
-    _ = sendAlertAnswer(&pid, id, action);
+    _ = sendAlertAnswer(&pid, "mob_alert_fallback", id, action);
 }
 
-/// {:mob_alert, id, action} to `pid`, in its own env. False when `pid` is no
-/// longer alive.
-fn sendAlertAnswer(pid: *erts.ErlNifPid, id: jni.JLong, action: ?[*:0]const u8) bool {
+/// {tag, id, action} to `pid`, in its own env. False when `pid` is no longer
+/// alive.
+fn sendAlertAnswer(pid: *erts.ErlNifPid, comptime tag: [:0]const u8, id: jni.JLong, action: ?[*:0]const u8) bool {
     const env = erts.enif_alloc_env() orelse return false;
     defer erts.enif_free_env(env);
     const msg = erts.makeTuple(env, .{
-        erts.atom(env, "mob_alert"),
+        erts.atom(env, tag),
         erts.enif_make_int64(env, id),
         if (action) |a| erts.enif_make_atom(env, a) else erts.atom(env, "nil"),
     });
