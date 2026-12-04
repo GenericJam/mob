@@ -84,11 +84,13 @@ defmodule Mob.Renderer do
   * `:dark_content` — dark icons, for a light background.
   * `:auto` (or no prop) — whichever reads better against the background
     behind the bars: the root's own opaque `background` when the root is a
-    square `:column` or `:row` (both platforms paint that colour under the
-    status bar), else the active theme's `:background`.
+    square `:scroll`, `:column` or `:row` (both platforms paint that colour
+    under the status bar), else the active theme's `:background`.
 
-  Every frame carries the resolved value as the root's `"system_bars"` prop,
-  so native never guesses and `Mob.Test` shows what the screen asked for.
+  Every frame carries the resolved value as the root's `"system_bars"` prop
+  in the tree handed to native, so native never guesses. `Mob.Test.tree/1`
+  and `find/2` show the screen's own render, from before this step, so they
+  show only an explicit value.
   See the [theming guide](theming.html#status-and-navigation-bars).
 
   ## Injecting a mock NIF
@@ -393,11 +395,11 @@ defmodule Mob.Renderer do
   # ── System bars (MOB-604) ──────────────────────────────────────────────────
 
   # Root types whose `background` both platforms paint under the status bar:
-  # SwiftUI's `.background(Color)` on a square Column or Row reaches into the
-  # safe area (MOB-602), and MainActivity paints the same colour behind the
-  # bars (mob_new's `rootBarBackground`, which must agree with this). A
-  # rounded root is cut to its own frame on both.
-  @bar_backed_roots ["column", "row"]
+  # SwiftUI's `.background(Color)` on a square Scroll, Column or Row reaches
+  # into the safe area (MOB-602), and MainActivity paints the same colour
+  # behind the bars (mob_new's `rootBarBackground`, which must agree with
+  # this). A rounded root is cut to its own frame on both.
+  @bar_backed_roots ["scroll", "column", "row"]
 
   # Every frame states the bar appearance it wants, resolved here once, so the
   # two platforms cannot disagree and an `:auto` root follows the theme rather

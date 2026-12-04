@@ -993,6 +993,30 @@ defmodule Mob.RendererTest do
                "light_content"
     end
 
+    test "a Scroll root's own background decides, as for a Column (both paint it under the bars)" do
+      # Scroll is the usual root. When it followed the theme, a white Scroll
+      # under the default dark theme got white icons on white on iOS.
+      for platform <- [:ios, :android] do
+        Mob.Theme.set(background: :gray_900)
+        light = %{type: :scroll, props: %{background: :white}, children: []}
+        assert root_bars(light, platform) == "dark_content"
+
+        Mob.Theme.set(background: :white)
+        dark = %{type: :scroll, props: %{background: 0xFF0E0F12}, children: []}
+        assert root_bars(dark, platform) == "light_content"
+      end
+    end
+
+    test "a rounded or translucent Scroll root follows the theme" do
+      Mob.Theme.set(background: :white)
+
+      rounded = %{type: :scroll, props: %{background: :black, corner_radius: 8}, children: []}
+      assert root_bars(rounded) == "dark_content"
+
+      assert root_bars(%{type: :scroll, props: %{background: 0x80000000}, children: []}) ==
+               "dark_content"
+    end
+
     test "a root whose background stops at the safe area follows the theme, not its own colour" do
       Mob.Theme.set(background: :white)
 
