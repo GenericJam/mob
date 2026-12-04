@@ -231,9 +231,14 @@ Mob.Test.pop_to_root(node)                       # pop all the way back
 Mob.Test.reset_to(node, MyApp.HomeScreen)        # replace the active stack
 Mob.Test.reset_to(node, MyApp.LoginScreen, %{}, scope: :all) # discard every stack
 
-# System back gesture (fire-and-forget — same as hardware back / edge-pan)
+# System back gesture (fire-and-forget — same as hardware back / edge-pan).
+# A screen with handle_back/1 decides, as it does for a real gesture.
 Mob.Test.back(node)
 ```
+
+In a host test, `render_back(view)` asks the screen's `handle_back/1` the same
+way: `navigated_to(view)` is `{:pop}` when back would go ahead and `nil` when the
+screen stayed.
 
 ### List interaction
 

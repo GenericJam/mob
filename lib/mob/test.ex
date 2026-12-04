@@ -456,8 +456,10 @@ defmodule Mob.Test do
   Simulate the system back gesture (Android hardware back / iOS edge-pan).
 
   Fire-and-forget — follow with `settle/2` before reading the native side. The
-  framework pops the navigation stack; if already at the root, it exits the app. Prefer `pop/1` when you need to know that navigation
-  has finished before reading state. Takes `scene:`.
+  framework pops the navigation stack; if already at the root, it exits the
+  app. A screen that defines `handle_back/1` is asked first and may stay.
+  Prefer `pop/1` when you need to know that navigation has finished before
+  reading state. Takes `scene:`.
   """
   @spec back(node(), [{:scene, Mob.Scene.id()}]) :: :ok
   def back(node, opts \\ []) do

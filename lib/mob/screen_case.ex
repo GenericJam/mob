@@ -216,6 +216,33 @@ defmodule Mob.ScreenCase do
   end
 
   @doc """
+  Send the system back gesture the way the router does and return the
+  updated `View`. A screen with `handle_back/1` is asked: `{:pop, socket}`
+  lets the back go ahead and `navigated_to/1` returns `{:pop}`, as after
+  `Mob.Socket.pop_screen/1`; `{:stay, socket}` keeps the screen, and
+  `navigated_to/1` returns whatever navigation it set, or `nil`. A screen
+  without `handle_back/1` always goes back. In-BEAM only; on a device,
+  `Mob.Test.back/2`.
+
+      view = render_back(view)
+      assert navigated_to(view) == nil
+      assert assigns(view).confirming_discard
+
+  `{:pop}` stands for the router's default (pop, the first stack at the root
+  of another one, or leaving the app at the root), which depends on a stack
+  the view doesn't have.
+  """
+  @spec render_back(View.t()) :: View.t()
+  def render_back(%View{source: :beam, module: module, socket: socket} = view) do
+    {decision, socket} = Mob.Screen.__back__(module, socket)
+
+    socket =
+      if decision == :pop, do: Mob.Socket.put_mob(socket, :nav_action, {:pop}), else: socket
+
+    %{view | socket: socket}
+  end
+
+  @doc """
   Wait for every task the screen started with `Mob.Socket.start_async/3`,
   deliver each outcome to its `handle_async/3`, and return the updated `View`.
   The in-BEAM equivalent of the results arriving on device; mirrors

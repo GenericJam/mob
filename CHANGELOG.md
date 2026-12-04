@@ -32,6 +32,12 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   and `MobBridge.kt` change, which also paints the root's background under
   the bars as iOS does, so release this together with that mob_new change.
   See the theming guide, "Status and navigation bars". (MOB-604)
+- **Screens can intercept the system back gesture (MOB-611).** An optional
+  `handle_back/1` returns `{:pop, socket}` to let back go ahead or
+  `{:stay, socket}` to stay, e.g. to ask "Discard 2 pages?" first. It covers
+  the Android back button and gesture and the iOS edge swipe.
+  `Mob.ScreenCase.render_back/1` tests it in the BEAM; `Mob.Test.back/2` on a
+  device.
 
 ### Changed
 - **Docs: push registration failures.** The Push Notifications and Device
