@@ -239,7 +239,7 @@ and orthogonal — composition over a fat component library.
 | Face detection | ❌ | — | — | Plugin candidate |
 | Pose detection | ❌ | — | — | Plugin candidate |
 | Speech-to-text | 🟡 | 🟡 | ✓ | `mob_speech` + `mob_whisper` (on-device whisper.cpp); see Speech recognition above |
-| Translation | ❌ | — | — | Plugin candidate |
+| Translation | 🟡 | 🟡 | ✓ | `MobTranslate` (`mob_translate` plugin, not on Hex yet) — on-device text translation, language detection and model downloads: Apple's Translation framework (iOS 18+; iOS 17 answers `:unsupported`), ML Kit on Android. Text stays on the device; models download on first use (~30–45 MB per language on Android, a system prompt on iOS). Android verified on a Moto G Power 2021 (FR→EN with the model download); iOS ran languages and detection in the simulator, which has no translation models |
 | Smart Reply | ❌ | — | — | Plugin candidate |
 
 ## Maps
