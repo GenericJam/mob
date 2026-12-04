@@ -968,7 +968,12 @@ defmodule Mob.RendererTest do
         assert root_bars(tree, platform) == "light_content"
       end
 
-      tree = %{type: :column, props: %{background: 0xFF0E0F12, system_bars: :dark_content}, children: []}
+      tree = %{
+        type: :column,
+        props: %{background: 0xFF0E0F12, system_bars: :dark_content},
+        children: []
+      }
+
       assert root_bars(tree) == "dark_content"
     end
 
@@ -983,12 +988,16 @@ defmodule Mob.RendererTest do
       assert root_bars(%{type: :column, props: %{}, children: []}) == "dark_content"
 
       Mob.Theme.set(background: :gray_950)
-      assert root_bars(%{type: :column, props: %{system_bars: :auto}, children: []}) == "light_content"
+
+      assert root_bars(%{type: :column, props: %{system_bars: :auto}, children: []}) ==
+               "light_content"
     end
 
     test "a root whose background stops at the safe area follows the theme, not its own colour" do
       Mob.Theme.set(background: :white)
-      assert root_bars(%{type: :box, props: %{background: :black}, children: []}) == "dark_content"
+
+      assert root_bars(%{type: :box, props: %{background: :black}, children: []}) ==
+               "dark_content"
 
       rounded = %{type: :column, props: %{background: :black, corner_radius: 12}, children: []}
       assert root_bars(rounded) == "dark_content"
@@ -996,16 +1005,25 @@ defmodule Mob.RendererTest do
 
     test "a translucent root background follows the theme" do
       Mob.Theme.set(background: :white)
-      assert root_bars(%{type: :column, props: %{background: 0x80000000}, children: []}) == "dark_content"
+
+      assert root_bars(%{type: :column, props: %{background: 0x80000000}, children: []}) ==
+               "dark_content"
     end
 
     test "a theme token background resolves before deciding" do
       Mob.Theme.set(background: :white, surface: :gray_900)
-      assert root_bars(%{type: :row, props: %{background: :surface}, children: []}) == "light_content"
+
+      assert root_bars(%{type: :row, props: %{background: :surface}, children: []}) ==
+               "light_content"
     end
 
     test "only the root is stamped" do
-      tree = %{type: :column, props: %{}, children: [%{type: :text, props: %{text: "x"}, children: []}]}
+      tree = %{
+        type: :column,
+        props: %{},
+        children: [%{type: :text, props: %{text: "x"}, children: []}]
+      }
+
       MockNIF.reset()
       Renderer.render(tree, :ios, MockNIF)
       {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
@@ -1015,7 +1033,11 @@ defmodule Mob.RendererTest do
 
     test "an unknown value fails the render" do
       assert_raise ArgumentError, ~r/system_bars must be/, fn ->
-        Renderer.render(%{type: :column, props: %{system_bars: :light}, children: []}, :ios, MockNIF)
+        Renderer.render(
+          %{type: :column, props: %{system_bars: :light}, children: []},
+          :ios,
+          MockNIF
+        )
       end
     end
 
