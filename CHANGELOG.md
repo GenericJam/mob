@@ -38,6 +38,18 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   the Android back button and gesture and the iOS edge swipe.
   `Mob.ScreenCase.render_back/1` tests it in the BEAM; `Mob.Test.back/2` on a
   device.
+- **Tests can see and answer alerts.** `Mob.Test.alerts/1` lists the alerts
+  and action sheets the current screen showed through `Mob.Alert` (title,
+  message, buttons), the one in front first, and `Mob.Test.answer_alert/2`
+  presses a button by its label: the native dialog closes and the screen
+  receives that button's `{:alert, action}`. `Mob.ScreenCase` gets the same
+  `alerts/1` and `answer_alert/2` for host tests, where `Mob.Alert` now skips
+  the native dialog instead of crashing (as does `toast/3`). The record lives
+  on the socket `Mob.Alert` returns, so return it from your callback. Android
+  needs mob_new's matching `MobBridge.kt` change (`alert_dismiss`); without
+  it `answer_alert/2` returns `{:error, :not_loaded}` and
+  `Mob.Test.capabilities/1` reports `alert_dismiss: false`. See the testing
+  guide, "Testing alerts and action sheets". (MOB-610)
 
 ### Changed
 - **Docs: push registration failures.** The Push Notifications and Device

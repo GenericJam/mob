@@ -566,6 +566,13 @@ defmodule Mob.Screen.Server do
     do_handle_info(Mob.VendorUsb.normalize_message(msg), state)
   end
 
+  # An alert or action sheet was answered (MOB-610): the one in front has
+  # closed, so its record goes before the screen sees the answer, and
+  # `Mob.Test.alerts/1` stops listing it.
+  defp do_handle_info({:alert, action} = message, state) when is_atom(action) do
+    forward(message, %{state | socket: Mob.Alert.__answered__(state.socket)})
+  end
+
   # Activated plugins get first crack at every notification. One whose :match
   # matches handles it and the screen never sees it.
   defp do_handle_info({:notification, payload} = message, state) when is_map(payload) do

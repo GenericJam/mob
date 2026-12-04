@@ -75,9 +75,10 @@ defmodule Mob.ScreenCase do
         Erlang-distribution RPC (built by `device_view/1`, gated behind
         `@tag :on_device`).
 
-    `tree/1`, `assigns/1`, `find/3`, `text/1`, `assert_renderable/2` and
-    `navigated_to/1` work against either, so an assertion reads the same whether
-    it ran here in milliseconds or against real hardware.
+    `tree/1`, `assigns/1`, `find/3`, `text/1`, `assert_renderable/2`,
+    `navigated_to/1`, `alerts/1` and `answer_alert/2` work against either, so
+    an assertion reads the same whether it ran here in milliseconds or against
+    real hardware.
     """
     @enforce_keys [:source]
     defstruct [:source, :module, :socket, :node]
@@ -195,9 +196,18 @@ defmodule Mob.ScreenCase do
   Deliver a message to the screen's `handle_info/2` and return the updated
   `View`. This is how taps reach a screen on device (a `Button`'s `on_tap`
   sends a message), so it is the in-BEAM equivalent of a tap. In-BEAM only.
+
+  An `{:alert, action}` closes the alert in front first, as its answer does on
+  device (see `answer_alert/2`).
   """
   @spec render_info(View.t(), term()) :: View.t()
   def render_info(%View{source: :beam, module: module, socket: socket} = view, message) do
+    socket =
+      case message do
+        {:alert, action} when is_atom(action) -> Mob.Alert.__answered__(socket)
+        _other -> socket
+      end
+
     {:noreply, socket} = module.handle_info(message, socket)
     %{view | socket: socket}
   end
@@ -313,6 +323,63 @@ defmodule Mob.ScreenCase do
   @spec assigns(View.t()) :: map()
   def assigns(%View{source: :beam, socket: socket}), do: socket.assigns
   def assigns(%View{source: :device, node: node}), do: Mob.Test.assigns(node)
+
+  @doc """
+  The alerts and action sheets (`Mob.Alert`) the screen has open, the one in
+  front first. Mirrors `Mob.Test.alerts/1` (and uses it on device).
+
+      view = render_info(view, {:tap, :close})
+      assert [%{title: "Discard 2 pages?", buttons: buttons}] = alerts(view)
+      assert Enum.map(buttons, & &1.label) == ["Discard", "Keep scanning"]
+
+  An alert is listed from the `Mob.Alert.alert/2` call until its answer
+  arrives (`answer_alert/2`, or `render_info(view, {:alert, action})`).
+  """
+  @spec alerts(View.t()) :: [Mob.Alert.open()]
+  def alerts(%View{source: :beam, socket: socket}), do: Mob.Alert.__open__(socket)
+  def alerts(%View{source: :device, node: node}), do: Mob.Test.alerts(node)
+
+  @doc """
+  Press the button labelled `label` on the alert or action sheet in front:
+  the screen's `handle_info/2` receives that button's `{:alert, action}` and
+  the alert closes. Returns the updated `View`. Mirrors
+  `Mob.Test.answer_alert/2` (and uses it on device, then waits for the
+  screen with `Mob.Test.settle/2`).
+
+      view = answer_alert(view, "Discard")
+      assert alerts(view) == []
+      assert navigated_to(view) == {:pop}
+
+  Raises `ArgumentError` when no alert is open or the one in front has no
+  such button.
+  """
+  @spec answer_alert(View.t(), String.t()) :: View.t()
+  def answer_alert(%View{source: :beam} = view, label) do
+    case Mob.Alert.__action__(alerts(view), label) do
+      {:ok, action} -> render_info(view, {:alert, action})
+      {:error, reason} -> raise ArgumentError, answer_alert_error(label, reason)
+    end
+  end
+
+  def answer_alert(%View{source: :device, node: node} = view, label) do
+    case Mob.Test.answer_alert(node, label) do
+      :ok ->
+        Mob.Test.settle(node)
+        view
+
+      {:error, reason} ->
+        raise ArgumentError, answer_alert_error(label, reason)
+    end
+  end
+
+  defp answer_alert_error(label, :no_alert),
+    do: "answer_alert(view, #{inspect(label)}): the screen has no alert open"
+
+  defp answer_alert_error(label, {:no_button, _label, labels}),
+    do: "answer_alert(view, #{inspect(label)}): the alert in front has buttons #{inspect(labels)}"
+
+  defp answer_alert_error(label, reason),
+    do: "answer_alert(view, #{inspect(label)}): #{inspect(reason)}"
 
   @doc """
   The screen the last event navigated to, or `nil` if none.

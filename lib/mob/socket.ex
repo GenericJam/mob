@@ -29,7 +29,9 @@ defmodule Mob.Socket do
             optional(:safe_area_confirmed) => boolean(),
             optional(:last_frame) => non_neg_integer(),
             optional(:list_renderers) => map(),
-            optional(:async) => map()
+            optional(:async) => map(),
+            # Mob.Alert's open alerts, the one in front first.
+            optional(:alerts) => [Mob.Alert.open()]
           }
         }
 
