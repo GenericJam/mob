@@ -832,9 +832,10 @@ Insider refuses release builds. The app sets nothing. A device build made with
 `MIX_ENV=test` isn't marked; host test runs (`mix test`) resolve to test
 through Mix. In development Insider uses its rich disclosure profile, which
 returns values as they are: that assumes the app holds no real personal data.
-If it does, add `{:insider, "~> 0.1", only: :dev}` to the app's deps and set
-`config :insider, :live_disclosure, :strict` (without the dependency, Mix
-warns that `:insider` is configured but not available).
+If it does, add `{:insider, "~> 0.1", only: :dev}` to the app's deps and
+`if config_env() == :dev, do: config(:insider, :live_disclosure, :strict)` to
+`config/config.exs`. Keep both dev-only: Mix warns about configuration for an
+application that isn't a dependency in the current environment.
 
 #### When to reach for it
 
