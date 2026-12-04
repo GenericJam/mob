@@ -512,8 +512,15 @@ defmodule Mob.Renderer do
       # Named screen-reader actions (MOB-608): `[{"Move left", {pid, tag}}, …]`.
       # Each is a VoiceOver custom action / TalkBack CustomAccessibilityAction
       # on the node's element; invoking one sends `{:tap, tag}`, as on_tap does.
-      {:accessibility_actions, actions} ->
+      {:accessibility_actions, nil} ->
+        []
+
+      {:accessibility_actions, actions} when type == :box ->
         [{"accessibility_actions", Enum.map(actions, &encode_accessibility_action(&1, nif))}]
+
+      {:accessibility_actions, _actions} ->
+        raise ArgumentError,
+              "accessibility_actions is only supported on :box, got it on #{inspect(type)}"
 
       # ── Gestures (Batch 4) ────────────────────────────────────────────────
       # Each maps to a UIGestureRecognizer (iOS) / GestureDetector (Android).

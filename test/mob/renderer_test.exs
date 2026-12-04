@@ -422,6 +422,31 @@ defmodule Mob.RendererTest do
       end
     end
 
+    test "accessibility_actions: nil renders as no actions" do
+      Renderer.render(
+        %{type: :box, props: %{accessibility_actions: nil}, children: []},
+        :ios,
+        MockNIF
+      )
+
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      refute Map.has_key?(:json.decode(json)["props"], "accessibility_actions")
+    end
+
+    test "accessibility_actions on a non-box node fails the render" do
+      assert_raise ArgumentError, ~r/only supported on :box/, fn ->
+        Renderer.render(
+          %{
+            type: :text,
+            props: %{text: "Hi", accessibility_actions: [{"Move", {self(), :x}}]},
+            children: []
+          },
+          :ios,
+          MockNIF
+        )
+      end
+    end
+
     test "on_double_tap {pid, tag} is replaced by integer handle" do
       pid = self()
       tree = %{type: :button, props: %{on_double_tap: {pid, :zoom}}, children: []}
