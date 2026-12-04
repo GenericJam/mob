@@ -269,7 +269,8 @@ the resolved one; check the result on screen. An unknown value fails the
 render with an `ArgumentError`.
 
 **Native requirements.** iOS reads it in `MobHostingController` (Mob's own
-`ios/` sources, so updating `mob` is enough); keep
+`ios/` sources, compiled into the app: update `mob` and rebuild natively with
+`mix mob.deploy --native`); keep
 `UIViewControllerBasedStatusBarAppearance` unset or `YES` in `Info.plist`.
 Android applies it in the generated `MainActivity.kt` (`applySystemBars`,
 with `SystemBarStyle` from `androidx.activity`) and paints the root colour

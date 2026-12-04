@@ -10,6 +10,8 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+## [0.9.40] - 2026-12-04
+
 ### Added
 - **Named screen-reader actions on a box: `accessibility_actions`.** A list
   of `{label, {pid, tag}}`; each shows in VoiceOver's actions rotor and
@@ -68,6 +70,22 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   guide, "Testing alerts and action sheets".
 
 ### Changed
+- **Upgrading: rebuild natively** (`mix mob.deploy --native`, or a release
+  build). This release changes `mob_nif`'s native functions (alerts and
+  action sheets, system bars, screen-reader actions) and Mob's own iOS
+  sources. A BEAM-only deploy of 0.9.40 onto an app built with an older mob
+  fails to load `mob_nif`, and every screen crashes on launch, on both
+  platforms.
+- **Over-the-air bundles (mob_deliver) and the new features.** A bundle
+  carries only your modules, so it never brings these NIF changes to a
+  device. Publish screens that use `handle_back/1` or `accessibility_actions`
+  with the manifest's `min_app_version` set to a 0.9.40 build: on
+  an older build `handle_back/1` is ignored (back pops without asking) and
+  `accessibility_actions` fails the render.
+- **iPad action sheets without a cancel button.** Tapping outside one now
+  answers `{:alert, :dismiss}`; it used to send nothing. A screen that
+  defines `handle_info/2` without a catch-all crashes on it; match
+  `{:alert, :dismiss}` or keep a catch-all.
 - **Docs: screen orientation.** Device Capabilities shows mob_dev 0.7.37's
   `orientations: :portrait | :landscape | :all` in `mob.exs`, which locks both
   the iPhone and the Android launcher activity.

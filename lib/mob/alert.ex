@@ -217,8 +217,9 @@ defmodule Mob.Alert do
   def __open__(%Mob.Socket{__mob__: mob}), do: Map.get(mob, :alerts, [])
 
   @doc false
-  # Alert `id` completed. `:error` when this screen has no such alert open: it
-  # completed already, so this completion must not reach the screen.
+  # Alert `id` completed. `:error` when this screen doesn't track it as open
+  # (it completed already, or the socket predates tracking); the caller decides
+  # whether the completion still reaches the screen.
   @spec __close__(Mob.Socket.t(), pos_integer()) :: {:ok, Mob.Socket.t()} | :error
   def __close__(socket, id) do
     {closed, open} = Enum.split_with(__open__(socket), &(&1.id == id))
