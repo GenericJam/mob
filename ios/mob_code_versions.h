@@ -36,6 +36,12 @@
 // Clean-up, when 1 was chosen: every N below it, marked or not, and <app>/.
 // A higher N without the marker is kept, since it may be a deploy in
 // progress; it goes once a later deploy completes and boots.
+//
+// A release build (MOB_RELEASE, `mix mob.release`) skips the choice and loads
+// the bundle: it runs only the code it was signed with. Installing it over a
+// dev install keeps the data container, deploys and their mob_beam_flags
+// included, which it booted instead before MOB-581 (GenericJam/mob#231).
+// mob_beam.m then removes them with mob_code_discard_deploys.
 #ifndef MOB_CODE_VERSIONS_H
 #define MOB_CODE_VERSIONS_H
 
@@ -135,11 +141,13 @@ static inline int mob_code_latest_complete(const char *versions_dir, unsigned lo
 }
 
 // The directory to load the app's BEAMs from (see the top of this file), in
-// `out`. `bundle_dir` is the signed bundle's copy, the last resort. For
-// MOB_CODE_FROM_VERSION, *version is the N chosen.
+// `out`. `bundle_dir` is the signed bundle's copy, the last resort and, in a
+// release build, the only one. For MOB_CODE_FROM_VERSION, *version is the N
+// chosen.
 static inline mob_code_source mob_code_choose(const char *docs_dir, const char *app,
                                               const char *bundle_dir, char *out, size_t out_size,
                                               unsigned long long *version) {
+#ifndef MOB_RELEASE
     char dir[PATH_MAX];
     char name[MOB_CODE_VERSION_MAX_DIGITS + 1];
     unsigned long long v;
@@ -150,6 +158,11 @@ static inline mob_code_source mob_code_choose(const char *docs_dir, const char *
     }
     if (mob_code_legacy_dir(docs_dir, app, out, out_size) && mob_code_is_dir(out))
         return MOB_CODE_FROM_LEGACY;
+#else
+    (void)docs_dir;
+    (void)app;
+    (void)version;
+#endif
     snprintf(out, out_size, "%s", bundle_dir);
     return MOB_CODE_FROM_BUNDLE;
 }
@@ -214,6 +227,13 @@ static inline int mob_code_collect_garbage(const char *docs_dir, const char *app
     if (mob_code_legacy_dir(docs_dir, app, path, sizeof(path)) && mob_code_is_dir(path))
         removed += mob_code_remove_tree(path);
     return removed;
+}
+
+// For a release build, which never loads them: deletes every deployed version
+// (markers first, as above) and the legacy <app>/. Unknown entries and the
+// versions directory itself stay, as in clean-up. Returns how many it removed.
+static inline int mob_code_discard_deploys(const char *docs_dir, const char *app) {
+    return mob_code_collect_garbage(docs_dir, app, ULLONG_MAX);
 }
 
 #endif // MOB_CODE_VERSIONS_H
