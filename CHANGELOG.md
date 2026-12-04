@@ -10,6 +10,20 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Added
+- **Per-screen status and navigation bar appearance.** A root node's
+  `system_bars: :light_content | :dark_content | :auto` sets the bars' icons
+  for as long as that screen shows. `:auto` (the default) picks whichever
+  contrasts better with what is behind the bars: a square Column or Row
+  root's opaque `background`, else the theme's `:background`. So a dark app
+  in light mode, or a dark camera screen, gets light icons instead of
+  following the phone's light/dark setting. Every frame's root carries the
+  resolved value, visible to `Mob.Test`. iOS applies it in
+  `MobHostingController`; Android needs mob_new's matching `MainActivity.kt`
+  and `MobBridge.kt` change, which also paints the root's background under
+  the bars as iOS does. See the theming guide, "Status and navigation bars".
+  (MOB-604)
+
 ### Changed
 - **Docs: push registration failures.** The Push Notifications and Device
   Capabilities guides show mob_notify 0.3.0's

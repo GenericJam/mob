@@ -73,6 +73,24 @@ defmodule Mob.Renderer do
       props: %{padding: 12, ios: %{padding: 20}}
       # iOS sees padding: 20; Android sees padding: 12
 
+  ## System bars
+
+  The root node's `:system_bars` prop sets the status bar's content (and, on
+  Android, the navigation bar's) for as long as that screen is shown:
+
+      %{type: :column, props: %{background: 0xFF0E0F12, system_bars: :light_content}, children: [...]}
+
+  * `:light_content` — light icons, for a dark background (a camera screen).
+  * `:dark_content` — dark icons, for a light background.
+  * `:auto` (or no prop) — whichever reads better against the background
+    behind the bars: the root's own opaque `background` when the root is a
+    square `:column` or `:row` (both platforms paint that colour under the
+    status bar), else the active theme's `:background`.
+
+  Every frame carries the resolved value as the root's `"system_bars"` prop,
+  so native never guesses and `Mob.Test` shows what the screen asked for.
+  See the [theming guide](theming.html#status-and-navigation-bars).
+
   ## Injecting a mock NIF
 
       Mob.Renderer.render(tree, :android, MockNIF)
@@ -320,7 +338,10 @@ defmodule Mob.Renderer do
     if scene, do: nif.clear_taps(scene), else: nif.clear_taps()
     nif.set_transition(animation)
 
-    prepared = Mob.RenderStats.time(:prepare_us, fn -> prepare(tree, nif, platform, ctx) end)
+    prepared =
+      Mob.RenderStats.time(:prepare_us, fn ->
+        tree |> prepare(nif, platform, ctx) |> put_system_bars(ctx)
+      end)
 
     # Root-only sidecar. `mob_node_from_dict` and Compose's `toMobNode` both
     # read named keys and ignore the rest, so this is additive on the wire:
@@ -366,6 +387,83 @@ defmodule Mob.Renderer do
   @doc "Return the set of prop keys resolved as colors (theme token or ARGB integer)."
   @spec color_props() :: [atom()]
   def color_props, do: @color_props
+
+  # ── System bars (MOB-604) ──────────────────────────────────────────────────
+
+  # Root types whose `background` both platforms paint under the status bar:
+  # SwiftUI's `.background(Color)` on a square Column or Row reaches into the
+  # safe area (MOB-602), and MainActivity paints the same colour behind the
+  # bars (mob_new's `rootBarBackground`, which must agree with this). A
+  # rounded root is cut to its own frame on both.
+  @bar_backed_roots ["column", "row"]
+
+  # Every frame states the bar appearance it wants, resolved here once, so the
+  # two platforms cannot disagree and an `:auto` root follows the theme rather
+  # than the phone's light/dark setting (which is what left dark icons on a
+  # dark app in light mode).
+  defp put_system_bars(%{"type" => type, "props" => props} = root, ctx) do
+    value =
+      case Map.get(props, "system_bars") do
+        auto when auto in [nil, :auto, "auto"] ->
+          auto_system_bars(type, props, ctx)
+
+        explicit when explicit in [:light_content, :dark_content] ->
+          Atom.to_string(explicit)
+
+        explicit when explicit in ["light_content", "dark_content"] ->
+          explicit
+
+        other ->
+          raise ArgumentError,
+                "system_bars must be :light_content, :dark_content or :auto, got: #{inspect(other)}"
+      end
+
+    %{root | "props" => Map.put(props, "system_bars", value)}
+  end
+
+  defp auto_system_bars(type, props, ctx) do
+    behind_bars =
+      case props do
+        %{"background" => argb}
+        when type in @bar_backed_roots and is_integer(argb) and argb >= 0xFF000000 ->
+          if square?(props), do: argb, else: resolve_color(:background, ctx.colors)
+
+        _ ->
+          resolve_color(:background, ctx.colors)
+      end
+
+    if is_integer(behind_bars) and dark_color?(behind_bars),
+      do: "light_content",
+      else: "dark_content"
+  end
+
+  defp square?(props) do
+    case Map.get(props, "corner_radius") do
+      radius when is_number(radius) -> radius <= 0
+      _ -> true
+    end
+  end
+
+  @doc false
+  # Whether white reads better than black on `argb` (WCAG contrast). The two
+  # contrasts are equal at a relative luminance of about 0.179, well below the
+  # 0.5 a naive midpoint would pick: mid greys take dark icons.
+  @spec dark_color?(non_neg_integer()) :: boolean()
+  def dark_color?(argb) do
+    import Bitwise
+
+    luminance =
+      0.2126 * linear_channel(argb >>> 16 &&& 0xFF) +
+        0.7152 * linear_channel(argb >>> 8 &&& 0xFF) +
+        0.0722 * linear_channel(argb &&& 0xFF)
+
+    (luminance + 0.05) * (luminance + 0.05) < 1.05 * 0.05
+  end
+
+  defp linear_channel(c) do
+    s = c / 255
+    if s <= 0.04045, do: s / 12.92, else: :math.pow((s + 0.055) / 1.055, 2.4)
+  end
 
   # ── Tree preparation ──────────────────────────────────────────────────────
 
