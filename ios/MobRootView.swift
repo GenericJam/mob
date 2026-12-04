@@ -354,7 +354,9 @@ struct MobNodeView: View {
                     alignment: .topLeading
                 )
                 .padding(node.paddingEdgeInsets)
-                .mobBoxBackground(node: node)
+                // `.background(Color)` reaches into the safe area (a root
+                // Column's colour under the status bar); MobCornerClip rounds it.
+                .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                 .modifier(MobCornerClip(radius: clipRadius))
                 .ifLet(node.onTap) { view, tap in
                     view.contentShape(Rectangle()).onTapGesture { tap() }
@@ -418,7 +420,7 @@ struct MobNodeView: View {
                     view.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(node.paddingEdgeInsets)
-                .mobBoxBackground(node: node)
+                .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                 .modifier(MobCornerClip(radius: clipRadius))
                 .ifLet(node.onTap) { view, tap in
                     view.contentShape(Rectangle()).onTapGesture { tap() }

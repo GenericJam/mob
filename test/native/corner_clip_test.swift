@@ -89,6 +89,23 @@ enum CornerClipTest {
     expectTrue("radius 0", overhang(0)(25, 50) == 255, "a child overflowing a square container draws")
     expectTrue("radius 12", overhang(12)(25, 50) == 0, "a child overflowing a rounded container is clipped")
 
+    // A Column's `.background(Color)` reaches into the safe area (a root
+    // Column's colour under the status bar). Radius 0 must leave that reach
+    // alone; a rounded node cuts it to its own frame.
+    func underTopInset(_ radius: CGFloat) -> (Int, Int) -> UInt8 {
+        alpha(
+            Color.clear.frame(width: 200, height: 60)
+                .background(Color.green)
+                .modifier(MobCornerClip(radius: radius))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 30) },
+            width: 200, height: 120
+        )
+    }
+    expectTrue("radius 0", underTopInset(0)(100, 10) == 255, "the background fills the safe area above the node")
+    expectTrue("radius 12", underTopInset(12)(100, 10) == 0, "a rounded node's background stops at its frame")
+    expectTrue("radius 12", underTopInset(12)(100, 60) == 255, "a rounded node's own frame is drawn")
+
     // Changing the radius, including across 0, must not remount the subtree.
     let radius = RadiusSource()
     let host = NSHostingView(rootView: ClippedHost(radius: radius))

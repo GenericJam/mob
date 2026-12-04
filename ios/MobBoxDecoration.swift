@@ -1,9 +1,9 @@
 import SwiftUI
 
-// Backgrounds for Box, Column and Row, in the node's corner shape (the clip on
-// their children is MobCornerClip). Kept out of MobRootView.swift, which sits
-// near swiftlint's file_length error. When the active theme has `glass: true`
-// the BEAM renderer sets `useGlass` on every box that has a `background:` so we
+// Backgrounds for `MobBox` and for a weighted node's frame (MobLayoutWeight),
+// in the node's corner shape. Kept out of MobRootView.swift, which sits near
+// swiftlint's file_length error. When the active theme has `glass: true` the
+// BEAM renderer sets `useGlass` on every box that has a `background:` so we
 // swap the solid fill for a translucent material. Liquid Glass landed on iOS 26;
 // on older systems we fall back to `.ultraThinMaterial` (visually similar, less
 // expensive). Without `useGlass` the original solid behaviour is kept.
