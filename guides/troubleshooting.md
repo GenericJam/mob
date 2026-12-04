@@ -286,8 +286,9 @@ that looks fine, and `Mob.Test.assigns/1` and the logs you read don't say
 why. Record the node while you reproduce it with Insider: start a session,
 mark the moment, act on the device, then read the digest of what came after
 (errors, crash and supervisor reports, restart loops). Run `mix mob.insider`
-for the commands; dev builds on an iOS simulator or an Android emulator or
-phone only (not a physical iPhone). See
+(mob_dev 0.7.37 or later) for the commands. It works on dev builds deployed
+with `mix mob.deploy` to an iOS simulator or an Android emulator or phone,
+not on release builds or a physical iPhone. See
 [Observing a running app with Insider](agentic_coding.md#observing-a-running-app-with-insider).
 
 ## Distribution in production

@@ -815,17 +815,22 @@ in its props. The tag atom in `on_tap: {self(), :my_tag}` is what you pass to
 ### Observing a running app with Insider
 
 [Insider](https://hexdocs.pm/insider) records what a running BEAM node does
-while you act on it: Logger warnings and errors, OTP crash and supervisor
-reports, Telemetry events, process and VM samples. Its CLI, `insider-lab`,
+while you act on it: Logger events (warnings and errors by default), OTP crash
+and supervisor reports, Telemetry events, and VM and process samples (mailbox
+lengths and message shapes, never message values). Its CLI, `insider-lab`,
 talks to a Mob dev app's node over the same Erlang distribution `Mob.Test`
 uses. It works on an iOS simulator and on an Android emulator or phone, whose
 nodes are `...@127.0.0.1` in the Mac's EPMD. A physical iPhone's node is
 named by the phone's IP address, and `insider-lab` refuses non-loopback
 nodes, so it cannot observe a physical iPhone.
 
-**Dev and test only.** Insider denies observation of a node that is not in
-development, test or CI, so release builds (`mix mob.release`) stay closed to
-it. In development it uses its rich disclosure profile, which returns values
+**Dev builds only.** Insider observes a node only when it is in development:
+a dev build deployed with `mix mob.deploy` carries the config line below.
+`mix mob.release` (mob_dev 0.7.37 or later) forces Insider's environment to
+production in the build it makes, so Insider refuses it. A device build made
+with `MIX_ENV=test` isn't configured either; host test runs (`mix test`)
+resolve to test through Mix. In
+development it uses its rich disclosure profile, which returns values
 as they are: that assumes the app holds no real personal data. If it does,
 set `config :insider, :live_disclosure, :strict`.
 
@@ -863,12 +868,14 @@ that is cheaper, exact, and stays as a regression check.
    if config_env() == :dev, do: config(:insider, :environment, :development)
    ```
 
-   mob_dev bakes the dev config into dev builds only, so a release build
-   never gets it.
+   `mix mob.deploy` bakes it into dev builds. `mix mob.release` (mob_dev
+   0.7.37 or later) replaces any `:insider` config with
+   `environment: :production`, so Insider refuses release builds.
 3. Deploy the app (`mix mob.deploy`). On Android (emulator or phone), run
    `mix mob.connect --no-iex` first: the device's node only appears in the
    Mac's EPMD once its tunnels are up.
-4. Run `mix mob.insider`. For each running node of the app it prints the
+4. Run `mix mob.insider` (mob_dev 0.7.37 or later). For each running node of
+   the app it prints the
    `N=(--node ... --cookie-file ...)` line, using the app's private cookie
    file under `~/.mob/dist_cookies/`, and the core commands below.
 

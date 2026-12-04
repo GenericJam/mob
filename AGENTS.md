@@ -238,10 +238,13 @@ When the action ran but state doesn't explain the result (the tap did nothing,
 a screen hangs, something restarts behind a screen that looks fine), record
 the node before guessing: it is the richest signal after `Mob.Test`, and
 richer than screenshots or a log you happened to catch. `mix mob.insider`
-prints the node, cookie file and `insider-lab live` commands for the running
-app (install the CLI with `mix escript.install hex insider_lab`; Android needs
-`mix mob.connect` tunnels first; a physical iPhone's node isn't on loopback,
-which `insider-lab` refuses). Loop: `capabilities --load`, `welcome`,
+(mob_dev 0.7.37 or later) prints the node, cookie file and `insider-lab live`
+commands for the running app (install the CLI with
+`mix escript.install hex insider_lab`; on Android run
+`mix mob.connect --no-iex` first for the tunnels; a physical iPhone's node
+isn't on loopback, which `insider-lab` refuses). Dev builds deployed with
+`mix mob.deploy` only: `mix mob.release` forces Insider's environment to
+production, so Insider refuses release builds. Loop: `capabilities --load`, `welcome`,
 `start --component logger`, `mark`, act, `digest --since-mark --human`,
 `events`, `stop`. For state you can name, write a test instead. Full setup,
 including the dev-only config line older apps need:
