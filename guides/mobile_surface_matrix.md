@@ -107,8 +107,8 @@ and orthogonal — composition over a fat component library.
 | Window size class (compact/regular) | ✅ | ✓ | ✓ | `assigns.size_class` + `handle_info({:mob_size_class_changed, new}, socket)` — iOS trait collection; Android `Configuration` dp with Material breakpoints. See `Mob.SizeClass` |
 | Locale / language | 🟡 | 🟡 | 🟡 | Derivable from system; no first-class API |
 | Time zone | 🟡 | 🟡 | 🟡 | Use Erlang's `:calendar` directly |
-| Network info (cell vs wifi, type) | ❌ | — | — | Plugin candidate (NetInfo equivalent) |
-| Network reachability | ❌ | — | — | Plugin candidate |
+| Network info (cell vs wifi, type) | ✅ | ✓ | ✓ | `Mob.Device.network_state/0`: `transport` (`:wifi`/`:cellular`/`:wired`/`:other`/`:none`), `expensive` (metered), plus Android `validated` / iOS `constrained` (Low Data Mode) |
+| Network reachability | 🟡 | 🟡 | ✓ | `Mob.Device.online?/0` + `{:mob_device, :connectivity_changed, state}` on the `:network` category. `online` means a usable network path, not proven internet; only Android's `validated` confirms reachability (iOS has no probe) |
 | Screen brightness | ❌ | — | — | Plugin candidate |
 | Screen orientation lock | ✅ | ✓ | ✓ | `Mob.Device.lock_orientation/1` + `unlock_orientation/0` (Android `setRequestedOrientation`; iOS supported-orientations + geometry request) |
 | Idle timer / screen wake | ✅ | ✓ | ✓ | `Mob.Device.keep_awake/1` — prevent auto-dim/lock (iOS `isIdleTimerDisabled`; Android `FLAG_KEEP_SCREEN_ON`) |
