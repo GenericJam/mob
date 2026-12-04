@@ -238,12 +238,12 @@ dropped and dots turned into underscores (`MobCharts.Chart` →
         view_module: "MobCharts_Chart",
         # SwiftUI struct the generated mob_register_plugins() instantiates
         # as `MobChartView(props: props)`. Without it the view is not
-        # registered and the host has to register it itself. The generated
-        # registration drops the view's send closure (mob_dev#145), so a
-        # view registered this way can't send events through it; mob_markdown
-        # calls `mob_send_component_event` with `props["component_handle"]`
-        # instead.
-        swift_struct: "MobChartView"
+        # registered and the host has to register it itself.
+        swift_struct: "MobChartView",
+        # The view sends events, so the bootstrap calls
+        # `MobChartView(props: props, send: send)` (below). Leave it out (or
+        # set :props) for a view that only takes props.
+        swift_init: :props_send
       },
 
       android: %{
@@ -278,6 +278,41 @@ pain point.
 requires recompiling the native shell. The dev loop is "edit Elixir
 → rebuild app → reinstall," not "edit Elixir → `mix mob.push`."
 `mix mob.plugins` shows this in its `HOT-PUSH` column.
+
+### Native view events
+
+A native view sends an event to its component's `handle_event/3` through
+the `send` closure `MobNativeViewRegistry` hands each factory. On Android
+the generated `MobPluginBootstrap` passes it to every `factory`
+(`MobChart(props, send)`). On iOS the struct gets it only when the
+component opts in with `ios: %{swift_init: :props_send}` (needs a mob_dev
+newer than 0.7.39); the struct then declares `send` after `props`, so its
+memberwise initializer matches the generated call:
+
+```swift
+struct MobChartView: View {
+    let props: [String: Any]
+    let send: MobNativeSend
+
+    var body: some View {
+        Chart(points: props["data"] as? [Double] ?? []) { index in
+            send("segment_tapped", ["index": index])
+        }
+    }
+}
+```
+
+```elixir
+# MobCharts.Chart (use Mob.Component)
+def handle_event("segment_tapped", %{"index" => i}, socket),
+  do: {:noreply, Mob.Socket.assign(socket, :selected, i)}
+```
+
+Without `swift_init` (or with `swift_init: :props`) the bootstrap calls
+`MobChartView(props: props)`, as before. `mix mob.validate_plugin` warns
+when the struct in `ios.swift_files` and `swift_init` disagree: a struct
+that declares `send` without opting in never gets the closure (or fails
+the host build), and `:props_send` on a struct with no `send` fails it.
 
 ## Tier 3 — multi-screen plugin
 
@@ -807,7 +842,9 @@ Visual sections:
   native backing or `expand:`, not both:
   - `:props` (list of atom keys, optional; documentation only)
   - `:ios` (map: `:view_module` registry key, `:swift_struct` SwiftUI
-    struct the generated bootstrap registers)
+    struct the generated bootstrap registers, `:swift_init` `:props`
+    (default) or `:props_send` to pass the view the send closure, see
+    "Native view events")
   - `:android` (map: `:composable` registry key, `:factory` Kotlin
     function the generated bootstrap registers)
   - `:expand` (`{Module, :function}` — a pure-Elixir composite, see
@@ -861,8 +898,11 @@ declare one in, and adding a manifest moves it into this model):
   `ios.swift_files`
 - `nifs` `:module` is a C token (`[a-z][a-z0-9_]*`) and not the name of
   a core NIF
-- `ui_components.ios.swift_struct` is a Swift identifier and
+- `ui_components.ios.swift_struct` is a Swift identifier,
+  `ui_components.ios.swift_init` is `:props` or `:props_send`, and
   `ui_components.android.factory` a Kotlin identifier or dotted path
+- The struct named by `swift_struct` takes `send` exactly when
+  `swift_init` is `:props_send` (warning, read from `ios.swift_files`)
 - Every `import` in the plugin's Swift files is a framework the host
   always links or one listed in `ios.frameworks`, and every
   `<uses-permission>` in the plugin's XML under `priv/native/android/`
@@ -1038,6 +1078,15 @@ sections, and `mix mob.plugins` prints it:
 | No native sections (BEAM-only, any tier) | Yes | Pure Elixir; `.beam` ships via `mix mob.push` / `mix mob.deploy` |
 | Only native sections (`nifs`, native `ui_components`, `android`, `ios`, `permissions`) | No | Native code requires an APK/IPA rebuild |
 | Native sections plus `screens`, `lifecycle` or `migrations` | Partial | The Elixir half hot-pushes; the native half needs a rebuild |
+
+A NIF's Erlang module (the one whose `on_load` calls `erlang:load_nif/2`)
+is never replaced in a running app: reloading it would run `load_nif`
+again, which fails for a statically linked NIF that's already loaded and
+leaves every NIF function raising `:nif_not_loaded`. When it changed,
+`mix mob.deploy`, `mix mob.push` and `mix mob.watch` (mob_dev newer than
+0.7.39) skip it, name it, and say to restart the app;
+`mix mob.deploy` has already written it to the device, so the restart
+runs it.
 
 ## Why this design
 
