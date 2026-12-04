@@ -10,6 +10,15 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Fixed
+- **`Mob.Device.battery_level/0`, `battery_state/0`, `os_version/0` and
+  `model/0` return real values on Android** (MOB-456). They returned `-1`,
+  `:unknown`, `""` and `"Android"`. Battery now comes from `BatteryManager`
+  (0..100, `:charging | :full | :unplugged`; plugged-in-but-paused counts as
+  `:charging`, as on iOS), the OS version from
+  `Build.VERSION.RELEASE` (`"15"`) and the model from `Build.MODEL`
+  (`"moto g power (2021)"`). Needs a native rebuild (`mix mob.deploy --native`).
+
 ## [0.9.40] - 2026-12-04
 
 ### Added

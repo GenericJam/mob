@@ -43,6 +43,7 @@ const erts = @import("mob_erts.zig");
 const tap_handle_codec = @import("tap_handle_codec.zig");
 const touch_throttle = @import("touch_throttle.zig");
 const stored_queue = @import("mob_stored_queue.zig");
+const battery = @import("mob_battery.zig");
 
 // ── Logging tag for NIFs that log to Android logcat ──────────────────────
 
@@ -4732,11 +4733,88 @@ export fn nif_device_battery_state(
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
-    // TODO(android): query BatteryManager. For now, unknown / -1.
+    var status: i32 = std.math.minInt(i32);
+    var capacity: i32 = std.math.minInt(i32);
+    readBattery(&status, &capacity);
     return erts.makeTuple(env, .{
-        erts.atom(env, "unknown"),
-        erts.enif_make_int(env, -1),
+        erts.enif_make_atom(env, battery.stateAtom(status)),
+        erts.enif_make_int(env, battery.percent(capacity)),
     });
+}
+
+// context.getSystemService("batterymanager").getIntProperty(STATUS / CAPACITY).
+// Leaves the outputs untouched (unknown) when there's no activity or JNI fails.
+fn readBattery(status: *i32, capacity: *i32) void {
+    var attached: c_int = 0;
+    const jenv = get_jenv(&attached) orelse return;
+    defer detachIfAttached(attached);
+    const ctx = applicationContext(jenv) orelse return;
+    defer jni.deleteLocalRef(jenv, ctx);
+
+    const ctx_cls = jni.getObjectClass(jenv, ctx);
+    defer jni.deleteLocalRef(jenv, ctx_cls);
+    const get_service = jni.getMethodID(jenv, ctx_cls, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+    if (get_service == null) return jni.exceptionClear(jenv);
+    const name = jni.newStringUTF(jenv, "batterymanager");
+    if (name == null) return jni.exceptionClear(jenv);
+    defer jni.deleteLocalRef(jenv, name);
+    const bm = callObjWithObj(jenv, ctx, get_service, name);
+    if (bm == null) return jni.exceptionClear(jenv);
+    defer jni.deleteLocalRef(jenv, bm);
+
+    const bm_cls = jni.getObjectClass(jenv, bm);
+    defer jni.deleteLocalRef(jenv, bm_cls);
+    const get_prop = jni.getMethodID(jenv, bm_cls, "getIntProperty", "(I)I");
+    if (get_prop == null) return jni.exceptionClear(jenv);
+    // getIntProperty can rethrow a dead system server. Never make the next JNI
+    // call with an exception pending, and treat a throw as "unknown".
+    status.* = callIntWithInt(jenv, bm, get_prop, battery.property_status);
+    if (takeException(jenv)) status.* = std.math.minInt(i32);
+    capacity.* = callIntWithInt(jenv, bm, get_prop, battery.property_capacity);
+    if (takeException(jenv)) capacity.* = std.math.minInt(i32);
+}
+
+// Clears a pending Java exception; true if there was one.
+fn takeException(env: *jni.JNIEnv) bool {
+    const ExceptionOccurred = fn (*jni.JNIEnv) callconv(.c) jni.JObject;
+    const occurred: *const ExceptionOccurred = @ptrCast(@alignCast(env.*.ExceptionOccurred.?));
+    const exc = occurred(env);
+    if (exc == null) return false;
+    jni.exceptionClear(env);
+    jni.deleteLocalRef(env, exc);
+    return true;
+}
+
+// Build.<field> / Build.VERSION.<field> as a binary; "" when unavailable.
+fn buildStringField(env: ?*erts.ErlNifEnv, class: [*:0]const u8, field: [*:0]const u8) erts.ERL_NIF_TERM {
+    const empty = cstrToBin(env, "", 0);
+    var attached: c_int = 0;
+    const jenv = get_jenv(&attached) orelse return empty;
+    defer detachIfAttached(attached);
+    const cls = jni.findClass(jenv, class);
+    if (cls == null) {
+        jni.exceptionClear(jenv);
+        return empty;
+    }
+    defer jni.deleteLocalRef(jenv, cls);
+    const GetStaticFieldID = fn (*jni.JNIEnv, jni.JClass, [*:0]const u8, [*:0]const u8) callconv(.c) jni.JFieldID;
+    const GetStaticObjectField = fn (*jni.JNIEnv, jni.JClass, jni.JFieldID) callconv(.c) jni.JObject;
+    const get_fid: *const GetStaticFieldID = @ptrCast(@alignCast(jenv.*.GetStaticFieldID.?));
+    const get_obj: *const GetStaticObjectField = @ptrCast(@alignCast(jenv.*.GetStaticObjectField.?));
+    const fid = get_fid(jenv, cls, field, "Ljava/lang/String;");
+    if (fid == null) {
+        jni.exceptionClear(jenv);
+        return empty;
+    }
+    const js = get_obj(jenv, cls, fid);
+    if (js == null) return empty;
+    defer jni.deleteLocalRef(jenv, js);
+    const utf = jni.getStringUTFChars(jenv, js) orelse {
+        jni.exceptionClear(jenv);
+        return empty;
+    };
+    defer jni.releaseStringUTFChars(jenv, js, utf);
+    return cstrToBin(env, utf, std.mem.span(utf).len);
 }
 
 export fn nif_device_thermal_state(
@@ -4796,8 +4874,7 @@ export fn nif_device_os_version(
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
-    // TODO(android): Build.VERSION.RELEASE via JNI.
-    return erts.enif_make_string(env, "", erts.ERL_NIF_LATIN1);
+    return buildStringField(env, "android/os/Build$VERSION", "RELEASE");
 }
 
 export fn nif_device_app_version(
@@ -4867,8 +4944,8 @@ export fn nif_device_model(
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
-    // TODO(android): Build.MODEL via JNI.
-    return erts.enif_make_string(env, "Android", erts.ERL_NIF_LATIN1);
+    // Build.MODEL is the end-user-visible name ("Pixel 8", "moto g power (2021)").
+    return buildStringField(env, "android/os/Build", "MODEL");
 }
 
 export fn nif_device_orientation(
@@ -5207,6 +5284,13 @@ inline fn callIntNoArgs(env: *jni.JNIEnv, obj: jni.JObject, mid: jni.JMethodID) 
 inline fn callLongNoArgs(env: *jni.JNIEnv, obj: jni.JObject, mid: jni.JMethodID) i64 {
     const fptr: *const CallLongMethodNoArgs = @ptrCast(@alignCast(env.*.CallLongMethod.?));
     return fptr(env, obj, mid);
+}
+
+const CallIntMethodOneInt = fn (env: *jni.JNIEnv, obj: jni.JObject, mid: jni.JMethodID, a: jni.JInt) callconv(.c) jni.JInt;
+
+inline fn callIntWithInt(env: *jni.JNIEnv, obj: jni.JObject, mid: jni.JMethodID, a: jni.JInt) jni.JInt {
+    const fptr: *const CallIntMethodOneInt = @ptrCast(@alignCast(env.*.CallIntMethod.?));
+    return fptr(env, obj, mid, a);
 }
 
 inline fn callObjWithObj(env: *jni.JNIEnv, obj: jni.JObject, mid: jni.JMethodID, a: jni.JObject) jni.JObject {
@@ -6004,9 +6088,10 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "webview_go_back", .arity = 0, .fptr = nif_webview_go_back, .flags = 0 },
     .{ .name = "register_component", .arity = 1, .fptr = nif_register_component, .flags = 0 },
     .{ .name = "deregister_component", .arity = 1, .fptr = nif_deregister_component, .flags = 0 },
-    // Mob.Device — lifecycle events + queries (Android stubs except dispatcher set).
+    // Mob.Device — lifecycle events + queries.
     .{ .name = "device_set_dispatcher", .arity = 1, .fptr = nif_device_set_dispatcher, .flags = 0 },
-    .{ .name = "device_battery_state", .arity = 0, .fptr = nif_device_battery_state, .flags = 0 },
+    // Dirty: two BatteryManager.getIntProperty binder round-trips.
+    .{ .name = "device_battery_state", .arity = 0, .fptr = nif_device_battery_state, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
     .{ .name = "device_thermal_state", .arity = 0, .fptr = nif_device_thermal_state, .flags = 0 },
     .{ .name = "device_network_state", .arity = 0, .fptr = nif_device_network_state, .flags = 0 },
     .{ .name = "device_low_power_mode", .arity = 0, .fptr = nif_device_low_power_mode, .flags = 0 },

@@ -231,7 +231,10 @@ defmodule Mob.Device do
   @spec foreground?() :: boolean()
   def foreground?, do: :mob_nif.device_foreground() == true
 
-  @doc "OS version string (e.g. \"17.4\")."
+  @doc """
+  OS version string: `UIDevice.systemVersion` on iOS (`"17.4"`),
+  `Build.VERSION.RELEASE` on Android (`"15"`).
+  """
   @spec os_version() :: String.t()
   def os_version, do: to_string(:mob_nif.device_os_version())
 
@@ -249,7 +252,10 @@ defmodule Mob.Device do
   @spec app_version() :: String.t() | nil
   def app_version, do: :mob_nif.device_app_version()
 
-  @doc "Device model (e.g. \"iPhone\", \"Pixel 8\")."
+  @doc """
+  Device model: `UIDevice.model` on iOS (`"iPhone"`), `Build.MODEL` on
+  Android (`"Pixel 8"`, `"moto g power (2021)"`).
+  """
   @spec model() :: String.t()
   def model, do: to_string(:mob_nif.device_model())
 
