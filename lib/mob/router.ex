@@ -517,10 +517,11 @@ defmodule Mob.Router do
   # it (that screen stopped), so it belongs to the screen on top. Held until
   # that screen acknowledges it: the screen on top may be the very one that
   # stopped, its EXIT still queued behind this, or a replacement that dies
-  # before reading it. Each EXIT sends what its screen hadn't acknowledged to
-  # the screen on top after it. The screen acknowledges before anything else
-  # it sends here, and its EXIT comes after that, so an answer it took is never
-  # sent on to another screen.
+  # before reading it. Each EXIT, and each screen stop_screen/2 stops, sends
+  # what that screen hadn't acknowledged to the screen on top after it. The
+  # screen acknowledges before anything else it sends here, and its EXIT or
+  # DOWN comes after that, so an answer it took is never sent on to another
+  # screen.
   def handle_info({:mob_alert_fallback, id, action}, state) do
     fallback = {id, action, nil}
     state = Map.update(state, :alert_fallbacks, [fallback], &(&1 ++ [fallback]))
@@ -529,6 +530,13 @@ defmodule Mob.Router do
 
   def handle_info({:mob_alert_fallback_ack, id}, state) do
     {:noreply, Map.update(state, :alert_fallbacks, [], &List.keydelete(&1, id, 0))}
+  end
+
+  # A screen stop_screen/2 stopped, which sends no EXIT (it was unlinked),
+  # still held fallbacks. Queued behind any acknowledgement it sent (see
+  # stop_screen/2), so only the ones it never took go to the screen on top.
+  def handle_info({:__mob_alert_fallbacks_of__, pid}, state) do
+    {:noreply, state |> readdress_alert_fallbacks(pid) |> deliver_alert_fallbacks()}
   end
 
   # Every notification native hands over, as Mob.Notification's JSON envelope.
@@ -1073,6 +1081,14 @@ defmodule Mob.Router do
     }
 
     stop_process(pid)
+
+    # MOB-610. Any fallback sent to it and not yet acknowledged goes to the
+    # screen on top once this navigation is done. stop_process/1 returns after
+    # the screen's DOWN, so an acknowledgement it sent is already queued here,
+    # ahead of this message, and drops its fallback first.
+    if Enum.any?(Map.get(state, :alert_fallbacks, []), &match?({_id, _action, ^pid}, &1)),
+      do: send(self(), {:__mob_alert_fallbacks_of__, pid})
+
     state
   end
 
@@ -1088,7 +1104,10 @@ defmodule Mob.Router do
     stop_screen(entry, state)
   end
 
+  # Returns once `pid` is gone.
   defp stop_process(pid) do
+    ref = Process.monitor(pid)
+
     if Process.alive?(pid) do
       # Unlink first. We are discarding this screen deliberately, so its
       # :shutdown exit must not travel back up the link — during the owner's own
@@ -1108,7 +1127,9 @@ defmodule Mob.Router do
       end
     end
 
-    :ok
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+    end
   end
 
   # ── Navigation ────────────────────────────────────────────────────────────

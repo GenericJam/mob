@@ -124,6 +124,23 @@ defmodule Mob.TestAlertsTest do
     def terminate(_reason, _socket), do: raise("hostile terminate")
   end
 
+  defmodule PersistedScreen do
+    use Mob.Screen, persist: true
+
+    def mount(_params, _session, socket), do: {:ok, socket}
+
+    def render(_assigns), do: %{type: :column, props: %{}, children: []}
+
+    def handle_info({:tap, :close}, socket) do
+      opts = [title: "Discard?", buttons: [[label: "Discard", action: :discard]]]
+      {:noreply, Mob.Alert.__alert__(socket, opts, Mob.TestAlertsTest.FakeNative)}
+    end
+  end
+
+  defmodule UnreachableRepo do
+    def query!(_sql, _params), do: raise("database unreachable")
+  end
+
   defmodule DemoApp do
     @behaviour Mob.App
     import Mob.App
@@ -384,17 +401,53 @@ defmodule Mob.TestAlertsTest do
       refute_received {:screen_got, _, _}
     end
 
-    test "is taken once by a screen it reaches twice", %{router: router} do
-      screen = Mob.Screen.get_screen_pid(router)
-      send(screen, {:mob_alert_fallback, 7, :discard, self()})
-      send(screen, {:mob_alert_fallback, 7, :discard, self()})
-      :sys.get_state(screen)
+    test "sent to a screen popped before reading it, goes to the screen on top, once",
+         %{router: router} do
+      tap_tag(router, :review)
+      review = Mob.Screen.get_screen_pid(router)
 
-      assert_received {:mob_alert_fallback_ack, 7}
-      assert_received {:mob_alert_fallback_ack, 7}
-      assert_received {:screen_got, ScanScreen, {:alert, :discard}}
+      # Popped while it holds the answer unread. The router unlinked it to
+      # stop it, so no EXIT tells it the answer went nowhere.
+      :sys.suspend(review)
+      send(router, {:mob_alert_fallback, 7, :discard})
+      :ok = GenServer.call(router, {:navigate, {:pop}})
+      refute Process.alive?(review)
+
+      assert_receive {:screen_got, ScanScreen, {:alert, :discard}}
+      settle(router)
+      assert :sys.get_state(router).alert_fallbacks == []
       refute_received {:screen_got, _, _}
     end
+  end
+
+  test "a screen's alert closes even when its state dump raises" do
+    previous_repo = Application.fetch_env(:mob, :repo)
+
+    {:ok, screen} =
+      Mob.Screen.Server.start_link(
+        module: PersistedScreen,
+        owner: self(),
+        nif: FakeNative,
+        restore_persisted_state: false
+      )
+
+    Process.unlink(screen)
+    send(screen, {:tap, :close})
+    :sys.get_state(screen)
+    assert [_open] = FakeNative.open_ids()
+
+    Application.put_env(:mob, :repo, UnreachableRepo)
+
+    try do
+      capture_log(fn -> catch_exit(GenServer.stop(screen)) end)
+    after
+      case previous_repo do
+        {:ok, repo} -> Application.put_env(:mob, :repo, repo)
+        :error -> Application.delete_env(:mob, :repo)
+      end
+    end
+
+    assert FakeNative.open_ids() == []
   end
 
   test "an alert that couldn't be shown closes without an answer", %{router: router} do
