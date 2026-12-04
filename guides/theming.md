@@ -242,7 +242,7 @@ carries a `system_bars` prop:
 | `:auto`, or no prop | whichever contrasts better with the colour behind the bars | most screens |
 
 With `:auto`, the colour behind the bars is the root's own opaque
-`background` when the root is a square Scroll, Column or Row, and the theme's
+`background` when the root is a Scroll, or a square Column or Row, and the theme's
 `:background` otherwise. So a dark app in light mode gets light icons, and a
 camera screen whose root Column is `background: 0xFF0E0F12` gets them
 without saying so. Say it anyway when the screen's look depends on it:
@@ -257,7 +257,7 @@ def render(assigns) do
 end
 ```
 
-Both platforms paint a square Scroll, Column or Row root's `background` under
+Both platforms paint a Scroll, or a square Column or Row, root's `background` under
 the bars (iOS behind the status bar, Android behind the status and navigation
 bars), so that screen's bars are dark too. Any other root (a Box, a rounded
 Column) leaves the theme's `:background` there.
