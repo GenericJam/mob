@@ -273,7 +273,7 @@ A single-child container. Use it to add background, padding, or corner radius to
 | `background` | color | Background color |
 | `corner_radius` | number / token | Corner radius |
 | `fill_width` | boolean | Stretch to fill available width (default `true`; `false` hugs the content) |
-| `accessibility_label` | string | Makes the box one screen-reader element with this name (its children are read as part of it) |
+| `accessibility_label` | string | Makes the box one screen-reader element with this name |
 | `accessibility_role` | `"button"` | Announce the box as a button |
 | `accessibility_actions` | `[{label, {pid, tag}}]` | Named actions a screen-reader user can pick from the element's actions menu (VoiceOver's actions rotor, TalkBack's actions). Choosing one delivers `{:tap, tag}`, as `on_tap` does. Makes the box one screen-reader element; without an `accessibility_label` its children's text is read as its name. Box only. |
 
