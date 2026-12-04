@@ -95,15 +95,26 @@ import QuartzCore
     /// changes independently.
     public var replacesStack: Bool = false
 
+    /// The shown screen's status bar content, from the root's `system_bars`
+    /// prop (MOB-604): "light_content" or "dark_content", resolved by
+    /// `Mob.Renderer` on every frame. `MobHostingController` maps it to
+    /// `preferredStatusBarStyle`. Nil until a frame carries it (an older BEAM
+    /// renderer), which keeps UIKit's default.
+    @Published public var systemBars: String?
+
     /// `current`, when given, is asked on the main thread right before the
     /// tree is applied; `false` drops it. set_root passes whether the tree's
     /// tap set still belongs to the window it was built for (MOB-245).
     @objc public func setRoot(
-        _ node: MobNode?, transition: String, replacesStack: Bool, current: (() -> Bool)?
+        _ node: MobNode?, transition: String, replacesStack: Bool, systemBars: String?,
+        current: (() -> Bool)?
     ) {
         DispatchQueue.main.async {
             if let current, !current() { return }
             self.replacesStack = replacesStack
+            if let systemBars, systemBars != self.systemBars {
+                self.systemBars = systemBars
+            }
             let measuring = mob_native_stats_enabled() != 0
             let start = measuring ? CACurrentMediaTime() : 0
 
@@ -209,6 +220,35 @@ public class MobHostingController: UIHostingController<MobRootView> {
             target: self, action: #selector(handleEdgePan(_:)))
         edgePan.edges = .left
         view.addGestureRecognizer(edgePan)
+        mobObserveSystemBars()
+    }
+
+    // The status bar follows the shown screen's `system_bars` (MOB-604).
+    // UIKit asks the window's root controller, which is this one; SwiftUI's
+    // `preferredColorScheme` would recolour the whole window instead.
+    private var mobStatusBarStyle: UIStatusBarStyle = .default
+    private var mobSystemBarsObserver: AnyCancellable?
+
+    override public var preferredStatusBarStyle: UIStatusBarStyle { mobStatusBarStyle }
+
+    /// Follow the current model's `systemBars`. Re-run when the controller
+    /// switches to its scene's model. `@Published` emits before the property
+    /// is written, so the style is taken from the emitted value.
+    private func mobObserveSystemBars() {
+        mobSystemBarsObserver = rootView.model.$systemBars
+            .removeDuplicates()
+            .sink { [weak self] value in
+                guard let self else { return }
+                let style: UIStatusBarStyle =
+                    switch value {
+                    case "light_content": .lightContent
+                    case "dark_content": .darkContent
+                    default: .default
+                    }
+                guard style != self.mobStatusBarStyle else { return }
+                self.mobStatusBarStyle = style
+                self.setNeedsStatusBarAppearanceUpdate()
+            }
     }
 
     // `view.window` is guaranteed here (unlike viewWillAppear), and it runs
@@ -236,6 +276,7 @@ public class MobHostingController: UIHostingController<MobRootView> {
             model !== rootView.model
         else { return }
         rootView = MobRootView(model: model)
+        mobObserveSystemBars()
         mobPublishSafeArea()
     }
 
