@@ -24,58 +24,86 @@ defmodule Mob.TestAlertsTest do
        )}
     end
 
+    def handle_info({:tap, :review}, socket) do
+      {:noreply,
+       Mob.Socket.push_screen(socket, Mob.TestAlertsTest.ReviewScreen, %{
+         test: socket.assigns.test
+       })}
+    end
+
     def handle_info({:alert, _answer} = message, socket) do
-      send(socket.assigns.test, {:screen_got, message})
+      send(socket.assigns.test, {:screen_got, __MODULE__, message})
       {:noreply, socket}
     end
 
     def handle_info(_message, socket), do: {:noreply, socket}
   end
 
-  # The native layer's alert_dismiss, reporting which window it was asked for.
-  defmodule DismissNif do
-    def alert_dismiss do
-      send(:persistent_term.get(__MODULE__), {:dismissed, :default_window})
-      :ok
+  defmodule ReviewScreen do
+    use Mob.Screen
+
+    def mount(%{test: test}, _session, socket), do: {:ok, Mob.Socket.assign(socket, :test, test)}
+
+    def render(_assigns), do: %{type: :column, props: %{}, children: []}
+
+    def handle_info({:alert, _answer} = message, socket) do
+      send(socket.assigns.test, {:screen_got, __MODULE__, message})
+      {:noreply, socket}
     end
 
-    def alert_dismiss(scene) do
-      send(:persistent_term.get(__MODULE__), {:dismissed, scene})
-      :ok
-    end
+    def handle_info(_message, socket), do: {:noreply, socket}
   end
 
-  # An Android app whose MobBridge.kt predates alert_dismiss.
-  defmodule OldBridgeNif do
-    def alert_dismiss, do: {:error, :not_loaded}
+  defmodule DemoApp do
+    @behaviour Mob.App
+    import Mob.App
+    def navigation(_), do: stack(:scan, root: Mob.TestAlertsTest.ScanScreen)
+  end
+
+  # The native layer as alert_answer drives it: pressing button `index`
+  # completes the alert through the router, as a tap does.
+  defmodule PressNif do
+    def alert_answer(id, index) do
+      action = Enum.at([:discard, :dismiss], index)
+      send(:persistent_term.get(__MODULE__), {:mob_alert, id, action})
+      :ok
+    end
   end
 
   setup do
-    :persistent_term.put(DismissNif, self())
-    on_exit(fn -> :persistent_term.erase(DismissNif) end)
-    :ok
-  end
-
-  defp start_router do
+    ProcessHelpers.stop_if_running(Mob.Nav.Registry)
+    {:ok, registry} = Mob.Nav.Registry.start_link(DemoApp)
     ProcessHelpers.stop_if_running(:mob_screen)
     {:ok, router} = Mob.Router.start_link(ScanScreen, %{test: self()}, name: :mob_screen)
-    on_exit(fn -> ProcessHelpers.stop_pid(router) end)
-    router
+    :persistent_term.put(PressNif, router)
+
+    on_exit(fn ->
+      :persistent_term.erase(PressNif)
+      ProcessHelpers.stop_pid(router)
+      ProcessHelpers.stop_pid(registry)
+    end)
+
+    {:ok, router: router}
   end
 
-  defp show_alert(router) do
-    :ok = Mob.Test.tap(node(), :close)
+  defp settle(router) do
     :sys.get_state(router)
     :sys.get_state(Mob.Screen.get_screen_pid(router))
   end
 
-  test "alerts/1 lists the alert the current screen showed, over RPC" do
-    router = start_router()
+  defp show_alert(router) do
+    :ok = Mob.Test.tap(node(), :close)
+    settle(router)
+    [%{id: id}] = Mob.Test.alerts(node())
+    id
+  end
+
+  test "alerts/1 lists the alert the screen showed, over RPC", %{router: router} do
     assert Mob.Test.alerts(node()) == []
 
     show_alert(router)
 
-    assert [%{kind: :alert, title: "Discard 2 pages?", buttons: buttons}] =
+    assert [%{kind: :alert, screen: ScanScreen, title: "Discard 2 pages?", buttons: buttons}] =
              Mob.Test.alerts(node())
 
     assert Enum.map(buttons, &{&1.label, &1.action}) == [
@@ -84,53 +112,74 @@ defmodule Mob.TestAlertsTest do
            ]
   end
 
-  test "answering closes the native alert, then delivers the button's action" do
-    router = start_router()
+  test "answering returns once the screen has the pressed button's action", %{router: router} do
     show_alert(router)
 
-    assert :ok = Mob.Alert.__answer__(router, "Discard", DismissNif)
+    assert :ok = Mob.Alert.__answer__(router, "Discard", PressNif)
 
-    assert_receive {:dismissed, :default_window}
-    assert_receive {:screen_got, {:alert, :discard}}
+    assert_received {:screen_got, ScanScreen, {:alert, :discard}}
     assert Mob.Test.alerts(node()) == []
   end
 
-  test "a screen in another window has its own window's alert closed" do
-    {:ok, screen} =
-      Mob.Screen.Server.start_link(
-        module: ScanScreen,
-        params: %{test: self()},
-        owner: self(),
-        scene: "B"
-      )
+  test "an alert is answered once when a tap and an answer race", %{router: router} do
+    id = show_alert(router)
 
-    on_exit(fn -> ProcessHelpers.stop_pid(screen) end)
-    send(screen, {:tap, :close})
+    # The user's tap completes the alert while answer_alert presses a button.
+    send(router, {:mob_alert, id, :dismiss})
+    assert Mob.Alert.__answer__(router, "Discard", PressNif) in [:ok, {:error, :no_alert}]
+    settle(router)
 
-    assert :ok = Mob.Alert.__answer__(screen, "Keep scanning", DismissNif)
-
-    assert_receive {:dismissed, "B"}
-    assert_receive {:screen_got, {:alert, :dismiss}}
+    assert_received {:screen_got, ScanScreen, {:alert, _first}}
+    refute_received {:screen_got, _screen, _second}
   end
 
-  test "an app that can't close the native alert gets no answer delivered" do
-    router = start_router()
+  test "two answers to one alert deliver one answer", %{router: router} do
     show_alert(router)
 
-    assert {:error, :not_loaded} = Mob.Alert.__answer__(router, "Discard", OldBridgeNif)
+    results =
+      [
+        fn -> Mob.Alert.__answer__(router, "Discard", PressNif) end,
+        fn -> Mob.Alert.__answer__(router, "Keep scanning", PressNif) end
+      ]
+      |> Enum.map(&Task.async/1)
+      |> Task.await_many()
 
-    # Off a device there is no native layer at all: the same answer, over RPC.
-    capture_log(fn ->
-      assert {:error, :not_loaded} = Mob.Test.answer_alert(node(), "Discard")
-    end)
+    assert :ok in results
+    settle(router)
 
-    refute_received {:screen_got, _}
-    assert [%{title: "Discard 2 pages?"}] = Mob.Test.alerts(node())
+    assert_received {:screen_got, ScanScreen, {:alert, _first}}
+    refute_received {:screen_got, _screen, _second}
   end
 
-  test "answer_alert/2 reports a wrong label or a missing alert without touching native" do
-    router = start_router()
+  test "an alert shown before a push is still listed, and its answer reaches the screen that showed it",
+       %{router: router} do
+    id = show_alert(router)
+    :ok = Mob.Test.tap(node(), :review)
+    settle(router)
+    assert Mob.Test.screen(node()) == ReviewScreen
 
+    assert [%{id: ^id, screen: ScanScreen}] = Mob.Test.alerts(node())
+
+    assert :ok = Mob.Alert.__answer__(router, "Discard", PressNif)
+
+    assert_received {:screen_got, ScanScreen, {:alert, :discard}}
+    refute_received {:screen_got, ReviewScreen, _}
+    assert Mob.Test.alerts(node()) == []
+  end
+
+  test "a completion for an alert no screen holds reaches no screen", %{router: router} do
+    id = show_alert(router)
+    :ok = Mob.Test.tap(node(), :review)
+    settle(router)
+
+    send(router, {:mob_alert, id + 1, :discard})
+    settle(router)
+
+    refute_received {:screen_got, _, _}
+    assert [%{id: ^id}] = Mob.Test.alerts(node())
+  end
+
+  test "answer_alert/2 reports what it couldn't answer", %{router: router} do
     assert {:error, :no_alert} = Mob.Test.answer_alert(node(), "Discard")
 
     show_alert(router)
@@ -138,7 +187,12 @@ defmodule Mob.TestAlertsTest do
     assert {:error, {:no_button, "Keep", ["Discard", "Keep scanning"]}} =
              Mob.Test.answer_alert(node(), "Keep")
 
-    refute_received {:dismissed, _}
-    refute_received {:screen_got, _}
+    # Off a device there is no native layer to press the button.
+    capture_log(fn ->
+      assert {:error, :not_loaded} = Mob.Test.answer_alert(node(), "Discard")
+    end)
+
+    refute_received {:screen_got, _, _}
+    assert [%{title: "Discard 2 pages?"}] = Mob.Test.alerts(node())
   end
 end

@@ -44,7 +44,7 @@ defmodule Mob.NifSchedulingCompletenessTest do
   # and audio_stop_playback both contain dispatch_sync, nested inside a
   # dispatch_async, so the scheduler thread never waits.
   @returns_promptly ~w(
-    action_sheet_show alert_dismiss alert_show audio_input_level audio_output_status
+    action_sheet_open alert_answer alert_dismiss alert_open audio_input_level audio_output_status
     audio_play audio_play_at audio_set_volume audio_start_input_metering
     audio_start_recording audio_stop_input_metering audio_stop_playback
     audio_stop_recording capabilities clear_taps clipboard_put

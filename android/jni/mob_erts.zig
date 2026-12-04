@@ -198,6 +198,17 @@ pub inline fn enif_make_uint64(env: ?*ErlNifEnv, i: u64) ERL_NIF_TERM {
     return enif_make_uint64_fn(env, i);
 }
 
+// The getter has the same alias (`enif_get_int64` is `enif_get_long` where
+// `long` is 8 bytes). Used for Mob.Alert's alert ids (MOB-610).
+const enif_get_int64_fn = @extern(
+    *const fn (?*ErlNifEnv, ERL_NIF_TERM, *i64) callconv(.c) c_int,
+    .{ .name = if (@sizeOf(c_long) == 8) "enif_get_long" else "enif_get_int64" },
+);
+
+pub inline fn enif_get_int64(env: ?*ErlNifEnv, term: ERL_NIF_TERM, ip: *i64) c_int {
+    return enif_get_int64_fn(env, term, ip);
+}
+
 // Term-env hop (iter 3c). enif_send delivers a message to a pid; the
 // `msg_env` must be a "process-independent" env allocated via
 // enif_alloc_env / freed via enif_free_env after the send returns.

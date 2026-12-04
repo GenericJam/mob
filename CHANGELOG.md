@@ -39,17 +39,25 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   `Mob.ScreenCase.render_back/1` tests it in the BEAM; `Mob.Test.back/2` on a
   device.
 - **Tests can see and answer alerts.** `Mob.Test.alerts/1` lists the alerts
-  and action sheets the current screen showed through `Mob.Alert` (title,
-  message, buttons), the one in front first, and `Mob.Test.answer_alert/2`
-  presses a button by its label: the native dialog closes and the screen
-  receives that button's `{:alert, action}`. `Mob.ScreenCase` gets the same
-  `alerts/1` and `answer_alert/2` for host tests, where `Mob.Alert` now skips
-  the native dialog instead of crashing (as does `toast/3`). The record lives
-  on the socket `Mob.Alert` returns, so return it from your callback. Android
-  needs mob_new's matching `MobBridge.kt` change (`alert_dismiss`); without
-  it `answer_alert/2` returns `{:error, :not_loaded}` and
-  `Mob.Test.capabilities/1` reports `alert_dismiss: false`. See the testing
-  guide, "Testing alerts and action sheets". (MOB-610)
+  and action sheets open in the window (title, message, buttons, and the
+  screen that showed each), the one in front first, and
+  `Mob.Test.answer_alert/2` presses a button by its label: the native layer
+  presses it through the same path a tap takes, the dialog closes, and the
+  screen that showed it receives that button's `{:alert, action}`. An alert
+  is answered once, whether a tap and an answer race or two answers do.
+  `Mob.ScreenCase` gets the same `alerts/1` and `answer_alert/2` for host
+  tests, where `Mob.Alert` now skips the native dialog instead of crashing
+  (as does `toast/3`). The record lives on the socket `Mob.Alert` returns, so
+  return it from your callback. (MOB-610)
+
+  Two behaviour changes come with it. An alert's answer now goes to the
+  screen that showed it, not to whichever screen is current when it is
+  answered. And an alert closes, unanswered, when that screen stops (it is
+  popped, say). Android needs mob_new's matching `MobBridge.kt` and
+  `beam_jni.c` change, so release this together with it. An app without it
+  shows alerts as before, but tests can't see or answer them, and
+  `Mob.Test.capabilities/1` reports `alert_answer: false`. See the testing
+  guide, "Testing alerts and action sheets".
 
 ### Changed
 - **Docs: push registration failures.** The Push Notifications and Device

@@ -566,11 +566,15 @@ defmodule Mob.Screen.Server do
     do_handle_info(Mob.VendorUsb.normalize_message(msg), state)
   end
 
-  # An alert or action sheet was answered (MOB-610): the one in front has
-  # closed, so its record goes before the screen sees the answer, and
-  # `Mob.Test.alerts/1` stops listing it.
-  defp do_handle_info({:alert, action} = message, state) when is_atom(action) do
-    forward(message, %{state | socket: Mob.Alert.__answered__(state.socket)})
+  # An alert or action sheet completed (MOB-610). The router sends it to every
+  # screen in the window; the one that showed alert `id` drops its record and
+  # gets the answer as `{:alert, action}`. Every other screen, and a second
+  # completion of the same alert, is ignored: one alert, one answer.
+  defp do_handle_info({:mob_alert, id, action}, state) when is_integer(id) and is_atom(action) do
+    case Mob.Alert.__close__(state.socket, id) do
+      {:ok, socket} -> forward({:alert, action}, %{state | socket: socket})
+      :error -> {:noreply, state}
+    end
   end
 
   # Activated plugins get first crack at every notification. One whose :match
@@ -616,6 +620,10 @@ defmodule Mob.Screen.Server do
     end
 
     result = state.module.terminate(reason, state.socket)
+
+    # MOB-610. Nothing would receive the answer to an alert this screen showed
+    # once it has stopped, so it closes with the screen.
+    Mob.Alert.__close_all__(state.socket)
 
     # MOB-156. A screen stopping is when a leaked component becomes visible —
     # its owner is gone and nothing else is going to notice. Run after the

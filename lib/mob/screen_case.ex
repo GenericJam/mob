@@ -196,18 +196,9 @@ defmodule Mob.ScreenCase do
   Deliver a message to the screen's `handle_info/2` and return the updated
   `View`. This is how taps reach a screen on device (a `Button`'s `on_tap`
   sends a message), so it is the in-BEAM equivalent of a tap. In-BEAM only.
-
-  An `{:alert, action}` closes the alert in front first, as its answer does on
-  device (see `answer_alert/2`).
   """
   @spec render_info(View.t(), term()) :: View.t()
   def render_info(%View{source: :beam, module: module, socket: socket} = view, message) do
-    socket =
-      case message do
-        {:alert, action} when is_atom(action) -> Mob.Alert.__answered__(socket)
-        _other -> socket
-      end
-
     {:noreply, socket} = module.handle_info(message, socket)
     %{view | socket: socket}
   end
@@ -332,8 +323,9 @@ defmodule Mob.ScreenCase do
       assert [%{title: "Discard 2 pages?", buttons: buttons}] = alerts(view)
       assert Enum.map(buttons, & &1.label) == ["Discard", "Keep scanning"]
 
-  An alert is listed from the `Mob.Alert.alert/2` call until its answer
-  arrives (`answer_alert/2`, or `render_info(view, {:alert, action})`).
+  An alert is listed from the `Mob.Alert.alert/2` call until it is answered
+  with `answer_alert/2`. On a device this lists the whole window's alerts,
+  like `Mob.Test.alerts/1`.
   """
   @spec alerts(View.t()) :: [Mob.Alert.open()]
   def alerts(%View{source: :beam, socket: socket}), do: Mob.Alert.__open__(socket)
@@ -341,10 +333,10 @@ defmodule Mob.ScreenCase do
 
   @doc """
   Press the button labelled `label` on the alert or action sheet in front:
-  the screen's `handle_info/2` receives that button's `{:alert, action}` and
-  the alert closes. Returns the updated `View`. Mirrors
-  `Mob.Test.answer_alert/2` (and uses it on device, then waits for the
-  screen with `Mob.Test.settle/2`).
+  the alert closes and the screen's `handle_info/2` receives that button's
+  `{:alert, action}`. Returns the updated `View`. Mirrors
+  `Mob.Test.answer_alert/2` (and uses it on device, which returns once the
+  screen has the answer).
 
       view = answer_alert(view, "Discard")
       assert alerts(view) == []
@@ -354,9 +346,11 @@ defmodule Mob.ScreenCase do
   such button.
   """
   @spec answer_alert(View.t(), String.t()) :: View.t()
-  def answer_alert(%View{source: :beam} = view, label) do
-    case Mob.Alert.__action__(alerts(view), label) do
-      {:ok, action} -> render_info(view, {:alert, action})
+  def answer_alert(%View{source: :beam, socket: socket} = view, label) do
+    with {:ok, %{id: id}, _index, action} <- Mob.Alert.__button__(alerts(view), label),
+         {:ok, socket} <- Mob.Alert.__close__(socket, id) do
+      render_info(%{view | socket: socket}, {:alert, action})
+    else
       {:error, reason} -> raise ArgumentError, answer_alert_error(label, reason)
     end
   end

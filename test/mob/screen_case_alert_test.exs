@@ -41,17 +41,19 @@ defmodule Mob.ScreenCaseAlertTest do
   test "an alert the screen shows is listed with its buttons, with no device" do
     view = ScanScreen |> mount_screen() |> render_info({:tap, :close})
 
-    assert alerts(view) == [
-             %{
-               kind: :alert,
-               title: "Discard 2 pages?",
-               message: "They haven't been saved.",
-               buttons: [
-                 %{label: "Discard", style: :destructive, action: :discard},
-                 %{label: "Keep scanning", style: :cancel, action: :dismiss}
-               ]
-             }
-           ]
+    assert [%{id: id} = alert] = alerts(view)
+    assert is_integer(id)
+
+    assert Map.delete(alert, :id) == %{
+             screen: ScanScreen,
+             kind: :alert,
+             title: "Discard 2 pages?",
+             message: "They haven't been saved.",
+             buttons: [
+               %{label: "Discard", style: :destructive, action: :discard},
+               %{label: "Keep scanning", style: :cancel, action: :dismiss}
+             ]
+           }
   end
 
   test "an action sheet reports the atom native delivers for a string action" do
@@ -87,16 +89,6 @@ defmodule Mob.ScreenCaseAlertTest do
 
     view = answer_alert(view, "Discard")
     assert assigns(view).answers == [:dismiss, :discard]
-    assert alerts(view) == []
-  end
-
-  test "an answer delivered by hand closes the alert too" do
-    view =
-      ScanScreen
-      |> mount_screen()
-      |> render_info({:tap, :close})
-      |> render_info({:alert, :discard})
-
     assert alerts(view) == []
   end
 

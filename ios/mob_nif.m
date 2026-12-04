@@ -9281,8 +9281,8 @@ static ERL_NIF_TERM nif_capabilities(ErlNifEnv *env, int argc, const ERL_NIF_TER
         // Frame timing is part of the harness, so it lives or dies with it —
         // compiled out of release builds along with everything else here.
         {"native_stats", harness},
-        // Not part of the harness: alert_dismiss ships in every build.
-        {"alert_dismiss", 1},
+        // Not part of the harness: alert_answer ships in every build.
+        {"alert_answer", 1},
     };
 
     for (size_t i = 0; i < sizeof(caps) / sizeof(caps[0]); i++) {
@@ -9551,18 +9551,6 @@ static NSString *mob_webview_scene_arg(ErlNifEnv *env, int argc, const ERL_NIF_T
 // must exist in core. The plugin's non-weak definition overrides this one when linked.
 AVCaptureSession *g_preview_session __attribute__((weak)) = nil;
 
-// ── Alert delivery (called from UIAlertAction blocks) ────────────────────────
-
-// `sceneId` is the window the alert was shown in (nil for the default scene's
-// screens): the result goes back to that window's router.
-static void mob_deliver_alert_action(NSString *sceneId, const char *action) {
-    ErlNifEnv *env = enif_alloc_env();
-    ERL_NIF_TERM msg =
-        enif_make_tuple2(env, enif_make_atom(env, "alert"), enif_make_atom(env, action));
-    mob_send_window_message(sceneId, env, msg);
-    enif_free_env(env);
-}
-
 // The topmost presented view controller of one window scene.
 static UIViewController *mob_top_vc_in(UIWindowScene *window_scene) {
     UIViewController *vc = window_scene.keyWindow.rootViewController;
@@ -9632,188 +9620,202 @@ static UIViewController *mob_alert_presenter(NSString *sceneId) {
 }
 
 // ── Open alerts (MOB-610) ────────────────────────────────────────────────────
-// The alerts and action sheets alert_show / action_sheet_show presented and no
-// button has answered yet, oldest first, each with the scene id it was shown
-// for (NSNull for the default scene's screens). Main thread only. Kept so
-// alert_dismiss can take one down for Mob.Test.answer_alert/3.
-static NSMutableArray<NSDictionary *> *g_mob_open_alerts;
+// An alert or action sheet alert_open / action_sheet_open presented that has
+// not completed. Keyed in g_mob_open_alerts by Mob.Alert's id for it. Main
+// thread only. Also the delegate of an iPad action sheet's popover, so a tap
+// outside it, which runs no action, still completes it.
+@interface MobOpenAlert : NSObject <UIPopoverPresentationControllerDelegate>
+@property(nonatomic) ErlNifSInt64 alertId;
+@property(nonatomic, copy) NSString *sceneId;
+@property(nonatomic, copy) NSArray<NSString *> *actions;
+@property(nonatomic, weak) UIAlertController *controller;
+@end
 
-static void mob_alert_opened(UIAlertController *ac, NSString *sceneId) {
-    if (!g_mob_open_alerts)
-        g_mob_open_alerts = [NSMutableArray array];
-    [g_mob_open_alerts addObject:@{@"ac" : ac, @"scene" : sceneId ?: (id)[NSNull null]}];
+static NSMutableDictionary<NSNumber *, MobOpenAlert *> *g_mob_open_alerts;
+
+// The one completion every way an alert closes goes through: a button tapped,
+// alert_answer, alert_dismiss, a popover tapped outside. The first claims the
+// id; a later one finds it gone and does nothing, so an alert is answered
+// once. Takes the controller down if it is still up, then, once it is off
+// screen, sends {mob_alert, Id, Action} to its window's router, which hands it
+// to the screen that showed it. A nil action closes it unanswered.
+static void mob_alert_complete(ErlNifSInt64 alertId, NSString *action) {
+    NSNumber *key = @(alertId);
+    MobOpenAlert *open = g_mob_open_alerts[key];
+    if (!open)
+        return;
+    [g_mob_open_alerts removeObjectForKey:key];
+
+    NSString *sceneId = open.sceneId;
+    void (^deliver)(void) = ^{
+      if (!action)
+          return;
+      ErlNifEnv *env = enif_alloc_env();
+      ERL_NIF_TERM msg =
+          enif_make_tuple3(env, enif_make_atom(env, "mob_alert"), enif_make_int64(env, alertId),
+                           enif_make_atom(env, [action UTF8String]));
+      mob_send_window_message(sceneId, env, msg);
+      enif_free_env(env);
+    };
+
+    UIAlertController *ac = open.controller;
+    if (ac.presentingViewController && !ac.isBeingDismissed)
+        [ac dismissViewControllerAnimated:YES completion:deliver];
+    else
+        deliver();
 }
 
-static void mob_alert_closed(UIAlertController *ac) {
-    NSUInteger i = [g_mob_open_alerts
-        indexOfObjectPassingTest:^BOOL(NSDictionary *entry, NSUInteger idx, BOOL *stop) {
-          return entry[@"ac"] == ac;
-        }];
-    if (i != NSNotFound)
-        [g_mob_open_alerts removeObjectAtIndex:i];
+@implementation MobOpenAlert
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    mob_alert_complete(self.alertId, @"dismiss");
+}
+@end
+
+// alert_open and action_sheet_open take Mob.Alert's id first, then the scene
+// id of the screen showing it (nil for the default scene's screens, MOB-245):
+// presented in that window, completed to its router.
+static int mob_alert_target(ErlNifEnv *env, const ERL_NIF_TERM argv[], ErlNifSInt64 *alertId,
+                            NSString **sceneId) {
+    if (!enif_get_int64(env, argv[0], alertId))
+        return 0;
+    if (enif_is_identical(argv[1], enif_make_atom(env, "nil"))) {
+        *sceneId = nil;
+        return 1;
+    }
+    *sceneId = mob_scene_id_from_term(env, argv[1]);
+    return *sceneId != nil;
 }
 
-// ── NIF: alert_show/3, alert_show/4 ──────────────────────────────────────────
-// alert_show/4 takes the scene id of the screen showing it first (MOB-245): the
-// alert is presented in that window and its result routed back to it.
+static NSString *mob_alert_string(ErlNifEnv *env, ERL_NIF_TERM term, int *ok) {
+    ErlNifBinary bin;
+    if (!enif_inspect_binary(env, term, &bin) && !enif_inspect_iolist_as_binary(env, term, &bin)) {
+        *ok = 0;
+        return nil;
+    }
+    return [[NSString alloc] initWithBytes:bin.data length:bin.size encoding:NSUTF8StringEncoding];
+}
 
-static ERL_NIF_TERM nif_alert_show(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
-    NSString *sceneId = argc == 4 ? mob_scene_id_from_term(env, argv[0]) : nil;
-    if (argc == 4 && !sceneId)
-        return enif_make_badarg(env);
-    argv += argc - 3;
-    ErlNifBinary title_bin, msg_bin, btns_bin;
-    if (!enif_inspect_binary(env, argv[0], &title_bin) &&
-        !enif_inspect_iolist_as_binary(env, argv[0], &title_bin))
-        return enif_make_badarg(env);
-    if (!enif_inspect_binary(env, argv[1], &msg_bin) &&
-        !enif_inspect_iolist_as_binary(env, argv[1], &msg_bin))
-        return enif_make_badarg(env);
-    if (!enif_inspect_binary(env, argv[2], &btns_bin) &&
-        !enif_inspect_iolist_as_binary(env, argv[2], &btns_bin))
-        return enif_make_badarg(env);
-
-    NSString *title = [[NSString alloc] initWithBytes:title_bin.data
-                                               length:title_bin.size
-                                             encoding:NSUTF8StringEncoding];
-    NSString *message = msg_bin.size > 0 ? [[NSString alloc] initWithBytes:msg_bin.data
-                                                                    length:msg_bin.size
-                                                                  encoding:NSUTF8StringEncoding]
-                                         : nil;
-    NSData *btns_d = [NSData dataWithBytes:btns_bin.data length:btns_bin.size];
-
+static void mob_alert_present(ErlNifSInt64 alertId, NSString *sceneId, NSString *title,
+                              NSString *message, NSData *buttonsJson,
+                              UIAlertControllerStyle style) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      NSArray *buttons = [NSJSONSerialization JSONObjectWithData:btns_d options:0 error:nil];
+      NSArray *buttons = [NSJSONSerialization JSONObjectWithData:buttonsJson options:0 error:nil];
       if (![buttons isKindOfClass:[NSArray class]])
           return;
 
-      UIAlertController *ac =
-          [UIAlertController alertControllerWithTitle:title
-                                              message:message
-                                       preferredStyle:UIAlertControllerStyleAlert];
-      // Weak: the controller owns its actions, and so these handler blocks.
-      __weak UIAlertController *weak_ac = ac;
+      UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
+                                                                  message:message
+                                                           preferredStyle:style];
+      NSMutableArray<NSString *> *actions = [NSMutableArray array];
       for (NSDictionary *btn in buttons) {
           NSString *label = btn[@"label"] ?: @"";
           NSString *action = btn[@"action"] ?: @"dismiss";
-          NSString *style = btn[@"style"] ?: @"default";
+          NSString *buttonStyle = btn[@"style"] ?: @"default";
           UIAlertActionStyle as = UIAlertActionStyleDefault;
-          if ([style isEqualToString:@"cancel"])
+          if ([buttonStyle isEqualToString:@"cancel"])
               as = UIAlertActionStyleCancel;
-          if ([style isEqualToString:@"destructive"])
+          if ([buttonStyle isEqualToString:@"destructive"])
               as = UIAlertActionStyleDestructive;
-          // Capture the NSString, not its UTF8String pointer. The block can
-          // outlive the temporary buffer; retaining the object and converting
-          // inside the handler keeps the bytes valid for synchronous delivery.
+          [actions addObject:action];
           [ac addAction:[UIAlertAction actionWithTitle:label
                                                  style:as
                                                handler:^(UIAlertAction *_) {
-                                                 mob_alert_closed(weak_ac);
-                                                 mob_deliver_alert_action(sceneId,
-                                                                          [action UTF8String]);
+                                                 mob_alert_complete(alertId, action);
                                                }]];
       }
-      UIViewController *vc = mob_alert_presenter(sceneId);
-      if (vc) {
-          mob_alert_opened(ac, sceneId);
-          [vc presentViewController:ac animated:YES completion:nil];
-      }
-    });
-    return enif_make_atom(env, "ok");
-}
 
-// ── NIF: action_sheet_show/2, action_sheet_show/3 ────────────────────────────
-// action_sheet_show/3 takes a scene id first, like alert_show/4.
-
-static ERL_NIF_TERM nif_action_sheet_show(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
-    NSString *sceneId = argc == 3 ? mob_scene_id_from_term(env, argv[0]) : nil;
-    if (argc == 3 && !sceneId)
-        return enif_make_badarg(env);
-    argv += argc - 2;
-    ErlNifBinary title_bin, btns_bin;
-    if (!enif_inspect_binary(env, argv[0], &title_bin) &&
-        !enif_inspect_iolist_as_binary(env, argv[0], &title_bin))
-        return enif_make_badarg(env);
-    if (!enif_inspect_binary(env, argv[1], &btns_bin) &&
-        !enif_inspect_iolist_as_binary(env, argv[1], &btns_bin))
-        return enif_make_badarg(env);
-
-    NSString *title = title_bin.size > 0 ? [[NSString alloc] initWithBytes:title_bin.data
-                                                                    length:title_bin.size
-                                                                  encoding:NSUTF8StringEncoding]
-                                         : nil;
-    NSData *btns_d = [NSData dataWithBytes:btns_bin.data length:btns_bin.size];
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NSArray *buttons = [NSJSONSerialization JSONObjectWithData:btns_d options:0 error:nil];
-      if (![buttons isKindOfClass:[NSArray class]])
-          return;
-
-      UIAlertController *ac =
-          [UIAlertController alertControllerWithTitle:title
-                                              message:nil
-                                       preferredStyle:UIAlertControllerStyleActionSheet];
-      // Weak: the controller owns its actions, and so these handler blocks.
-      __weak UIAlertController *weak_ac = ac;
-      for (NSDictionary *btn in buttons) {
-          NSString *label = btn[@"label"] ?: @"";
-          NSString *action = btn[@"action"] ?: @"dismiss";
-          NSString *style = btn[@"style"] ?: @"default";
-          UIAlertActionStyle as = UIAlertActionStyleDefault;
-          if ([style isEqualToString:@"cancel"])
-              as = UIAlertActionStyleCancel;
-          if ([style isEqualToString:@"destructive"])
-              as = UIAlertActionStyleDestructive;
-          [ac addAction:[UIAlertAction actionWithTitle:label
-                                                 style:as
-                                               handler:^(UIAlertAction *_) {
-                                                 mob_alert_closed(weak_ac);
-                                                 mob_deliver_alert_action(sceneId,
-                                                                          [action UTF8String]);
-                                               }]];
-      }
       UIViewController *vc = mob_alert_presenter(sceneId);
       if (!vc)
           return;
-      mob_alert_opened(ac, sceneId);
+
+      MobOpenAlert *open = [MobOpenAlert new];
+      open.alertId = alertId;
+      open.sceneId = sceneId;
+      open.actions = actions;
+      open.controller = ac;
+      if (!g_mob_open_alerts)
+          g_mob_open_alerts = [NSMutableDictionary dictionary];
+      g_mob_open_alerts[@(alertId)] = open;
+
       // iPad requires a source view for action sheets
       if (ac.popoverPresentationController) {
           ac.popoverPresentationController.sourceView = vc.view;
           ac.popoverPresentationController.sourceRect =
               CGRectMake(vc.view.bounds.size.width / 2, vc.view.bounds.size.height, 0, 0);
+          ac.popoverPresentationController.delegate = open;
       }
       [vc presentViewController:ac animated:YES completion:nil];
+    });
+}
+
+// ── NIF: alert_open/5 ────────────────────────────────────────────────────────
+
+static ERL_NIF_TERM nif_alert_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    ErlNifSInt64 alertId;
+    NSString *sceneId;
+    if (!mob_alert_target(env, argv, &alertId, &sceneId))
+        return enif_make_badarg(env);
+    int ok = 1;
+    NSString *title = mob_alert_string(env, argv[2], &ok);
+    NSString *message = mob_alert_string(env, argv[3], &ok);
+    ErlNifBinary btns_bin;
+    if (!ok || (!enif_inspect_binary(env, argv[4], &btns_bin) &&
+                !enif_inspect_iolist_as_binary(env, argv[4], &btns_bin)))
+        return enif_make_badarg(env);
+
+    mob_alert_present(alertId, sceneId, title, message.length > 0 ? message : nil,
+                      [NSData dataWithBytes:btns_bin.data length:btns_bin.size],
+                      UIAlertControllerStyleAlert);
+    return enif_make_atom(env, "ok");
+}
+
+// ── NIF: action_sheet_open/4 ─────────────────────────────────────────────────
+
+static ERL_NIF_TERM nif_action_sheet_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    ErlNifSInt64 alertId;
+    NSString *sceneId;
+    if (!mob_alert_target(env, argv, &alertId, &sceneId))
+        return enif_make_badarg(env);
+    int ok = 1;
+    NSString *title = mob_alert_string(env, argv[2], &ok);
+    ErlNifBinary btns_bin;
+    if (!ok || (!enif_inspect_binary(env, argv[3], &btns_bin) &&
+                !enif_inspect_iolist_as_binary(env, argv[3], &btns_bin)))
+        return enif_make_badarg(env);
+
+    mob_alert_present(alertId, sceneId, title.length > 0 ? title : nil, nil,
+                      [NSData dataWithBytes:btns_bin.data length:btns_bin.size],
+                      UIAlertControllerStyleActionSheet);
+    return enif_make_atom(env, "ok");
+}
+
+// ── NIF: alert_answer/2, alert_dismiss/1 ─────────────────────────────────────
+// alert_answer(Id, Index) presses button Index of alert Id for
+// Mob.Test.answer_alert/3: the same completion a tap runs, so whichever comes
+// first answers. alert_dismiss(Id) closes it unanswered, for a screen that
+// stopped. Both return at once; the work runs on the main thread.
+
+static ERL_NIF_TERM nif_alert_answer(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    ErlNifSInt64 alertId;
+    int index;
+    if (!enif_get_int64(env, argv[0], &alertId) || !enif_get_int(env, argv[1], &index) || index < 0)
+        return enif_make_badarg(env);
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+      MobOpenAlert *open = g_mob_open_alerts[@(alertId)];
+      if (open && (NSUInteger)index < open.actions.count)
+          mob_alert_complete(alertId, open.actions[(NSUInteger)index]);
     });
     return enif_make_atom(env, "ok");
 }
 
-// ── NIF: alert_dismiss/0, alert_dismiss/1 ────────────────────────────────────
-// Takes a window's newest open alert or action sheet down without running any
-// of its actions: Mob.Test.answer_alert/3 delivers the pressed button's action
-// itself (MOB-610). alert_dismiss/1 takes the scene id of the screen that
-// showed it, like alert_show/4. Returns at once; the dismissal runs on the main
-// thread.
-
 static ERL_NIF_TERM nif_alert_dismiss(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
-    NSString *sceneId = argc == 1 ? mob_scene_id_from_term(env, argv[0]) : nil;
-    if (argc == 1 && !sceneId)
+    ErlNifSInt64 alertId;
+    if (!enif_get_int64(env, argv[0], &alertId))
         return enif_make_badarg(env);
 
     dispatch_async(dispatch_get_main_queue(), ^{
-      id scene = sceneId ?: (id)[NSNull null];
-      for (NSInteger i = (NSInteger)g_mob_open_alerts.count - 1; i >= 0; i--) {
-          NSDictionary *entry = g_mob_open_alerts[(NSUInteger)i];
-          if (![entry[@"scene"] isEqual:scene])
-              continue;
-          UIAlertController *ac = entry[@"ac"];
-          [g_mob_open_alerts removeObjectAtIndex:(NSUInteger)i];
-          // Closed without a button (an iPad popover tapped outside): it is
-          // not the one in front, so look further back.
-          if (!ac.presentingViewController)
-              continue;
-          [ac dismissViewControllerAnimated:YES completion:nil];
-          return;
-      }
+      mob_alert_complete(alertId, nil);
     });
     return enif_make_atom(env, "ok");
 }
@@ -10807,11 +10809,9 @@ static ErlNifFunc nif_funcs[] = {
     {"storage_excluded_from_backup", 1, nif_storage_excluded_from_backup, 0},
     {"storage_save_to_media_store", 2, nif_storage_save_to_media_store, 0},
     {"storage_external_files_dir", 1, nif_storage_external_files_dir, 0},
-    {"alert_show", 3, nif_alert_show, 0},
-    {"alert_show", 4, nif_alert_show, 0},
-    {"action_sheet_show", 2, nif_action_sheet_show, 0},
-    {"action_sheet_show", 3, nif_action_sheet_show, 0},
-    {"alert_dismiss", 0, nif_alert_dismiss, 0},
+    {"alert_open", 5, nif_alert_open, 0},
+    {"action_sheet_open", 4, nif_action_sheet_open, 0},
+    {"alert_answer", 2, nif_alert_answer, 0},
     {"alert_dismiss", 1, nif_alert_dismiss, 0},
     {"toast_show", 2, nif_toast_show, 0},
     {"webview_eval_js", 1, nif_webview_eval_js, 0},

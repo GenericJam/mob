@@ -62,21 +62,29 @@ defmodule Mob.Alert do
   ## Testing
 
   `alert/2` and `action_sheet/2` record what they showed on the socket they
-  return, until the answer arrives, so return that socket from your callback.
-  Off a device, where the native layer isn't loaded, they only record. Tests
-  read the record with `Mob.ScreenCase.alerts/1` or `Mob.Test.alerts/1`, and
-  press a button with `Mob.ScreenCase.answer_alert/2` or
-  `Mob.Test.answer_alert/2`.
+  return, until it closes, so return that socket from your callback. Off a
+  device, where the native layer isn't loaded, they only record. Tests read
+  the record with `Mob.ScreenCase.alerts/1` or `Mob.Test.alerts/1`, and press
+  a button with `Mob.ScreenCase.answer_alert/2` or `Mob.Test.answer_alert/2`.
+
+  ## Which screen gets the answer
+
+  The screen that showed the alert, even after it has pushed another screen
+  on top. An alert closes, unanswered, when the screen that showed it stops
+  (it is popped, say).
   """
 
   @typedoc "A button of an open alert, as `Mob.Test.alerts/1` reports it."
   @type button :: %{label: String.t(), style: atom(), action: atom()}
 
   @typedoc """
-  An alert or action sheet still showing. `:message` is `nil` for an action
-  sheet, which has none.
+  An alert or action sheet still showing. `:screen` is the screen module that
+  showed it, which is the one its answer goes to. `:message` is `nil` for an
+  action sheet, which has none. `:id` is unique to this alert.
   """
   @type open :: %{
+          id: pos_integer(),
+          screen: module(),
           kind: :alert | :action_sheet,
           title: String.t(),
           message: String.t() | nil,
@@ -99,16 +107,9 @@ defmodule Mob.Alert do
     message = to_string(opts[:message] || "")
     buttons = opts[:buttons] || [[label: "OK", style: :cancel]]
 
-    if native_loaded?() do
-      json = encode_buttons(buttons)
-
-      case Mob.Scene.of(socket) do
-        nil -> :mob_nif.alert_show(title, message, json)
-        scene -> :mob_nif.alert_show(scene, title, message, json)
-      end
-    end
-
-    record(socket, :alert, title, message, buttons)
+    present(socket, :alert, title, message, buttons, fn id, scene, json ->
+      :mob_nif.alert_open(id, scene, title, message, json)
+    end)
   end
 
   @doc """
@@ -122,16 +123,9 @@ defmodule Mob.Alert do
     title = to_string(opts[:title] || "")
     buttons = opts[:buttons] || []
 
-    if native_loaded?() do
-      json = encode_buttons(buttons)
-
-      case Mob.Scene.of(socket) do
-        nil -> :mob_nif.action_sheet_show(title, json)
-        scene -> :mob_nif.action_sheet_show(scene, title, json)
-      end
-    end
-
-    record(socket, :action_sheet, title, nil, buttons)
+    present(socket, :action_sheet, title, nil, buttons, fn id, scene, json ->
+      :mob_nif.action_sheet_open(id, scene, title, json)
+    end)
   end
 
   @doc """
@@ -153,11 +147,33 @@ defmodule Mob.Alert do
   # reads the safe area through it before calling `mount/3`.
   defp native_loaded?, do: :erlang.module_loaded(:mob_nif)
 
-  # Newest first: an alert shown while another is open is presented on top of
-  # it, so the head is the one in front, and the one an answer is for.
-  defp record(socket, kind, title, message, buttons) do
-    open = %{kind: kind, title: title, message: message, buttons: describe_buttons(buttons)}
-    Mob.Socket.put_mob(socket, :alerts, [open | __open__(socket)])
+  # Each alert gets an id the native layer keeps with it: the answer comes back
+  # as `{:mob_alert, id, action}`, and the first completion of an id (a tap,
+  # back, out-of-band dismissal or `Mob.Test.answer_alert/2`) is the only one.
+  # Monotonic, so the newest alert, the one in front, has the highest id.
+  defp present(socket, kind, title, message, buttons, open) do
+    id = System.unique_integer([:positive, :monotonic])
+    shown = if native_loaded?(), do: open.(id, Mob.Scene.of(socket), encode_buttons(buttons))
+
+    case shown do
+      tracked when tracked in [nil, :ok] ->
+        alert = %{
+          id: id,
+          screen: socket.__mob__.screen,
+          kind: kind,
+          title: title,
+          message: message,
+          buttons: describe_buttons(buttons)
+        }
+
+        Mob.Socket.put_mob(socket, :alerts, [alert | __open__(socket)])
+
+      # `:untracked`: an Android app whose MobBridge.kt predates alert_open
+      # showed it the old way, and answers with a bare `{:alert, action}` that
+      # names no alert, so there is nothing to keep. An error: not shown.
+      _untracked_or_not_shown ->
+        socket
+    end
   end
 
   # What the native layer delivers for each button: the action goes through
@@ -173,59 +189,91 @@ defmodule Mob.Alert do
   end
 
   @doc false
-  # The alerts and action sheets `socket`'s screen has open, the one in front
-  # first.
+  # The alerts and action sheets `socket`'s screen has open, newest first.
   @spec __open__(Mob.Socket.t()) :: [open()]
   def __open__(%Mob.Socket{__mob__: mob}), do: Map.get(mob, :alerts, [])
 
   @doc false
-  # The answer `{:alert, _}` arrived: the alert in front has closed. An answer
-  # with nothing recorded (an alert shown before this socket existed, or a
-  # test's `send_message/2`) changes nothing.
-  @spec __answered__(Mob.Socket.t()) :: Mob.Socket.t()
-  def __answered__(socket) do
-    case __open__(socket) do
-      [_answered | rest] -> Mob.Socket.put_mob(socket, :alerts, rest)
-      [] -> socket
-    end
+  # Alert `id` completed. `:error` when this screen has no such alert open: it
+  # completed already, so this completion must not reach the screen.
+  @spec __close__(Mob.Socket.t(), pos_integer()) :: {:ok, Mob.Socket.t()} | :error
+  def __close__(socket, id) do
+    {closed, open} = Enum.split_with(__open__(socket), &(&1.id == id))
+    if closed == [], do: :error, else: {:ok, Mob.Socket.put_mob(socket, :alerts, open)}
   end
 
   @doc false
-  # The action pressing `label` on the alert in front delivers.
-  @spec __action__([open()], String.t()) ::
-          {:ok, atom()} | {:error, :no_alert | {:no_button, String.t(), [String.t()]}}
-  def __action__([], _label), do: {:error, :no_alert}
+  # The screen that showed these alerts is stopping: close them unanswered, so
+  # no dialog is left up that nothing would receive the answer to.
+  @spec __close_all__(Mob.Socket.t()) :: :ok
+  def __close_all__(socket) do
+    if native_loaded?(), do: Enum.each(__open__(socket), &:mob_nif.alert_dismiss(&1.id))
+    :ok
+  end
 
-  def __action__([%{buttons: buttons} | _], label) do
+  @doc false
+  # The alert in front (newest first in `open`) and its button `label`: its
+  # index in the buttons as shown, and the action it delivers.
+  @spec __button__([open()], String.t()) ::
+          {:ok, open(), non_neg_integer(), atom()}
+          | {:error, :no_alert | {:no_button, String.t(), [String.t()]}}
+  def __button__([], _label), do: {:error, :no_alert}
+
+  def __button__([%{buttons: buttons} = front | _], label) do
     label = to_string(label)
 
-    case Enum.find(buttons, &(&1.label == label)) do
-      %{action: action} -> {:ok, action}
+    case Enum.find_index(buttons, &(&1.label == label)) do
       nil -> {:error, {:no_button, label, Enum.map(buttons, & &1.label)}}
+      index -> {:ok, front, index, Enum.at(buttons, index).action}
     end
   end
 
   @doc false
-  # `Mob.Test.answer_alert/3`, run on the device in one call: take the native
-  # alert in front down without delivering anything, then deliver the pressed
-  # button's action to the screen as the native one would. `nif` is injectable
-  # for host tests.
-  @spec __answer__(GenServer.server(), String.t(), module()) ::
-          :ok | {:error, term()}
-  def __answer__(owner, label, nif \\ :mob_nif) do
-    # nil while the screen restarts after a crash; it has nothing open then.
-    socket = GenServer.call(owner, :get_socket)
-    open = if socket, do: __open__(socket), else: []
+  # Every alert open in `router`'s window, whichever of its screens showed it
+  # (the one on screen, one under it in the stack, a parked tab), newest first.
+  @spec __window__(GenServer.server()) :: [open()]
+  def __window__(router) do
+    router
+    |> GenServer.call(:__entries__)
+    |> Enum.flat_map(fn {_module, pid} -> if is_pid(pid), do: screen_alerts(pid), else: [] end)
+    |> Enum.sort_by(& &1.id, :desc)
+  end
 
-    with {:ok, action} <- __action__(open, label),
-         :ok <- dismiss(nif, Mob.Scene.of(socket)) do
-      send(owner, {:alert, action})
-      :ok
+  # A screen mid-restart has nothing open: its alerts closed when it stopped.
+  defp screen_alerts(pid) do
+    __open__(Mob.Screen.Server.socket(pid))
+  catch
+    :exit, _stopped -> []
+  end
+
+  @doc false
+  # `Mob.Test.answer_alert/3`, run on the device in one call. The native layer
+  # presses the button: it claims the alert, closes it, then delivers that
+  # button's action through the same path a tap does, so a tap racing this, or
+  # a second answer, finds it claimed. Returns once the alert's screen has the
+  # answer (or someone else's: a tap that won). `nif` is injectable for tests.
+  @spec __answer__(GenServer.server(), String.t(), module(), timeout()) ::
+          :ok | {:error, term()}
+  def __answer__(router, label, nif \\ :mob_nif, timeout \\ 5_000) do
+    with {:ok, %{id: id}, index, _action} <- __button__(__window__(router), label),
+         :ok <- nif.alert_answer(id, index) do
+      await_closed(router, id, System.monotonic_time(:millisecond) + timeout)
     end
   end
 
-  defp dismiss(nif, nil), do: nif.alert_dismiss()
-  defp dismiss(nif, scene), do: nif.alert_dismiss(scene)
+  defp await_closed(router, id, deadline) do
+    cond do
+      not Enum.any?(__window__(router), &(&1.id == id)) ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        {:error, :timeout}
+
+      true ->
+        Process.sleep(10)
+        await_closed(router, id, deadline)
+    end
+  end
 
   @doc false
   @spec encode_buttons([keyword()]) :: binary()

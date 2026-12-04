@@ -607,6 +607,15 @@ defmodule Mob.Router do
     handle_cast(:__mob_hot_reload__, state)
   end
 
+  # An alert or action sheet completed (MOB-610). Its answer belongs to the
+  # screen that showed it, which need not be the one on screen now (it may
+  # have pushed another on top), so every screen of this window hears it and
+  # only the one holding alert `id` acts on it.
+  def handle_info({:mob_alert, _id, _action} = message, state) do
+    for %{pid: pid} when is_pid(pid) <- all_entries(state), do: send(pid, message)
+    {:noreply, state}
+  end
+
   # Anything else addressed to :mob_screen — device events, notifications,
   # plugin messages — belongs to the screen the user is looking at.
   def handle_info(message, state) do
