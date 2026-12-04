@@ -504,8 +504,16 @@ defmodule Mob.RenderStats do
     # credo:disable-for-next-line ExSlop.Check.Warning.DualKeyAccess
     props = Map.get(node, "props") || Map.get(node, :props) || %{}
 
-    Enum.count(props, fn {key, value} ->
-      is_integer(value) and MapSet.member?(@handle_props, key)
+    Enum.reduce(props, 0, fn
+      {key, value}, acc when is_integer(value) ->
+        if MapSet.member?(@handle_props, key), do: acc + 1, else: acc
+
+      # One handle per named screen-reader action.
+      {"accessibility_actions", actions}, acc when is_list(actions) ->
+        acc + length(actions)
+
+      _, acc ->
+        acc
     end)
   end
 

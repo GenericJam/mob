@@ -1119,12 +1119,16 @@ private struct MobFrameTracker: ViewModifier {
 private struct MobBoxSemantics: ViewModifier {
     let node: MobNode
 
-    /// True when the box stands in for a control rather than plain layout —
-    /// it carries a label, or the caller asked for a button role. Only then
-    /// is it right to collapse the subtree into one accessibility element; a
-    /// passive box with labelled children must keep them visible to VoiceOver.
-    private var isAccessibilityControl: Bool {
-        node.accessibilityLabel != nil || node.accessibilityRole == "button"
+    /// How the box collapses its subtree into one accessibility element, or
+    /// nil when it is plain layout. Only a box standing in for a control (a
+    /// label, a button role, or actions) collapses; a passive box with
+    /// labelled children must keep them visible to VoiceOver. With a label the
+    /// children are replaced (`.ignore`); with actions but no label they are
+    /// merged (`.combine`) so the element still has a name to announce.
+    private var accessibilityChildren: AccessibilityChildBehavior? {
+        if node.accessibilityLabel != nil { return .ignore }
+        if !node.accessibilityActions.isEmpty { return .combine }
+        return node.accessibilityRole == "button" ? .ignore : nil
     }
 
     // Only .isButton is set explicitly. SwiftUI's AccessibilityTraits has no
@@ -1153,14 +1157,21 @@ private struct MobBoxSemantics: ViewModifier {
             // acting as a control. Traits added without collapsing land on
             // every descendant instead, so a role-only box would announce each
             // nested Text as its own button.
-            .ifLet(isAccessibilityControl ? () : nil) { view, _ in
-                view.accessibilityElement(children: .ignore)
+            .ifLet(accessibilityChildren) { view, children in
+                view.accessibilityElement(children: children)
             }
             .ifLet(node.accessibilityLabel) { view, label in
                 view.accessibilityLabel(label)
             }
             // One OptionSet, so no _ConditionalContent branch on `disabled`.
             .accessibilityAddTraits(traits)
+            // accessibility_actions (MOB-608): VoiceOver's actions rotor. An
+            // empty ForEach adds none, so this needs no branch either.
+            .accessibilityActions {
+                ForEach(Array(node.accessibilityActions.enumerated()), id: \.offset) { _, action in
+                    Button(action.label) { action.perform() }
+                }
+            }
             // .disabled, not .allowsHitTesting: allowsHitTesting(false) makes
             // the view transparent to touches, so a disabled box used as a
             // blocking overlay or dimmed backdrop would pass taps through to
