@@ -166,7 +166,7 @@ typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, C
 // a cross-platform OTP flow. Empty string = no hint. Additional values map onto
 // UITextContentType (username, password, email_address, etc.) as callers ask.
 @property(nonatomic, copy, nonnull) NSString *textContentTypeStr;
-@property(nonatomic, assign) BOOL isSecure;                 // mask input (SecureField on iOS)
+@property(nonatomic, assign) BOOL isSecure; // mask input (SecureField on iOS)
 @property(nonatomic, copy, nullable) void (^onFocus)(void);
 @property(nonatomic, copy, nullable) void (^onBlur)(void);
 @property(nonatomic, copy, nullable) void (^onSubmit)(void);
@@ -181,9 +181,9 @@ typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, C
 //   phase: "began" | "updating" | "committed" | "cancelled"
 @property(nonatomic, copy, nullable) void (^onCompose)(NSString *text, NSString *phase);
 @property(nonatomic, strong, nullable) UIColor *caretColor; // nil = follow textColor
-@property(nonatomic) BOOL caretAtEnd;           // `caret: "end"`: insertion point pinned to the end
-@property(nonatomic) NSInteger maxLength;       // UTF-16 units; 0 = unlimited
-@property(nonatomic) NSInteger textFieldLines;  // `lines:`; > 1 = multi-line, n rows tall
+@property(nonatomic) BOOL caretAtEnd;          // `caret: "end"`: insertion point pinned to the end
+@property(nonatomic) NSInteger maxLength;      // UTF-16 units; 0 = unlimited
+@property(nonatomic) NSInteger textFieldLines; // `lines:`; > 1 = multi-line, n rows tall
 // toggle
 @property(nonatomic) BOOL checked;
 // slider

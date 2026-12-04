@@ -3071,7 +3071,8 @@ static MobNode *mob_node_from_dict(NSDictionary *dict) {
                     continue;
                 id label = entry[@"label"];
                 id handle = entry[@"on_action"];
-                if (![label isKindOfClass:[NSString class]] || ![handle isKindOfClass:[NSNumber class]])
+                if (![label isKindOfClass:[NSString class]] ||
+                    ![handle isKindOfClass:[NSNumber class]])
                     continue;
                 MobEventRef ref = mob_event_ref([handle intValue]);
                 MobAccessibilityAction *action = [MobAccessibilityAction new];
