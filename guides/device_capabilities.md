@@ -583,6 +583,28 @@ for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {
 }
 ```
 
+## Screen orientation
+
+Which way the app may turn is a build setting for both platforms. mob_dev
+(newer than 0.7.36) stamps it into the iOS bundle's iPhone
+`UISupportedInterfaceOrientations` and into `android:screenOrientation` on the
+activity the Android launcher opens, on every native build and release:
+
+```elixir
+# mob.exs
+config :mob_dev, orientations: :portrait   # or :landscape, :all
+```
+
+`:portrait` and `:landscape` allow either way up (`userPortrait` /
+`userLandscape` on Android, so the user's rotation lock still applies); `:all`
+removes the Android attribute. Unset leaves `ios/Info.plist` and
+`AndroidManifest.xml` as written; set, the build owns
+`android:screenOrientation` and overwrites a hand edit. iPad always declares all
+four orientations, and Android 16 ignores the setting on large screens for apps
+targeting SDK 36+. The older `ios_orientations` key still sets iOS alone; with
+both set they must agree. To lock one screen at run time instead, use
+`Mob.Device.lock_orientation/1` and `unlock_orientation/0`.
+
 ## Storage
 
 App-local file storage using named locations instead of raw paths. No permission needed.
