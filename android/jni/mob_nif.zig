@@ -255,6 +255,10 @@ pub const BridgeMethods = extern struct {
     alert_show: jni.JMethodID = null,
     action_sheet_show: jni.JMethodID = null,
     toast_show: jni.JMethodID = null,
+    alert_open: jni.JMethodID = null,
+    action_sheet_open: jni.JMethodID = null,
+    alert_answer: jni.JMethodID = null,
+    alert_dismiss: jni.JMethodID = null,
     webview_eval_js: jni.JMethodID = null,
     webview_post_message: jni.JMethodID = null,
     webview_can_go_back: jni.JMethodID = null,
@@ -680,16 +684,17 @@ export fn nif_capabilities(
     // Keys and values are parallel arrays: keep them in the same order, and
     // keep each value next to the NIF that actually serves that call.
     const keys = [_]erts.ERL_NIF_TERM{
-        erts.atom(env, "view_tree"),      erts.atom(env, "ui_tree"),
-        erts.atom(env, "screen_info"),    erts.atom(env, "tap_xy"),
-        erts.atom(env, "tap_by_label"),   erts.atom(env, "long_press_xy"),
-        erts.atom(env, "swipe_xy"),       erts.atom(env, "type_text"),
+        erts.atom(env, "view_tree"),       erts.atom(env, "ui_tree"),
+        erts.atom(env, "screen_info"),     erts.atom(env, "tap_xy"),
+        erts.atom(env, "tap_by_label"),    erts.atom(env, "long_press_xy"),
+        erts.atom(env, "swipe_xy"),        erts.atom(env, "type_text"),
         erts.atom(env, "delete_backward"), erts.atom(env, "clear_text"),
-        erts.atom(env, "ax_action"),      erts.atom(env, "element_frames"),
-        erts.atom(env, "scroll_info"),    erts.atom(env, "scroll_to"),
-        erts.atom(env, "sample_region"),  erts.atom(env, "screenshot"),
-        erts.atom(env, "native_stats"),   erts.atom(env, "press_down_xy"),
-        erts.atom(env, "press_move_xy"),  erts.atom(env, "press_up_xy"),
+        erts.atom(env, "ax_action"),       erts.atom(env, "element_frames"),
+        erts.atom(env, "scroll_info"),     erts.atom(env, "scroll_to"),
+        erts.atom(env, "sample_region"),   erts.atom(env, "screenshot"),
+        erts.atom(env, "native_stats"),    erts.atom(env, "press_down_xy"),
+        erts.atom(env, "press_move_xy"),   erts.atom(env, "press_up_xy"),
+        erts.atom(env, "alert_answer"),
     };
     const vals = [_]erts.ERL_NIF_TERM{
         boolAtom(env, Bridge.ui_view_tree != null),
@@ -724,6 +729,7 @@ export fn nif_capabilities(
         boolAtom(env, Bridge.press_down_xy != null),
         boolAtom(env, Bridge.press_move_xy != null),
         boolAtom(env, Bridge.press_up_xy != null),
+        boolAtom(env, Bridge.alert_answer != null),
     };
     return erts.makeMap(env, &keys, &vals) orelse erts.atom(env, "error");
 }
@@ -3564,8 +3570,10 @@ pub export fn mob_deliver_notification(jpid: jni.JLong, json: [*:0]const u8) cal
     deliverNotification(json, jpid);
 }
 
-/// `mob_deliver_alert_action` — called from beam_jni.c when a dialog
-/// button is tapped. Routes to :mob_screen as {:alert, action_atom}.
+/// `mob_deliver_alert_action` — called from beam_jni.c when a dialog shown
+/// with the legacy alert_show / action_sheet_show (an app whose MobBridge.kt
+/// predates MOB-610) is answered. Routes to :mob_screen as
+/// {:alert, action_atom}.
 pub export fn mob_deliver_alert_action(action: [*:0]const u8) callconv(.c) void {
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
@@ -3574,6 +3582,28 @@ pub export fn mob_deliver_alert_action(action: [*:0]const u8) callconv(.c) void 
     const msg = erts.makeTuple(env, .{
         erts.atom(env, "alert"),
         erts.enif_make_atom(env, action),
+    });
+    _ = erts.enif_send(null, &pid, env, msg);
+}
+
+/// `mob_deliver_alert_answer` — called from beam_jni.c when an alert shown
+/// with alert_open / action_sheet_open completes (MOB-610), once. Sends
+/// {:mob_alert, id, action_atom} to `jowner`, the screen whose socket showed
+/// it, or to :mob_screen (its current screen) when it has none (0). A null
+/// action is the atom nil: closed without an answer.
+pub export fn mob_deliver_alert_answer(jowner: jni.JLong, id: jni.JLong, action: ?[*:0]const u8) callconv(.c) void {
+    const env = erts.enif_alloc_env() orelse return;
+    defer erts.enif_free_env(env);
+    var pid: erts.ErlNifPid = undefined;
+    if (jowner != 0) {
+        pid = pidFromLong(jowner);
+    } else if (erts.enif_whereis_pid(env, erts.atom(env, "mob_screen"), &pid) == 0) {
+        return;
+    }
+    const msg = erts.makeTuple(env, .{
+        erts.atom(env, "mob_alert"),
+        erts.enif_make_int64(env, id),
+        if (action) |a| erts.enif_make_atom(env, a) else erts.atom(env, "nil"),
     });
     _ = erts.enif_send(null, &pid, env, msg);
 }
@@ -4060,57 +4090,142 @@ export fn nif_storage_save_to_photo_library(
 }
 
 // ── Alert / action sheet / toast ─────────────────────────────────────────
+//
+// MOB-610. alert_open/6 and action_sheet_open/5 take Mob.Alert's id for the
+// alert, the pid of the screen its answer goes to (or nil), and the scene
+// (always nil on Android). MobBridge keeps the dialog by id, and every way it
+// closes (a button, back, alert_answer, alert_dismiss) goes through one
+// completion that claims the id first, so it answers once, as
+// {:mob_alert, id, action} to that screen (mob_deliver_alert_answer).
+//
+// A MobBridge.kt from mob_new 0.6.26 or earlier has only alert_show and
+// action_sheet_show, which answer with a bare {:alert, action} naming no
+// alert. Those apps still get their dialog; the NIF returns :untracked, and
+// Mob.Alert keeps no record that nothing would ever close.
 
-export fn nif_alert_show(
+/// The C and Java strings an alert method takes, freed in one place.
+const AlertStrings = struct {
+    c: [3]?[*:0]u8 = .{ null, null, null },
+    j: [3]jni.JString = .{ null, null, null },
+
+    fn freeC(self: *AlertStrings) void {
+        for (self.c) |cs| freeCString(cs);
+    }
+
+    fn freeJ(self: *AlertStrings, jenv: *jni.JNIEnv) void {
+        for (self.j) |js| if (js != null) jni.deleteLocalRef(jenv, js);
+    }
+};
+
+fn alertId(env: ?*erts.ErlNifEnv, term: erts.ERL_NIF_TERM) ?jni.JLong {
+    var id: i64 = 0;
+    if (erts.enif_get_int64(env, term, &id) == 0) return null;
+    return id;
+}
+
+/// The screen an alert's answer goes to, as the jlong MobBridge hands back to
+/// mob_deliver_alert_answer; 0 for nil (the window's router then).
+fn alertOwner(env: ?*erts.ErlNifEnv, term: erts.ERL_NIF_TERM) ?jni.JLong {
+    if (erts.enif_is_identical(term, erts.atom(env, "nil")) != 0) return 0;
+    var pid: erts.ErlNifPid = undefined;
+    if (erts.enif_get_local_pid(env, term, &pid) == 0) return null;
+    return pidToJlong(pid);
+}
+
+/// Converts `terms` (binaries or iolists) to C strings. False on a bad term.
+fn alertCStrings(env: ?*erts.ErlNifEnv, terms: []const erts.ERL_NIF_TERM, out: *AlertStrings) bool {
+    for (terms, 0..) |term, i| {
+        const bin = getBinOrIolist(env, term) orelse return false;
+        out.c[i] = binToCString(bin) orelse return false;
+    }
+    return true;
+}
+
+export fn nif_alert_open(
     env: ?*erts.ErlNifEnv,
     argc: c_int,
     argv: [*]const erts.ERL_NIF_TERM,
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
-    const title_bin = getBinOrIolist(env, argv[0]) orelse return erts.badarg(env);
-    const msg_bin = getBinOrIolist(env, argv[1]) orelse return erts.badarg(env);
-    const btns_bin = getBinOrIolist(env, argv[2]) orelse return erts.badarg(env);
-
-    const title = binToCString(title_bin) orelse return erts.atom(env, "error");
-    defer freeCString(title);
-    const message = binToCString(msg_bin) orelse return erts.atom(env, "error");
-    defer freeCString(message);
-    const btns = binToCString(btns_bin) orelse return erts.atom(env, "error");
-    defer freeCString(btns);
-
+    const id = alertId(env, argv[0]) orelse return erts.badarg(env);
+    const owner = alertOwner(env, argv[1]) orelse return erts.badarg(env);
+    var s = AlertStrings{};
+    defer s.freeC();
+    if (!alertCStrings(env, argv[3..6], &s)) return erts.badarg(env);
     var attached: c_int = 0;
     const jenv = get_jenv(&attached) orelse return erts.atom(env, "error");
-    const jtitle = jni.newStringUTF(jenv, title);
-    const jmessage = jni.newStringUTF(jenv, message);
-    const jbtns = jni.newStringUTF(jenv, btns);
-    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.alert_show, jtitle, jmessage, jbtns);
-    jni.deleteLocalRef(jenv, jtitle);
-    jni.deleteLocalRef(jenv, jmessage);
-    jni.deleteLocalRef(jenv, jbtns);
+    defer detachIfAttached(attached);
+    defer s.freeJ(jenv);
+    for (0..3) |i| s.j[i] = jni.newStringUTF(jenv, s.c[i].?);
+
+    if (Bridge.alert_open != null) {
+        const shown = jenv.*.CallStaticBooleanMethod.?(jenv, Bridge.cls, Bridge.alert_open, id, owner, s.j[0], s.j[1], s.j[2]);
+        return if (shown != 0) erts.ok(env) else erts.atom(env, "error");
+    }
+    if (Bridge.alert_show == null) return notLoaded(env);
+    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.alert_show, s.j[0], s.j[1], s.j[2]);
+    return erts.atom(env, "untracked");
+}
+
+export fn nif_action_sheet_open(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    const id = alertId(env, argv[0]) orelse return erts.badarg(env);
+    const owner = alertOwner(env, argv[1]) orelse return erts.badarg(env);
+    var s = AlertStrings{};
+    defer s.freeC();
+    if (!alertCStrings(env, argv[3..5], &s)) return erts.badarg(env);
+    var attached: c_int = 0;
+    const jenv = get_jenv(&attached) orelse return erts.atom(env, "error");
+    defer detachIfAttached(attached);
+    defer s.freeJ(jenv);
+    for (0..2) |i| s.j[i] = jni.newStringUTF(jenv, s.c[i].?);
+
+    if (Bridge.action_sheet_open != null) {
+        const shown = jenv.*.CallStaticBooleanMethod.?(jenv, Bridge.cls, Bridge.action_sheet_open, id, owner, s.j[0], s.j[1]);
+        return if (shown != 0) erts.ok(env) else erts.atom(env, "error");
+    }
+    if (Bridge.action_sheet_show == null) return notLoaded(env);
+    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.action_sheet_show, s.j[0], s.j[1]);
+    return erts.atom(env, "untracked");
+}
+
+// nif_alert_answer/2 — MobBridge.alert_answer(id, index): press button `index`
+// of alert `id` for Mob.Test.answer_alert/3, through the same completion a
+// tap runs. Returns at once; the press runs on the UI thread.
+export fn nif_alert_answer(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    const id = alertId(env, argv[0]) orelse return erts.badarg(env);
+    var index: c_int = 0;
+    if (erts.enif_get_int(env, argv[1], &index) == 0 or index < 0) return erts.badarg(env);
+    if (Bridge.alert_answer == null) return notLoaded(env);
+    var attached: c_int = 0;
+    const jenv = get_jenv(&attached) orelse return erts.atom(env, "error");
+    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.alert_answer, id, @as(jni.JInt, index));
     detachIfAttached(attached);
     return erts.ok(env);
 }
 
-export fn nif_action_sheet_show(
+// nif_alert_dismiss/1 — MobBridge.alert_dismiss(id): close alert `id`
+// unanswered, when the screen that showed it stops.
+export fn nif_alert_dismiss(
     env: ?*erts.ErlNifEnv,
     argc: c_int,
     argv: [*]const erts.ERL_NIF_TERM,
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
-    const title_bin = getBinOrIolist(env, argv[0]) orelse return erts.badarg(env);
-    const btns_bin = getBinOrIolist(env, argv[1]) orelse return erts.badarg(env);
-    const title = binToCString(title_bin) orelse return erts.atom(env, "error");
-    defer freeCString(title);
-    const btns = binToCString(btns_bin) orelse return erts.atom(env, "error");
-    defer freeCString(btns);
-
+    const id = alertId(env, argv[0]) orelse return erts.badarg(env);
+    if (Bridge.alert_dismiss == null) return notLoaded(env);
     var attached: c_int = 0;
     const jenv = get_jenv(&attached) orelse return erts.atom(env, "error");
-    const jtitle = jni.newStringUTF(jenv, title);
-    const jbtns = jni.newStringUTF(jenv, btns);
-    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.action_sheet_show, jtitle, jbtns);
-    jni.deleteLocalRef(jenv, jtitle);
-    jni.deleteLocalRef(jenv, jbtns);
+    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.alert_dismiss, id);
     detachIfAttached(attached);
     return erts.ok(env);
 }
@@ -5634,8 +5749,15 @@ fn nifLoad(env: ?*erts.ErlNifEnv, priv: *?*anyopaque, info: erts.ERL_NIF_TERM) c
     if (!cacheRequired(jenv, "storage_dir", "(Ljava/lang/String;)Ljava/lang/String;", &Bridge.storage_dir)) return -1;
     if (!cacheRequired(jenv, "storage_save_to_media_store", "(JLjava/lang/String;Ljava/lang/String;)V", &Bridge.storage_save_to_media_store)) return -1;
     if (!cacheRequired(jenv, "storage_external_files_dir", "(Ljava/lang/String;)Ljava/lang/String;", &Bridge.storage_external_files_dir)) return -1;
-    if (!cacheRequired(jenv, "alert_show", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &Bridge.alert_show)) return -1;
-    if (!cacheRequired(jenv, "action_sheet_show", "(Ljava/lang/String;Ljava/lang/String;)V", &Bridge.action_sheet_show)) return -1;
+    // MOB-610. MobBridge.kt is app-owned: one generated by mob_new 0.6.26 or
+    // earlier has only alert_show / action_sheet_show, and a newer one has the
+    // alert_open family, so each is optional and nif_alert_open picks.
+    cacheOptional(jenv, "alert_open", "(JJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z", &Bridge.alert_open);
+    cacheOptional(jenv, "action_sheet_open", "(JJLjava/lang/String;Ljava/lang/String;)Z", &Bridge.action_sheet_open);
+    cacheOptional(jenv, "alert_answer", "(JI)V", &Bridge.alert_answer);
+    cacheOptional(jenv, "alert_dismiss", "(J)V", &Bridge.alert_dismiss);
+    cacheOptional(jenv, "alert_show", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &Bridge.alert_show);
+    cacheOptional(jenv, "action_sheet_show", "(Ljava/lang/String;Ljava/lang/String;)V", &Bridge.action_sheet_show);
     if (!cacheRequired(jenv, "toast_show", "(Ljava/lang/String;Ljava/lang/String;)V", &Bridge.toast_show)) return -1;
     if (!cacheRequired(jenv, "webview_eval_js", "(Ljava/lang/String;)V", &Bridge.webview_eval_js)) return -1;
     if (!cacheRequired(jenv, "webview_post_message", "(Ljava/lang/String;)V", &Bridge.webview_post_message)) return -1;
@@ -5860,8 +5982,10 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "storage_save_to_media_store", .arity = 2, .fptr = nif_storage_save_to_media_store, .flags = 0 },
     .{ .name = "storage_external_files_dir", .arity = 1, .fptr = nif_storage_external_files_dir, .flags = 0 },
     .{ .name = "storage_save_to_photo_library", .arity = 1, .fptr = nif_storage_save_to_photo_library, .flags = 0 },
-    .{ .name = "alert_show", .arity = 3, .fptr = nif_alert_show, .flags = 0 },
-    .{ .name = "action_sheet_show", .arity = 2, .fptr = nif_action_sheet_show, .flags = 0 },
+    .{ .name = "alert_open", .arity = 6, .fptr = nif_alert_open, .flags = 0 },
+    .{ .name = "action_sheet_open", .arity = 5, .fptr = nif_action_sheet_open, .flags = 0 },
+    .{ .name = "alert_answer", .arity = 2, .fptr = nif_alert_answer, .flags = 0 },
+    .{ .name = "alert_dismiss", .arity = 1, .fptr = nif_alert_dismiss, .flags = 0 },
     .{ .name = "toast_show", .arity = 2, .fptr = nif_toast_show, .flags = 0 },
     .{ .name = "webview_eval_js", .arity = 1, .fptr = nif_webview_eval_js, .flags = 0 },
     .{ .name = "webview_post_message", .arity = 1, .fptr = nif_webview_post_message, .flags = 0 },

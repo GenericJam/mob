@@ -64,6 +64,16 @@ defmodule Mob.CapabilitiesTest do
       refute caps.view_tree
     end
 
+    test "a probe a native build is too old to report is false, not missing" do
+      # A build from before alert_answer existed answers without the key; it
+      # can't serve it, and `caps.alert_answer` must not raise or read nil.
+      caps = Mob.Test.classify_capabilities(%{tap_xy: true})
+
+      assert caps.alert_answer == false
+      assert caps.tap_xy
+      assert Enum.all?(Mob.Test.probe_keys(), &is_boolean(caps[&1]))
+    end
+
     test "an app predating the NIF is :unknown, not a guess" do
       caps = Mob.Test.classify_capabilities({:badrpc, {:EXIT, {:undef, []}}})
 

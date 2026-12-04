@@ -99,7 +99,9 @@ defmodule Mob.ComponentServer do
     platform = opts[:platform]
     nif = opts[:nif] || @default_nif
 
-    socket = Mob.Socket.new(module, platform: platform)
+    # An alert the component shows is answered to its screen (MOB-610).
+    socket =
+      module |> Mob.Socket.new(platform: platform) |> Mob.Socket.put_mob(:screen_pid, screen_pid)
 
     case module.mount(props, socket) do
       {:ok, socket} ->

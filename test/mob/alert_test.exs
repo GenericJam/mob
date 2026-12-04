@@ -1,8 +1,9 @@
 defmodule Mob.AlertTest do
   use ExUnit.Case, async: true
 
-  # Tests cover the pure encoding layer. NIF-calling functions (alert/2,
-  # action_sheet/2, toast/3) require a device and are tested on-device.
+  # Tests cover the pure encoding layer. What alert/2 and action_sheet/2
+  # record for tests is covered in screen_case_alert_test.exs and
+  # test_alerts_test.exs; the native dialogs need a device.
 
   # ── encode_buttons/1 ──────────────────────────────────────────────────────
 
