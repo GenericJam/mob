@@ -4765,14 +4765,28 @@ fn readBattery(status: *i32, capacity: *i32) void {
     defer jni.deleteLocalRef(jenv, bm_cls);
     const get_prop = jni.getMethodID(jenv, bm_cls, "getIntProperty", "(I)I");
     if (get_prop == null) return jni.exceptionClear(jenv);
+    // getIntProperty can rethrow a dead system server. Never make the next JNI
+    // call with an exception pending, and treat a throw as "unknown".
     status.* = callIntWithInt(jenv, bm, get_prop, battery.property_status);
+    if (takeException(jenv)) status.* = std.math.minInt(i32);
     capacity.* = callIntWithInt(jenv, bm, get_prop, battery.property_capacity);
-    jni.exceptionClear(jenv);
+    if (takeException(jenv)) capacity.* = std.math.minInt(i32);
+}
+
+// Clears a pending Java exception; true if there was one.
+fn takeException(env: *jni.JNIEnv) bool {
+    const ExceptionOccurred = fn (*jni.JNIEnv) callconv(.c) jni.JObject;
+    const occurred: *const ExceptionOccurred = @ptrCast(@alignCast(env.*.ExceptionOccurred.?));
+    const exc = occurred(env);
+    if (exc == null) return false;
+    jni.exceptionClear(env);
+    jni.deleteLocalRef(env, exc);
+    return true;
 }
 
 // Build.<field> / Build.VERSION.<field> as a binary; "" when unavailable.
 fn buildStringField(env: ?*erts.ErlNifEnv, class: [*:0]const u8, field: [*:0]const u8) erts.ERL_NIF_TERM {
-    const empty = erts.enif_make_string(env, "", erts.ERL_NIF_LATIN1);
+    const empty = cstrToBin(env, "", 0);
     var attached: c_int = 0;
     const jenv = get_jenv(&attached) orelse return empty;
     defer detachIfAttached(attached);
@@ -4793,7 +4807,10 @@ fn buildStringField(env: ?*erts.ErlNifEnv, class: [*:0]const u8, field: [*:0]con
     }
     const js = get_obj(jenv, cls, fid);
     if (js == null) return empty;
-    return jstringToBin(env, jenv, js);
+    defer jni.deleteLocalRef(jenv, js);
+    const utf = jni.getStringUTFChars(jenv, js) orelse return empty;
+    defer jni.releaseStringUTFChars(jenv, js, utf);
+    return cstrToBin(env, utf, std.mem.span(utf).len);
 }
 
 export fn nif_device_thermal_state(
@@ -6067,9 +6084,10 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "webview_go_back", .arity = 0, .fptr = nif_webview_go_back, .flags = 0 },
     .{ .name = "register_component", .arity = 1, .fptr = nif_register_component, .flags = 0 },
     .{ .name = "deregister_component", .arity = 1, .fptr = nif_deregister_component, .flags = 0 },
-    // Mob.Device — lifecycle events + queries (Android stubs except dispatcher set).
+    // Mob.Device — lifecycle events + queries.
     .{ .name = "device_set_dispatcher", .arity = 1, .fptr = nif_device_set_dispatcher, .flags = 0 },
-    .{ .name = "device_battery_state", .arity = 0, .fptr = nif_device_battery_state, .flags = 0 },
+    // Dirty: two BatteryManager.getIntProperty binder round-trips.
+    .{ .name = "device_battery_state", .arity = 0, .fptr = nif_device_battery_state, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
     .{ .name = "device_thermal_state", .arity = 0, .fptr = nif_device_thermal_state, .flags = 0 },
     .{ .name = "device_network_state", .arity = 0, .fptr = nif_device_network_state, .flags = 0 },
     .{ .name = "device_low_power_mode", .arity = 0, .fptr = nif_device_low_power_mode, .flags = 0 },

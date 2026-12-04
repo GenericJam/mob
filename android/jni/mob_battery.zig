@@ -8,13 +8,13 @@ pub const property_capacity: i32 = 4;
 pub const property_status: i32 = 6;
 
 /// BatteryManager.BATTERY_STATUS_* → Mob battery-state atom name.
-/// NOT_CHARGING (plugged in but not charging) maps to "unplugged" like
-/// DISCHARGING: iOS has no separate state for it and the battery is not
-/// gaining charge.
+/// NOT_CHARGING almost always means "plugged in, charging paused" (adaptive
+/// charging, charge limits, thermal hold); iOS reports a plugged-in, not-full
+/// battery as `.charging`, so it maps to "charging" too.
 pub fn stateAtom(status: i32) [*:0]const u8 {
     return switch (status) {
-        2 => "charging", // BATTERY_STATUS_CHARGING
-        3, 4 => "unplugged", // DISCHARGING, NOT_CHARGING
+        2, 4 => "charging", // BATTERY_STATUS_CHARGING, NOT_CHARGING
+        3 => "unplugged", // BATTERY_STATUS_DISCHARGING
         5 => "full", // BATTERY_STATUS_FULL
         else => "unknown", // BATTERY_STATUS_UNKNOWN, unsupported (MIN_VALUE)
     };
@@ -31,7 +31,7 @@ const std = @import("std");
 test "status mapping" {
     try std.testing.expectEqualStrings("charging", std.mem.span(stateAtom(2)));
     try std.testing.expectEqualStrings("unplugged", std.mem.span(stateAtom(3)));
-    try std.testing.expectEqualStrings("unplugged", std.mem.span(stateAtom(4)));
+    try std.testing.expectEqualStrings("charging", std.mem.span(stateAtom(4)));
     try std.testing.expectEqualStrings("full", std.mem.span(stateAtom(5)));
     try std.testing.expectEqualStrings("unknown", std.mem.span(stateAtom(1)));
     try std.testing.expectEqualStrings("unknown", std.mem.span(stateAtom(std.math.minInt(i32))));
