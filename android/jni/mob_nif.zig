@@ -4756,6 +4756,7 @@ fn readBattery(status: *i32, capacity: *i32) void {
     const get_service = jni.getMethodID(jenv, ctx_cls, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
     if (get_service == null) return jni.exceptionClear(jenv);
     const name = jni.newStringUTF(jenv, "batterymanager");
+    if (name == null) return jni.exceptionClear(jenv);
     defer jni.deleteLocalRef(jenv, name);
     const bm = callObjWithObj(jenv, ctx, get_service, name);
     if (bm == null) return jni.exceptionClear(jenv);
@@ -4808,7 +4809,10 @@ fn buildStringField(env: ?*erts.ErlNifEnv, class: [*:0]const u8, field: [*:0]con
     const js = get_obj(jenv, cls, fid);
     if (js == null) return empty;
     defer jni.deleteLocalRef(jenv, js);
-    const utf = jni.getStringUTFChars(jenv, js) orelse return empty;
+    const utf = jni.getStringUTFChars(jenv, js) orelse {
+        jni.exceptionClear(jenv);
+        return empty;
+    };
     defer jni.releaseStringUTFChars(jenv, js, utf);
     return cstrToBin(env, utf, std.mem.span(utf).len);
 }
