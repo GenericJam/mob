@@ -96,6 +96,8 @@ defmodule Mob.Renderer do
       Mob.Renderer.render(tree, :android, MockNIF)
   """
 
+  import Bitwise, only: [>>>: 2, &&&: 2]
+
   require Logger
 
   alias Mob.{Style, Theme, UI}
@@ -450,8 +452,6 @@ defmodule Mob.Renderer do
   # 0.5 a naive midpoint would pick: mid greys take dark icons.
   @spec dark_color?(non_neg_integer()) :: boolean()
   def dark_color?(argb) do
-    import Bitwise
-
     luminance =
       0.2126 * linear_channel(argb >>> 16 &&& 0xFF) +
         0.7152 * linear_channel(argb >>> 8 &&& 0xFF) +
