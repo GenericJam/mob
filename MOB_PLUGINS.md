@@ -286,8 +286,8 @@ A native view sends an event to its component's `handle_event/3` through
 the `send` closure `MobNativeViewRegistry` hands each factory. On Android
 the generated `MobPluginBootstrap` passes it to every `factory`
 (`MobChart(props, send)`). On iOS the struct gets it only when the
-component opts in with `ios: %{swift_init: :props_send}` (needs a mob_dev
-newer than 0.7.39); the struct then declares `send` after `props`, so its
+component opts in with `ios: %{swift_init: :props_send}` (needs mob_dev
+0.7.40 or later); the struct then declares `send` after `props`, so its
 memberwise initializer matches the generated call:
 
 ```swift
@@ -318,7 +318,7 @@ the host build), and `:props_send` on a struct with no `send` fails it.
 An older mob_dev ignores `swift_init` and calls `MobChartView(props: props)`,
 so a struct that requires `send` fails the host's Swift build. A plugin
 using `:props_send` should say so in `host_requirements`, e.g.
-`"mob_dev newer than 0.7.39: the generated iOS bootstrap passes send to MobChartView"`.
+`"mob_dev 0.7.40 or later: the generated iOS bootstrap passes send to MobChartView"`.
 
 ## Tier 3 — multi-screen plugin
 
@@ -1089,8 +1089,8 @@ A NIF's Erlang module (the one whose `on_load` calls `erlang:load_nif/2`)
 is never replaced in a running app: reloading it would run `load_nif`
 again, which fails for a statically linked NIF that's already loaded and
 leaves every NIF function raising `:nif_not_loaded`. When it changed,
-`mix mob.deploy`, `mix mob.push` and `mix mob.watch` (mob_dev newer than
-0.7.39) skip it and name it. After `mix mob.deploy` the new BEAM is already
+`mix mob.deploy`, `mix mob.push` and `mix mob.watch` (mob_dev 0.7.40 or
+later) skip it and name it. After `mix mob.deploy` the new BEAM is already
 on the device, so restarting the app runs it (`mix mob.connect` restarts
 it); on a physical iPhone run `mix mob.deploy --native`. After
 `mix mob.push` or `mix mob.watch`, run `mix mob.deploy` first, then

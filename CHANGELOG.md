@@ -8,20 +8,14 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
-## [Unreleased]
-
-### Changed
-- **`Mob.UI.gpu_view/1` docs cover Android.** They said Android support was
-  "not in v1"; generated apps render it with a TextureView and GLES 3.0
-  (mob_new, MOB-559). The doc now gives the GLSL ES 3.0 shader contract and
-  the `%{ios: ..., android: ...}` shader map.
+## [0.9.41] - 2026-12-04
 
 ### Added
 - **`Mob.Device.screen_info/0`**: the screen's size, pixel ratio and safe-area
   insets in logical units, on both platforms and in release builds.
 - **`mob_nif`'s `-harness_nifs` attribute** lists the test-harness NIFs a
-  release build refuses, the one list of them. mob_dev's `mix mob.release`
-  reads it to fail a release whose app code calls one. (MOB-517)
+  release build refuses, the one list of them. mob_dev 0.7.40's
+  `mix mob.release` reads it to fail a release whose app code calls one. (MOB-517)
 - **Count the native events the bridge drops: `Mob.Test.dropped_events/1`.**
   Returns `%{kind => %{reason => count}}` for every event the iOS/Android
   bridge refused since boot (or since `Mob.Test.reset_dropped_events/1`):
@@ -76,7 +70,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   (and counted). A drag's `began`/`ended` resolve the same way, which removes
   the stale-handle cause of a lost `ended` (MOB-511). (MOB-509)
 
-### Changed
+### Changed (BREAKING)
 - **A tap tag must name its target, not its position.** Native events now
   survive a render that lands between the touch and the event (see Fixed), so a
   tag that stays the same while what it points at changes gets the late tap.
@@ -85,6 +79,12 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   `Mob.List` does this itself: a row's tag now also carries a hash of its item
   (its `:id` when it has one), so a tap on a row whose item changed under the
   finger is dropped. `handle_info` still gets `{:select, id, index}`. (MOB-509)
+
+### Changed
+- **`Mob.UI.gpu_view/1` docs cover Android.** They said Android support was
+  "not in v1"; generated apps render it with a TextureView and GLES 3.0
+  (mob_new 0.6.28, MOB-559). The doc now gives the GLSL ES 3.0 shader contract
+  and the `%{ios: ..., android: ...}` shader map.
 
 ## [0.9.40] - 2026-12-04
 
