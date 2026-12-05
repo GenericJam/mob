@@ -36,6 +36,7 @@ extern char *dlerror(void) __attribute__((weak));
 // whatever happens to be in the return register.
 #import "MobDemo-Bridging-Header.h"
 #include "erl_nif.h"
+#include "mob_event_drops.h"
 #include "mob_stored_queue.h"
 #include "mob_touch_throttle.h"
 #import <AVFoundation/AVFoundation.h>
@@ -328,50 +329,63 @@ static TapHandle *mob_resolve_build_tap_locked(MobTapSet *ts, int handle) {
     return &build[slot];
 }
 
-static int mob_snap_tap(MobEventRef ref, ErlNifEnv *msg_env, TapSnap *snap) {
-    int handle = mob_ref_handle(ref);
-    enif_mutex_lock(tap_mutex);
-    TapHandle *active = mob_resolve_active_tap_locked(mob_ref_set(ref), handle);
-    if (!active) {
-        enif_mutex_unlock(tap_mutex);
-        LOGD(@"rejected stale event handle %d", handle);
-        return 0;
-    }
-    snap->pid = active->pid;
-    snap->tag = enif_make_copy(msg_env, active->tag);
-    snap->seq = active->seq;
-    enif_mutex_unlock(tap_mutex);
-    return 1;
-}
-
-static int mob_snap_change_tap_locked(MobEventRef ref, ErlNifEnv *msg_env, TapSnap *snap) {
-    int handle = mob_ref_handle(ref);
-    MobTapSet *ts = mob_ref_set(ref);
+// How every native event finds its route (MOB-509): by identity. A handle from
+// the committed render resolves directly; one from an earlier render still
+// resolves when its slot has held the same PID and tag ever since that render
+// (identity_start_generation, carried across unchanged renders by set_root).
+// That is the window every event can fire in: set_root commits the new table on
+// the BEAM thread before the main thread applies the tree it describes, and a
+// screen that re-renders ~30x/s is inside it most of the time. Plain taps,
+// gestures and scrolls were generation-strict, which dropped most real taps on
+// such a screen (measured on Android: 10 of 14). A slot whose PID or tag
+// changed (another node now in the slot, or a tag that names something else:
+// Mob.List puts its item's hash in each row's tag for that reason) restarts its
+// identity run, so an old handle is still refused rather than routed to what
+// replaced it.
+static TapHandle *mob_resolve_tap_locked(MobTapSet *ts, int handle) {
     TapHandle *active = mob_resolve_active_tap_locked(ts, handle);
-    if (!active) {
-        uint32_t generation;
-        int slot;
-        if (!ts || !mob_decode_event_handle(handle, &generation, &slot))
-            return 0;
-        TapHandle *table = ts->tables[ts->active];
-        active = table && slot >= 0 && slot < ts->handle_next ? &table[slot] : NULL;
-        if (!active || !active->tag_env ||
-            !mob_generation_within_identity(generation, active->identity_start_generation,
-                                            ts->generations[ts->active]))
-            return 0;
-    }
-    snap->pid = active->pid;
-    snap->tag = enif_make_copy(msg_env, active->tag);
-    snap->seq = active->seq;
+    if (active)
+        return active;
+    uint32_t generation;
+    int slot;
+    if (!ts || !mob_decode_event_handle(handle, &generation, &slot))
+        return NULL;
+    TapHandle *table = ts->tables[ts->active];
+    TapHandle *tap = table && slot < ts->handle_next ? &table[slot] : NULL;
+    if (!tap || !tap->tag_env ||
+        !mob_generation_within_identity(generation, tap->identity_start_generation,
+                                        ts->generations[ts->active]))
+        return NULL;
+    return tap;
+}
+
+// Count a dropped event (MOB-512) and log it in debug builds. Throttled samples
+// are counted but not logged: the throttle discards them by design, at the
+// input rate, and NSLog is a synchronous write. Never call with tap_mutex held.
+static void mob_note_drop(MobDropKind kind, MobDropReason reason, int handle) {
+    mob_drop_record(kind, reason);
+    if (reason != MOB_DROP_THROTTLED)
+        LOGD(@"dropped %s event: %s (handle %d)", mob_drop_kind_names[kind],
+             mob_drop_reason_names[reason], handle);
+}
+
+// Caller holds tap_mutex and counts a failure itself, after unlocking.
+static int mob_snap_tap_locked(MobEventRef ref, ErlNifEnv *msg_env, TapSnap *snap) {
+    TapHandle *tap = mob_resolve_tap_locked(mob_ref_set(ref), mob_ref_handle(ref));
+    if (!tap)
+        return 0;
+    snap->pid = tap->pid;
+    snap->tag = enif_make_copy(msg_env, tap->tag);
+    snap->seq = tap->seq;
     return 1;
 }
 
-static int mob_snap_change_tap(MobEventRef ref, ErlNifEnv *msg_env, TapSnap *snap) {
+static int mob_snap_tap(MobEventRef ref, ErlNifEnv *msg_env, TapSnap *snap, MobDropKind kind) {
     enif_mutex_lock(tap_mutex);
-    int ok = mob_snap_change_tap_locked(ref, msg_env, snap);
+    int ok = mob_snap_tap_locked(ref, msg_env, snap);
     enif_mutex_unlock(tap_mutex);
     if (!ok)
-        LOGD(@"rejected stale event handle %d", mob_ref_handle(ref));
+        mob_note_drop(kind, mob_drop_unresolved(mob_ref_handle(ref)), mob_ref_handle(ref));
     return ok;
 }
 
@@ -408,17 +422,19 @@ static void mob_set_throttle_config(MobEventRef ref, int throttle_ms, int deboun
 }
 
 // Apply throttle/delta gating. Returns 1 if the event should fire, 0 if
-// it should be dropped. Updates per-handle state on accept.
+// it should be dropped, counting the drop against `kind`. Updates per-handle
+// state on accept.
 //
 // Defaults (when throttle/delta unset on a handle): use reasonable per-event
 // fallbacks so widgets that opt in without explicit config still get sane
 // gating.
-static int mob_throttle_check(MobEventRef ref, double x, double y, int default_throttle_ms,
-                              double default_delta) {
+static int mob_throttle_check(MobEventRef ref, MobDropKind kind, double x, double y,
+                              int default_throttle_ms, double default_delta) {
     enif_mutex_lock(tap_mutex);
-    TapHandle *h = mob_resolve_active_tap_locked(mob_ref_set(ref), mob_ref_handle(ref));
+    TapHandle *h = mob_resolve_tap_locked(mob_ref_set(ref), mob_ref_handle(ref));
     if (!h) {
         enif_mutex_unlock(tap_mutex);
+        mob_note_drop(kind, mob_drop_unresolved(mob_ref_handle(ref)), mob_ref_handle(ref));
         return 0;
     }
 
@@ -437,6 +453,7 @@ static int mob_throttle_check(MobEventRef ref, double x, double y, int default_t
         uint64_t elapsed_ms = (now_ns - h->last_emit_ns) / 1000000ULL;
         if ((int)elapsed_ms < throttle_ms) {
             enif_mutex_unlock(tap_mutex);
+            mob_drop_record(kind, MOB_DROP_THROTTLED);
             return 0;
         }
     }
@@ -444,6 +461,7 @@ static int mob_throttle_check(MobEventRef ref, double x, double y, int default_t
     // Delta gate
     if (h->last_emit_ns > 0 && dist < delta_threshold) {
         enif_mutex_unlock(tap_mutex);
+        mob_drop_record(kind, MOB_DROP_THROTTLED);
         return 0;
     }
 
@@ -513,17 +531,16 @@ static void mob_note_ui_event(void) {
     atomic_fetch_add_explicit(&g_ui_event_seq, 1, memory_order_relaxed);
 }
 
-// Called from node onTap blocks — routes tap to BEAM via enif_send.
-// identity_tolerant picks the lookup: NO (mob_send_tap) is generation-strict,
-// YES (mob_send_press_tap) accepts the same slot, PID and tag across renders.
-static void mob_send_tap_with(MobEventRef handle, BOOL identity_tolerant) {
+// Called from node onTap blocks — routes tap to BEAM via enif_send. Resolves
+// by identity like every event (mob_resolve_tap_locked), so a node that
+// re-renders between the finger's down and up — press in/out observers, or any
+// node on a screen that animates — still gets its tap.
+static void mob_send_tap(MobEventRef handle) {
     ErlNifEnv *msg_env = enif_alloc_env();
     if (!msg_env)
         return;
     TapSnap snap;
-    int ok = identity_tolerant ? mob_snap_change_tap(handle, msg_env, &snap)
-                               : mob_snap_tap(handle, msg_env, &snap);
-    if (!ok) {
+    if (!mob_snap_tap(handle, msg_env, &snap, MOB_DROP_TAP)) {
         enif_free_env(msg_env);
         return;
     }
@@ -534,49 +551,15 @@ static void mob_send_tap_with(MobEventRef handle, BOOL identity_tolerant) {
     enif_free_env(msg_env);
 }
 
-// Generation-strict: a handle from an earlier render is dropped, so a
-// positional tag (Mob.List's {:select, id, index}) never reaches a row that
-// moved under it.
-static void mob_send_tap(MobEventRef handle) {
-    mob_send_tap_with(handle, NO);
-}
-
-// The tap of a node that also declares on_press_in / on_press_out (MOB-380).
-// Identity-tolerant (mob_snap_change_tap: same slot, PID and tag across
-// renders): press_in usually re-renders the screen, and set_root commits the
-// new table on the BEAM thread before the main thread applies the new tree, so
-// the lift that completes the tap fires the old node's handle; a strict check
-// dropped those taps (measured on Android, 1-6 of 20). The identity check still
-// rejects a handle whose slot now means another handler. Plain taps stay strict.
-static void mob_send_press_tap(MobEventRef handle) {
-    mob_send_tap_with(handle, YES);
-}
-
 // ── Focus / blur / submit senders ────────────────────────────────────────────
 // Called from MobTextField SwiftUI view when focus state changes or return key tapped.
 
-static void mob_send_event(MobEventRef handle, const char *atom) {
+static void mob_send_event(MobEventRef handle, const char *atom, MobDropKind kind) {
     ErlNifEnv *msg_env = enif_alloc_env();
     if (!msg_env)
         return;
     TapSnap snap;
-    if (!mob_snap_tap(handle, msg_env, &snap)) {
-        enif_free_env(msg_env);
-        return;
-    }
-
-    mob_note_ui_event();
-    ERL_NIF_TERM msg = enif_make_tuple2(msg_env, enif_make_atom(msg_env, atom), snap.tag);
-    enif_send(NULL, &snap.pid, msg_env, msg);
-    enif_free_env(msg_env);
-}
-
-static void mob_send_identity_event(MobEventRef handle, const char *atom) {
-    ErlNifEnv *msg_env = enif_alloc_env();
-    if (!msg_env)
-        return;
-    TapSnap snap;
-    if (!mob_snap_change_tap(handle, msg_env, &snap)) {
+    if (!mob_snap_tap(handle, msg_env, &snap, kind)) {
         enif_free_env(msg_env);
         return;
     }
@@ -588,19 +571,19 @@ static void mob_send_identity_event(MobEventRef handle, const char *atom) {
 }
 
 static void mob_send_focus(MobEventRef handle) {
-    mob_send_event(handle, "focus");
+    mob_send_event(handle, "focus", MOB_DROP_FOCUS);
 }
 static void mob_send_blur(MobEventRef handle) {
-    mob_send_event(handle, "blur");
+    mob_send_event(handle, "blur", MOB_DROP_BLUR);
 }
 static void mob_send_submit(MobEventRef handle) {
-    mob_send_event(handle, "submit");
+    mob_send_event(handle, "submit", MOB_DROP_SUBMIT);
 }
 static void mob_send_select(MobEventRef handle) {
-    mob_send_event(handle, "select");
+    mob_send_event(handle, "select", MOB_DROP_SELECT);
 }
 static void mob_send_dismiss(MobEventRef handle) {
-    mob_send_identity_event(handle, "dismiss");
+    mob_send_event(handle, "dismiss", MOB_DROP_DISMISS);
 }
 
 // IME composition. Sends {compose, tag, %{text: ..., phase: ...}} where
@@ -611,7 +594,7 @@ static void mob_send_compose(MobEventRef handle, const char *text, const char *p
     if (!msg_env)
         return;
     TapSnap snap;
-    if (!mob_snap_tap(handle, msg_env, &snap)) {
+    if (!mob_snap_tap(handle, msg_env, &snap, MOB_DROP_COMPOSE)) {
         enif_free_env(msg_env);
         return;
     }
@@ -645,22 +628,22 @@ static void mob_send_compose(MobEventRef handle, const char *text, const char *p
 // into onLongPress/onDoubleTap/onSwipe* callbacks on the MobNode.
 
 static void mob_send_long_press(MobEventRef handle) {
-    mob_send_event(handle, "long_press");
+    mob_send_event(handle, "long_press", MOB_DROP_LONG_PRESS);
 }
 static void mob_send_double_tap(MobEventRef handle) {
-    mob_send_event(handle, "double_tap");
+    mob_send_event(handle, "double_tap", MOB_DROP_DOUBLE_TAP);
 }
 static void mob_send_swipe_left(MobEventRef handle) {
-    mob_send_event(handle, "swipe_left");
+    mob_send_event(handle, "swipe_left", MOB_DROP_SWIPE);
 }
 static void mob_send_swipe_right(MobEventRef handle) {
-    mob_send_event(handle, "swipe_right");
+    mob_send_event(handle, "swipe_right", MOB_DROP_SWIPE);
 }
 static void mob_send_swipe_up(MobEventRef handle) {
-    mob_send_event(handle, "swipe_up");
+    mob_send_event(handle, "swipe_up", MOB_DROP_SWIPE);
 }
 static void mob_send_swipe_down(MobEventRef handle) {
-    mob_send_event(handle, "swipe_down");
+    mob_send_event(handle, "swipe_down", MOB_DROP_SWIPE);
 }
 
 // Generic on_swipe with direction: emits {swipe, tag, direction} where direction is an atom.
@@ -669,7 +652,7 @@ static void mob_send_swipe_with_direction(MobEventRef handle, const char *direct
     if (!msg_env)
         return;
     TapSnap snap;
-    if (!mob_snap_tap(handle, msg_env, &snap)) {
+    if (!mob_snap_tap(handle, msg_env, &snap, MOB_DROP_SWIPE)) {
         enif_free_env(msg_env);
         return;
     }
@@ -686,12 +669,12 @@ static void mob_send_swipe_with_direction(MobEventRef handle, const char *direct
 // the gesture senders above, the two are resolved together, at touch-down, and
 // are deliberately not generation-strict:
 //
-// * Both handles resolve with mob_snap_change_tap (same slot, PID and tag
-//   across renders), the allowance change events get. press_in usually makes
-//   the screen re-render, and set_root commits the new table on the BEAM
-//   thread before the main thread has the new tree; a strict check drops an
-//   event fired in that window, which for press_in is a press that never
-//   happened and for press_out is a press that never ends.
+// * Both handles resolve by identity (mob_resolve_tap_locked: same slot, PID
+//   and tag across renders), like every event. press_in usually makes the
+//   screen re-render, and set_root commits the new table on the BEAM thread
+//   before the main thread has the new tree; a strict check drops an event
+//   fired in that window, which for press_in is a press that never happened
+//   and for press_out is a press that never ends.
 // * press_out's PID and tag are snapshotted BEFORE press_in is sent, and if
 //   either fails to resolve nothing is sent. The release block then sends from
 //   the snapshot, so no later render, slot reshuffle or the node leaving the
@@ -737,7 +720,7 @@ static int mob_send_press_in(MobEventRef handle) {
     if (!msg_env)
         return 0;
     TapSnap snap;
-    if (!mob_snap_change_tap(handle, msg_env, &snap)) {
+    if (!mob_snap_tap(handle, msg_env, &snap, MOB_DROP_PRESS)) {
         enif_free_env(msg_env);
         return 0;
     }
@@ -758,7 +741,7 @@ static void (^mob_begin_press(MobEventRef in_handle, MobEventRef out_handle))(vo
         if (!env)
             return nil;
         TapSnap snap;
-        if (!mob_snap_change_tap(out_handle, env, &snap)) {
+        if (!mob_snap_tap(out_handle, env, &snap, MOB_DROP_PRESS)) {
             enif_free_env(env);
             return nil;
         }
@@ -782,7 +765,7 @@ static void (^mob_begin_press(MobEventRef in_handle, MobEventRef out_handle))(vo
 // block SwiftUI keeps for that UITouch. Like press_out, the rest of a
 // pointer's stream is sent from routing copied at its down: a pad re-renders
 // on every hit, and a handle looked up again at the lift could be stale. The
-// down resolves identity-tolerantly (mob_snap_change_tap) because a second
+// down resolves by identity (mob_resolve_tap_locked) because a second
 // finger can land between the BEAM's set_root and the main thread applying
 // the tree it describes. The pointer also holds its own move throttle
 // (mob_touch_throttle.h): the per-handle throttle fields are one position per
@@ -836,7 +819,7 @@ static MobTouchSink _Nullable mob_touch_down(MobEventRef handle, int move_thrott
     if (!keep)
         return nil;
     TapSnap snap;
-    if (!mob_snap_change_tap(handle, keep, &snap)) {
+    if (!mob_snap_tap(handle, keep, &snap, MOB_DROP_TOUCH)) {
         enif_free_env(keep);
         return nil;
     }
@@ -859,8 +842,10 @@ static MobTouchSink _Nullable mob_touch_down(MobEventRef handle, int move_thrott
       if (!pointer->env)
           return;
       if (phase == 0) {
-          if (!mob_touch_move_due(&pointer->gate, pts, px, py))
+          if (!mob_touch_move_due(&pointer->gate, pts, px, py)) {
+              mob_drop_record(MOB_DROP_TOUCH, MOB_DROP_THROTTLED);
               return;
+          }
           ErlNifEnv *move_env = enif_alloc_env();
           if (!move_env)
               return;
@@ -920,14 +905,14 @@ static void mob_send_scroll(MobEventRef handle, double x, double y, double dx, d
     // boundaries are too important to drop).
     int is_phase_boundary = (strcmp(phase, "began") == 0) || (strcmp(phase, "ended") == 0);
 
-    if (!is_phase_boundary && !mob_throttle_check(handle, x, y, 33, 1.0))
+    if (!is_phase_boundary && !mob_throttle_check(handle, MOB_DROP_SCROLL, x, y, 33, 1.0))
         return;
 
     ErlNifEnv *msg_env = enif_alloc_env();
     if (!msg_env)
         return;
     TapSnap snap;
-    if (!mob_snap_tap(handle, msg_env, &snap)) {
+    if (!mob_snap_tap(handle, msg_env, &snap, MOB_DROP_SCROLL)) {
         enif_free_env(msg_env);
         return;
     }
@@ -944,14 +929,14 @@ static void mob_send_scroll(MobEventRef handle, double x, double y, double dx, d
 static void mob_send_drag(MobEventRef handle, double x, double y, double dx, double dy,
                           const char *phase) {
     int is_phase_boundary = (strcmp(phase, "began") == 0) || (strcmp(phase, "ended") == 0);
-    if (!is_phase_boundary && !mob_throttle_check(handle, x, y, 16, 1.0))
+    if (!is_phase_boundary && !mob_throttle_check(handle, MOB_DROP_DRAG, x, y, 16, 1.0))
         return;
 
     ErlNifEnv *msg_env = enif_alloc_env();
     if (!msg_env)
         return;
     TapSnap snap;
-    if (!mob_snap_tap(handle, msg_env, &snap)) {
+    if (!mob_snap_tap(handle, msg_env, &snap, MOB_DROP_DRAG)) {
         enif_free_env(msg_env);
         return;
     }
@@ -980,14 +965,14 @@ static void mob_send_drag(MobEventRef handle, double x, double y, double dx, dou
 
 static void mob_send_pinch(MobEventRef handle, double scale, double velocity, const char *phase) {
     int is_phase_boundary = (strcmp(phase, "began") == 0) || (strcmp(phase, "ended") == 0);
-    if (!is_phase_boundary && !mob_throttle_check(handle, scale, 0, 16, 0.01))
+    if (!is_phase_boundary && !mob_throttle_check(handle, MOB_DROP_PINCH, scale, 0, 16, 0.01))
         return;
 
     ErlNifEnv *msg_env = enif_alloc_env();
     if (!msg_env)
         return;
     TapSnap snap;
-    if (!mob_snap_tap(handle, msg_env, &snap)) {
+    if (!mob_snap_tap(handle, msg_env, &snap, MOB_DROP_PINCH)) {
         enif_free_env(msg_env);
         return;
     }
@@ -1014,14 +999,14 @@ static void mob_send_pinch(MobEventRef handle, double scale, double velocity, co
 static void mob_send_rotate(MobEventRef handle, double degrees, double velocity,
                             const char *phase) {
     int is_phase_boundary = (strcmp(phase, "began") == 0) || (strcmp(phase, "ended") == 0);
-    if (!is_phase_boundary && !mob_throttle_check(handle, degrees, 0, 16, 1.0))
+    if (!is_phase_boundary && !mob_throttle_check(handle, MOB_DROP_ROTATE, degrees, 0, 16, 1.0))
         return;
 
     ErlNifEnv *msg_env = enif_alloc_env();
     if (!msg_env)
         return;
     TapSnap snap;
-    if (!mob_snap_tap(handle, msg_env, &snap)) {
+    if (!mob_snap_tap(handle, msg_env, &snap, MOB_DROP_ROTATE)) {
         enif_free_env(msg_env);
         return;
     }
@@ -1046,14 +1031,14 @@ static void mob_send_rotate(MobEventRef handle, double degrees, double velocity,
 }
 
 static void mob_send_pointer_move(MobEventRef handle, double x, double y) {
-    if (!mob_throttle_check(handle, x, y, 33, 4.0))
+    if (!mob_throttle_check(handle, MOB_DROP_POINTER_MOVE, x, y, 33, 4.0))
         return;
 
     ErlNifEnv *msg_env = enif_alloc_env();
     if (!msg_env)
         return;
     TapSnap snap;
-    if (!mob_snap_tap(handle, msg_env, &snap)) {
+    if (!mob_snap_tap(handle, msg_env, &snap, MOB_DROP_POINTER_MOVE)) {
         enif_free_env(msg_env);
         return;
     }
@@ -1081,19 +1066,19 @@ static void mob_send_pointer_move(MobEventRef handle, double x, double y) {
 
 // ── Batch 5 Tier 2 senders — semantic single-fire scroll events ─────────────
 static void mob_send_scroll_began(MobEventRef handle) {
-    mob_send_event(handle, "scroll_began");
+    mob_send_event(handle, "scroll_began", MOB_DROP_SCROLL);
 }
 static void mob_send_scroll_ended(MobEventRef handle) {
-    mob_send_event(handle, "scroll_ended");
+    mob_send_event(handle, "scroll_ended", MOB_DROP_SCROLL);
 }
 static void mob_send_scroll_settled(MobEventRef handle) {
-    mob_send_event(handle, "scroll_settled");
+    mob_send_event(handle, "scroll_settled", MOB_DROP_SCROLL);
 }
 static void mob_send_top_reached(MobEventRef handle) {
-    mob_send_event(handle, "top_reached");
+    mob_send_event(handle, "top_reached", MOB_DROP_SCROLL);
 }
 static void mob_send_scrolled_past(MobEventRef handle) {
-    mob_send_event(handle, "scrolled_past");
+    mob_send_event(handle, "scrolled_past", MOB_DROP_SCROLL);
 }
 
 // ── Window scenes (MOB-245) ───────────────────────────────────────────────────
@@ -1826,7 +1811,7 @@ static void mob_send_change(MobEventRef handle, ERL_NIF_TERM value_term) {
     if (!msg_env)
         return;
     TapSnap snap;
-    if (!mob_snap_change_tap(handle, msg_env, &snap)) {
+    if (!mob_snap_tap(handle, msg_env, &snap, MOB_DROP_CHANGE)) {
         enif_free_env(msg_env);
         return;
     }
@@ -1880,12 +1865,17 @@ static void mob_send_text_final(MobEventRef change_handle, MobEventRef submit_ha
     TapSnap submit_snap;
     TapSnap blur_snap;
     enif_mutex_lock(tap_mutex);
-    int change_ok =
-        change_env && mob_snap_change_tap_locked(change_handle, change_env, &change_snap);
-    int submit_ok =
-        submit_env && mob_snap_change_tap_locked(submit_handle, submit_env, &submit_snap);
-    int blur_ok = blur_env && mob_snap_change_tap_locked(blur_handle, blur_env, &blur_snap);
+    int change_ok = change_env && mob_snap_tap_locked(change_handle, change_env, &change_snap);
+    int submit_ok = submit_env && mob_snap_tap_locked(submit_handle, submit_env, &submit_snap);
+    int blur_ok = blur_env && mob_snap_tap_locked(blur_handle, blur_env, &blur_snap);
     enif_mutex_unlock(tap_mutex);
+
+    if (change_env && !change_ok)
+        mob_note_drop(MOB_DROP_CHANGE, MOB_DROP_STALE_HANDLE, mob_ref_handle(change_handle));
+    if (submit_env && !submit_ok)
+        mob_note_drop(MOB_DROP_SUBMIT, MOB_DROP_STALE_HANDLE, mob_ref_handle(submit_handle));
+    if (blur_env && !blur_ok)
+        mob_note_drop(MOB_DROP_BLUR, MOB_DROP_STALE_HANDLE, mob_ref_handle(blur_handle));
 
     if (change_ok) {
         size_t len = strlen(utf8);
@@ -2492,21 +2482,9 @@ static MobNode *mob_node_from_dict(NSDictionary *dict) {
         id onTap = pv[MOB_PROP_on_tap];
         if (onTap && [onTap isKindOfClass:[NSNumber class]]) {
             MobEventRef handle = mob_event_ref([onTap intValue]);
-            // A node that observes press in/out or on_touch re-renders
-            // mid-touch (its down usually changes the screen), so its tap
-            // resolves identity-tolerantly; every other tap stays strict.
-            BOOL pressNode = [pv[MOB_PROP_on_press_in] isKindOfClass:[NSNumber class]] ||
-                             [pv[MOB_PROP_on_press_out] isKindOfClass:[NSNumber class]] ||
-                             [pv[MOB_PROP_on_touch] isKindOfClass:[NSNumber class]];
-            if (pressNode) {
-                node.onTap = ^{
-                  mob_send_press_tap(handle);
-                };
-            } else {
-                node.onTap = ^{
-                  mob_send_tap(handle);
-                };
-            }
+            node.onTap = ^{
+              mob_send_tap(handle);
+            };
         }
 
         id placeholder = pv[MOB_PROP_placeholder];
@@ -10169,12 +10147,15 @@ static ERL_NIF_TERM nif_resolve_ipv4(ErlNifEnv *env, int argc, const ERL_NIF_TER
 void mob_send_component_event(int handle, const char *event, const char *payload_json) {
     uint32_t generation;
     int slot;
-    if (!mob_decode_event_handle(handle, &generation, &slot))
+    if (!mob_decode_event_handle(handle, &generation, &slot)) {
+        mob_note_drop(MOB_DROP_COMPONENT, mob_drop_unresolved(handle), handle);
         return;
+    }
 
     enif_mutex_lock(component_mutex);
     if (!component_handles[slot].active || component_handles[slot].generation != generation) {
         enif_mutex_unlock(component_mutex);
+        mob_note_drop(MOB_DROP_COMPONENT, MOB_DROP_STALE_HANDLE, handle);
         return;
     }
     ErlNifPid pid = component_handles[slot].pid;
@@ -10723,6 +10704,35 @@ static ERL_NIF_TERM nif_post_mortem_android_drain(ErlNifEnv *env, int argc,
     return enif_make_list(env, 0);
 }
 
+// dropped_events/0 — [{Kind, Reason, Count}] for every native event kind/reason
+// the bridge has dropped since boot (or the last reset), in mob_event_drops.h
+// order; kinds with no drops are left out (MOB-512). In release builds too:
+// it reads counters, not UI, and a shipped app's drops are worth reporting.
+static ERL_NIF_TERM nif_dropped_events(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    (void)argc;
+    (void)argv;
+    ERL_NIF_TERM items[MOB_DROP_KIND_COUNT * MOB_DROP_REASON_COUNT];
+    unsigned n = 0;
+    for (int k = 0; k < MOB_DROP_KIND_COUNT; k++) {
+        for (int r = 0; r < MOB_DROP_REASON_COUNT; r++) {
+            uint64_t count = mob_drop_count((MobDropKind)k, (MobDropReason)r);
+            if (count > 0)
+                items[n++] = enif_make_tuple3(env, enif_make_atom(env, mob_drop_kind_names[k]),
+                                              enif_make_atom(env, mob_drop_reason_names[r]),
+                                              enif_make_uint64(env, count));
+        }
+    }
+    return enif_make_list_from_array(env, items, n);
+}
+
+// reset_dropped_events/0 — zero every counter dropped_events/0 reports.
+static ERL_NIF_TERM nif_reset_dropped_events(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    (void)argc;
+    (void)argv;
+    mob_drop_reset();
+    return enif_make_atom(env, "ok");
+}
+
 // Scheduling notes for nif_funcs[] below — see decisions/2026-04-28-dirty-nifs.md
 // for the full rationale. Short version: most NIFs here either dispatch_async
 // to the main queue and return in microseconds, or dispatch_sync but read a
@@ -10780,6 +10790,8 @@ static ErlNifFunc nif_funcs[] = {
     {"swipe_xy", 4, nif_swipe_xy, ERL_NIF_DIRTY_JOB_IO_BOUND},
 #endif
     {"capabilities", 0, nif_capabilities, 0},
+    {"dropped_events", 0, nif_dropped_events, 0},
+    {"reset_dropped_events", 0, nif_reset_dropped_events, 0},
 #if !MOB_RELEASE || defined(MOB_ENABLE_SCREENSHOT)
     {"screenshot", 3, nif_screenshot, ERL_NIF_DIRTY_JOB_CPU_BOUND},
 #endif

@@ -188,15 +188,79 @@ defmodule Mob.NativeEventHandleTest do
   test "all active event-table lookups share generation validation" do
     assert @android_source =~ "fn resolveActiveTapLocked(handle: c_int) ?*TapHandle"
 
-    assert Enum.count(Regex.scan(~r/resolveActiveTapLocked\(handle\)/, @android_source)) >= 3
-
     refute @android_source =~ "handle >= tap_active_count"
     refute @android_source =~ "tap_tables[tap_active][@intCast(handle)]"
   end
 
+  # Names of the functions in `source` whose body calls `callee`. Function
+  # bodies end at a closing brace in column 0 on both platforms.
+  defp callers(source, callee, header_regex) do
+    source
+    |> String.split(~r/\n}\n/)
+    |> Enum.filter(&String.contains?(&1, callee <> "("))
+    |> Enum.flat_map(fn chunk ->
+      case Regex.scan(header_regex, chunk) |> List.last() do
+        [_, name] -> [name]
+        nil -> []
+      end
+    end)
+    |> Enum.reject(&(&1 == callee))
+    |> Enum.sort()
+  end
+
+  # MOB-509: senders used to pick between a generation-strict lookup and an
+  # identity-tolerant one. The strict one dropped 10 of 14 real taps on a screen
+  # re-rendering ~30x/s. Every event now resolves through the identity lookup;
+  # a sender that calls the strict one directly brings MOB-509 back for its
+  # event. The strict lookup is left to set_throttle_config (which runs against
+  # the tree just committed, so its handles are current by definition).
+  test "events resolve only through the identity lookup" do
+    zig_fn = ~r/^(?:pub )?(?:export )?(?:inline )?fn (\w+)\(/m
+
+    assert callers(@android_source, "resolveActiveTapLocked", zig_fn) == [
+             "mob_set_throttle_config"
+           ]
+
+    assert callers(@android_source, "resolveTapLocked", zig_fn) == [
+             "snapTap",
+             "throttleCheck"
+           ]
+
+    [_, resolve] = String.split(@android_source, "fn resolveTapLocked(", parts: 2)
+    [resolve, _] = String.split(resolve, "\n}\n", parts: 2)
+    assert resolve =~ "tap_handle_codec.resolve("
+
+    refute @android_source =~ "snapChangeTap"
+    refute @android_source =~ "sendIdentityEvent"
+
+    objc_fn = ~r/^static [^\n(]*?\*?\b(\w+)\(/m
+
+    # mob_handle_meta reads seq for an envelope; it routes nothing.
+    assert callers(@ios_source, "mob_resolve_active_tap_locked", objc_fn) == [
+             "mob_handle_meta",
+             "mob_resolve_tap_locked",
+             "mob_set_throttle_config"
+           ]
+
+    assert callers(@ios_source, "mob_resolve_tap_locked", objc_fn) == [
+             "mob_snap_tap_locked",
+             "mob_throttle_check"
+           ]
+
+    [_, ios_resolve] =
+      String.split(@ios_source, "static TapHandle *mob_resolve_tap_locked(", parts: 2)
+
+    [ios_resolve, _] = String.split(ios_resolve, "\n}\n", parts: 2)
+    assert ios_resolve =~ "mob_generation_within_identity("
+
+    refute @ios_source =~ "mob_snap_change_tap"
+    refute @ios_source =~ "mob_send_identity_event"
+    refute @ios_source =~ "mob_send_press_tap"
+  end
+
   test "sender tags are copied before the tap-table lock is released" do
-    [_, snap] = String.split(@android_source, "fn snapTap", parts: 2)
-    [snap, _] = String.split(snap, "fn snapChangeTap", parts: 2)
+    [_, snap] = String.split(@android_source, "fn snapTap(", parts: 2)
+    [snap, _] = String.split(snap, "\n}\n", parts: 2)
 
     {lock, _} = :binary.match(snap, "erts.enif_mutex_lock(tap_mutex)")
     {copy, _} = :binary.match(snap, "copyTap(h, env)")
@@ -204,33 +268,37 @@ defmodule Mob.NativeEventHandleTest do
 
     assert lock < copy and copy < unlock
     assert @android_source =~ "erts.enif_make_copy(env, tap.tag)"
-    assert snap =~ "resolveActiveTapLocked(handle) orelse {"
+    assert snap =~ "resolveTapLocked(handle) orelse {"
     assert Enum.count(:binary.matches(snap, "erts.enif_mutex_unlock(tap_mutex)")) == 2
+
+    # The drop is counted and logged after the unlock: the log writes
+    # synchronously, and holding tap_mutex across it stalls every sender.
+    [_, miss] = String.split(snap, "resolveTapLocked(handle) orelse {", parts: 2)
+    {miss_unlock, _} = :binary.match(miss, "erts.enif_mutex_unlock(tap_mutex)")
+    {note, _} = :binary.match(miss, "noteDrop(")
+    assert miss_unlock < note
   end
 
   test "every tag snapshot owns and frees its delivery environment" do
-    snapshots = Regex.scan(~r/snapTap\(handle, env\)/, @android_source)
+    snapshots = Regex.scan(~r/snapTap\(handle, env, (?:\.\w+|kind)\)/, @android_source)
 
     allocated_snapshots =
       Regex.scan(
-        ~r/const env = erts\.enif_alloc_env\(\) orelse return;\s+defer erts\.enif_free_env\(env\);\s+const snap = snapTap\(handle, env\) orelse return;/,
+        ~r/const env = erts\.enif_alloc_env\(\) orelse return;\s+defer erts\.enif_free_env\(env\);\s+const snap = snapTap\(handle, env, (?:\.\w+|kind)\) orelse return;/,
         @android_source
       )
 
-    assert Enum.count(snapshots) == 8
+    assert Enum.count(snapshots) == 9
     assert length(allocated_snapshots) == length(snapshots)
-
-    assert @android_source =~
-             ~r/defer erts\.enif_free_env\(env\);\s+const snap = snapChangeTap\(handle, env\) orelse return;/
   end
 
   test "identity events tolerate stale handles across unchanged renders" do
-    assert @android_source =~ "fn snapChangeTap(handle: c_int, env: ?*erts.ErlNifEnv) ?TapSnap"
+    assert @android_source =~ "fn resolveTapLocked(handle: c_int) ?*TapHandle"
     assert @android_source =~ "identity_start_generation: u32"
-    assert @android_source =~ "tap_handle_codec.generationWithinIdentity"
+    assert @android_source =~ "tap_handle_codec.resolve("
     assert @android_source =~ "prior.pid.pid == current.pid.pid"
     assert @android_source =~ "erts.enif_compare(prior.tag, current.tag) == 0"
-    assert @ios_source =~ "mob_snap_change_tap"
+    assert @ios_source =~ "mob_resolve_tap_locked"
     assert @ios_source =~ "identity_start_generation"
     assert @ios_source =~ "mob_generation_within_identity"
     assert @ios_source =~ "previous[slot].pid.pid == build[slot].pid.pid"
@@ -267,88 +335,64 @@ defmodule Mob.NativeEventHandleTest do
     assert ios_alloc < ios_publish
   end
 
-  test "animation-delayed dismissals use identity-preserving stale handling" do
-    [_, android_dismiss] =
-      String.split(@android_source, "pub export fn mob_send_dismiss", parts: 2)
-
-    [android_dismiss, _] =
-      String.split(android_dismiss, "pub export fn mob_send_change_str", parts: 2)
-
-    assert android_dismiss =~ "sendIdentityEvent(handle, \"dismiss\")"
-
-    [_, ios_dismiss] = String.split(@ios_source, "static void mob_send_dismiss", parts: 2)
-    [ios_dismiss, _] = String.split(ios_dismiss, "// IME composition", parts: 2)
-
-    assert ios_dismiss =~ "mob_send_identity_event(handle, \"dismiss\")"
-  end
-
-  # mob#173: Mob.Keyboard.dismiss/1 clears focus in the same handler that may
-  # re-render, so the blur lands after the new generation committed. Strict
-  # resolution dropped 6 of 8 of them on a Moto G.
-  test "Android blur resolves by identity, so a re-render does not drop it" do
-    [_, android_blur] = String.split(@android_source, "pub export fn mob_send_blur(", parts: 2)
-    [android_blur, _] = String.split(android_blur, "}", parts: 2)
-    assert android_blur =~ "sendIdentityEvent(handle, \"blur\")"
-  end
-
-  test "plain taps stay strict; press-node taps and press pairs survive a re-render" do
-    # A plain tap resolves generation-strictly: a stale positional tag such as
-    # Mob.List's {:select, id, index} must be dropped, not routed to whatever
-    # row now sits in that slot.
-    [_, android_tap] = String.split(@android_source, "pub export fn mob_send_tap(", parts: 2)
-    [android_tap, _] = String.split(android_tap, "}", parts: 2)
-    assert android_tap =~ "sendEvent(handle, \"tap\")"
+  # MOB-509: a plain tap used to be generation-strict, so on a screen that
+  # re-renders ~30x/s most real taps carried the previous render's handle and
+  # were dropped. MOB-380 had already moved press-node taps, dismissals and
+  # blurs (mob#173) to identity resolution one by one; every one of them, and
+  # the plain tap, now goes through the same sender.
+  test "taps, dismissals and blurs share the one identity-resolving sender" do
+    for {fun, call} <- [
+          {"mob_send_tap(", ~s|sendEvent(handle, "tap", .tap)|},
+          {"mob_send_press_tap(", ~s|sendEvent(handle, "tap", .tap)|},
+          {"mob_send_dismiss(", ~s|sendEvent(handle, "dismiss", .dismiss)|},
+          {"mob_send_blur(", ~s|sendEvent(handle, "blur", .blur)|}
+        ] do
+      [_, body] = String.split(@android_source, "pub export fn " <> fun, parts: 2)
+      [body, _] = String.split(body, "}", parts: 2)
+      assert body =~ call, "#{fun} must #{call}"
+    end
 
     [_, ios_tap] = String.split(@ios_source, "static void mob_send_tap(", parts: 2)
-    [ios_tap, _] = String.split(ios_tap, "}", parts: 2)
-    assert ios_tap =~ "mob_send_tap_with(handle, NO)"
+    [ios_tap, _] = String.split(ios_tap, "\n}\n", parts: 2)
+    assert ios_tap =~ "mob_snap_tap(handle, msg_env, &snap, MOB_DROP_TAP)"
 
-    # MOB-380: on_press_in almost always re-renders before the finger lifts, so
-    # the tap of a node that observes press in/out resolves by identity.
-    [_, android_press_tap] =
-      String.split(@android_source, "pub export fn mob_send_press_tap(", parts: 2)
+    [_, ios_dismiss] = String.split(@ios_source, "static void mob_send_dismiss(", parts: 2)
+    [ios_dismiss, _] = String.split(ios_dismiss, "}", parts: 2)
+    assert ios_dismiss =~ ~s|mob_send_event(handle, "dismiss", MOB_DROP_DISMISS)|
 
-    [android_press_tap, _] = String.split(android_press_tap, "}", parts: 2)
-    assert android_press_tap =~ "sendIdentityEvent(handle, \"tap\")"
-
-    [_, ios_press_tap] = String.split(@ios_source, "static void mob_send_press_tap(", parts: 2)
-    [ios_press_tap, _] = String.split(ios_press_tap, "}", parts: 2)
-    assert ios_press_tap =~ "mob_send_tap_with(handle, YES)"
-
-    [_, ios_with] = String.split(@ios_source, "static void mob_send_tap_with(", parts: 2)
-    [ios_with, _] = String.split(ios_with, "static void mob_send_tap(", parts: 2)
-    assert ios_with =~ "identity_tolerant ? mob_snap_change_tap(handle, msg_env, &snap)"
-    assert ios_with =~ ": mob_snap_tap(handle, msg_env, &snap)"
-
-    # iOS picks the tolerant sender only for a node declaring press in/out.
+    # iOS no longer picks a sender by whether the node observes press in/out.
     [_, ios_on_tap] = String.split(@ios_source, "id onTap = pv[MOB_PROP_on_tap];", parts: 2)
 
     [ios_on_tap, _] =
       String.split(ios_on_tap, "id placeholder = pv[MOB_PROP_placeholder];", parts: 2)
 
-    assert ios_on_tap =~ "pv[MOB_PROP_on_press_in]"
-    assert ios_on_tap =~ "pv[MOB_PROP_on_press_out]"
-    assert ios_on_tap =~ "mob_send_press_tap(handle)"
+    assert ios_on_tap =~ "mob_send_tap(handle)"
+    refute ios_on_tap =~ "MOB_PROP_on_press_in"
 
     # press_out's routing is copied at touch-down and sent from that copy.
     [_, begin] = String.split(@android_source, "pub export fn mob_press_begin(", parts: 2)
     [begin, _] = String.split(begin, "pub export fn mob_press_end(", parts: 2)
-    assert begin =~ "snapChangeTap(out_handle, keep)"
-    assert begin =~ "snapChangeTap(in_handle, env)"
-    {snap_out, _} = :binary.match(begin, "snapChangeTap(out_handle, keep)")
+    {snap_out, _} = :binary.match(begin, "snapTap(out_handle, keep, .press)")
+    assert begin =~ "snapTap(in_handle, env, .press)"
     {send_in, _} = :binary.match(begin, "erts.enif_send(null, &pid, env, msg)")
     assert snap_out < send_in
   end
 
   test "iOS copies every routed tag while holding the registry lock" do
-    [_, snap] = String.split(@ios_source, "static int mob_snap_tap", parts: 2)
-    [snap, _] = String.split(snap, "static int mob_snap_change_tap", parts: 2)
+    [_, locked] = String.split(@ios_source, "static int mob_snap_tap_locked(", parts: 2)
+    [locked, _] = String.split(locked, "\n}\n", parts: 2)
+    assert locked =~ "enif_make_copy(msg_env, tap->tag)"
+
+    [_, snap] = String.split(@ios_source, "static int mob_snap_tap(", parts: 2)
+    [snap, _] = String.split(snap, "\n}\n", parts: 2)
 
     {lock, _} = :binary.match(snap, "enif_mutex_lock(tap_mutex)")
-    {copy, _} = :binary.match(snap, "enif_make_copy(msg_env, active->tag)")
-    {unlock, _} = :binary.matches(snap, "enif_mutex_unlock(tap_mutex)") |> List.last()
+    {copy, _} = :binary.match(snap, "mob_snap_tap_locked(ref, msg_env, snap)")
+    {unlock, _} = :binary.match(snap, "enif_mutex_unlock(tap_mutex)")
+    {note, _} = :binary.match(snap, "mob_note_drop(")
 
     assert lock < copy and copy < unlock
+    assert unlock < note, "count and log a drop after unlocking: NSLog is a synchronous write"
   end
 
   test "component handles reject callbacks from reused slots on both platforms" do
@@ -356,11 +400,6 @@ defmodule Mob.NativeEventHandleTest do
     assert @android_source =~ "decodeComponentHandle"
     assert @ios_source =~ "component_handles[slot].generation"
     assert @ios_source =~ "mob_decode_event_handle(handle, &generation, &slot)"
-  end
-
-  test "native handle rejections are visible in debug logs" do
-    assert @android_source =~ "rejected stale event handle"
-    assert @ios_source =~ "rejected stale event handle"
   end
 
   test "throttle config lands in the table being BUILT, not the active one" do

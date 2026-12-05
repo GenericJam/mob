@@ -62,6 +62,14 @@ defmodule Mob.Event.BridgeTest do
       assert addr.instance == 47
     end
 
+    test "a real row tap's item hash does not change the address" do
+      assert Bridge.legacy_to_canonical(
+               {:tap, {:list, :contacts, :select, 47, 123_456}},
+               MyScreen
+             ) ==
+               Bridge.legacy_to_canonical({:tap, {:list, :contacts, :select, 47}}, MyScreen)
+    end
+
     test "list_id can be a binary (data-derived)" do
       assert {:ok, {:mob_event, addr, :select, nil}} =
                Bridge.legacy_to_canonical({:tap, {:list, "contacts", :select, 0}}, MyScreen)

@@ -48,14 +48,15 @@ defmodule Mob.NifSchedulingCompletenessTest do
     audio_play audio_play_at audio_set_volume audio_start_input_metering
     audio_start_recording audio_stop_input_metering audio_stop_playback
     audio_stop_recording capabilities clear_taps clipboard_put
-    deregister_component device_app_version device_keep_awake
+    deregister_component device_app_version device_keep_awake dropped_events
     device_lock_orientation device_low_power_mode device_model
     device_network_state device_os_version
     device_set_dispatcher device_thermal_state exit_app files_pick haptic log
     motion_start motion_stop native_stats_enable open_settings open_url
     press_down_xy press_move_xy press_up_xy
     platform post_mortem_android_drain post_mortem_ios_drain register_component register_tap
-    request_permission scenes share_file share_text storage_dir storage_exclude_from_backup
+    request_permission reset_dropped_events scenes share_file share_text storage_dir
+    storage_exclude_from_backup
     storage_excluded_from_backup storage_external_files_dir
     storage_save_to_media_store storage_save_to_photo_library
     take_launch_link take_launch_notification take_opened_document toast_show torch tts_speak

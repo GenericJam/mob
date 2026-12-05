@@ -66,12 +66,69 @@ fn generationAge(active_generation: u32, prior_generation: u32) u32 {
         max_generation - prior_generation + active_generation;
 }
 
+/// The slot of `slots` (the committed table, `active_generation`'s) that
+/// `handle` still reaches, or null (MOB-509). A handle reaches its slot while
+/// the slot is in use (`tag_env` set) and has held the same registration (pid
+/// and tag; set_root carries `identity_start_generation` forward while they
+/// match) since the render that minted the handle. So a handle from the
+/// committed render always resolves, and one from an earlier render resolves
+/// unless its slot was given to something else in between. `slots` is any
+/// slice whose elements have `tag_env` and `identity_start_generation`.
+pub fn resolve(handle: i32, active_generation: u32, slots: anytype) ?usize {
+    const decoded = decode(handle) orelse return null;
+    if (decoded.slot >= slots.len) return null;
+    const slot = &slots[decoded.slot];
+    if (slot.tag_env == null) return null;
+    if (!generationWithinIdentity(decoded.generation, slot.identity_start_generation, active_generation)) return null;
+    return decoded.slot;
+}
+
 test "round trips every slot through a positive generation-tagged handle" {
     for (0..slot_count) |slot| {
         const handle = encode(42, slot).?;
         try std.testing.expect(handle > 0);
         try std.testing.expectEqual(Decoded{ .generation = 42, .slot = slot }, decode(handle).?);
     }
+}
+
+const TestSlot = struct { tag_env: ?*const u8, identity_start_generation: u32 };
+const in_use: u8 = 0;
+
+test "resolve: a handle from the committed render reaches its slot" {
+    const slots = [_]TestSlot{ .{ .tag_env = &in_use, .identity_start_generation = 7 }, .{ .tag_env = &in_use, .identity_start_generation = 7 } };
+    try std.testing.expectEqual(@as(?usize, 1), resolve(encode(7, 1).?, 7, slots[0..]));
+}
+
+test "resolve: an older handle reaches a slot whose registration is unchanged since" {
+    // Slot 0 has held the same pid and tag since render 3; the screen is on 9.
+    const slots = [_]TestSlot{.{ .tag_env = &in_use, .identity_start_generation = 3 }};
+    try std.testing.expectEqual(@as(?usize, 0), resolve(encode(3, 0).?, 9, slots[0..]));
+    try std.testing.expectEqual(@as(?usize, 0), resolve(encode(8, 0).?, 9, slots[0..]));
+}
+
+test "resolve: an older handle is refused once its slot was given to another registration" {
+    // Slot 0's pid or tag changed at render 6 (a row that moved, another node).
+    // A handle minted before that names what used to be there.
+    const slots = [_]TestSlot{.{ .tag_env = &in_use, .identity_start_generation = 6 }};
+    try std.testing.expect(resolve(encode(5, 0).?, 9, slots[0..]) == null);
+    try std.testing.expectEqual(@as(?usize, 0), resolve(encode(6, 0).?, 9, slots[0..]));
+}
+
+test "resolve: free slots, slots past the committed count and sentinels are refused" {
+    const slots = [_]TestSlot{
+        .{ .tag_env = null, .identity_start_generation = 4 },
+        .{ .tag_env = &in_use, .identity_start_generation = 4 },
+    };
+    try std.testing.expect(resolve(encode(4, 0).?, 4, slots[0..]) == null);
+    try std.testing.expect(resolve(encode(4, 2).?, 4, slots[0..]) == null);
+    try std.testing.expect(resolve(-1, 4, slots[0..]) == null);
+    try std.testing.expect(resolve(0, 4, slots[0..]) == null);
+}
+
+test "resolve: identity spans a generation wrap" {
+    const slots = [_]TestSlot{.{ .tag_env = &in_use, .identity_start_generation = max_generation - 1 }};
+    try std.testing.expectEqual(@as(?usize, 0), resolve(encode(max_generation, 0).?, 2, slots[0..]));
+    try std.testing.expect(resolve(encode(max_generation - 2, 0).?, 2, slots[0..]) == null);
 }
 
 test "rejects invalid handles and encoding inputs" {

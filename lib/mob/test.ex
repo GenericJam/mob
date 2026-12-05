@@ -667,6 +667,77 @@ defmodule Mob.Test do
     do: @probe_keys |> Map.new(&{&1, false}) |> Map.put(:dist_rpc, false)
 
   @doc """
+  Native events the bridge dropped instead of delivering, by kind and reason.
+
+  A real touch reaches the screen through the native bridge, which resolves
+  the node's event handle and can refuse it. `tap/3` and `send_message/3`
+  skip that path, so a test driving them never sees those losses; drive the
+  UI natively (`tap_xy/3`, `adb shell input tap`, a person) and read this
+  before and after.
+
+      Mob.Test.reset_dropped_events(node)
+      # ... 20 real taps ...
+      Mob.Test.dropped_events(node)
+      #=> %{drag: %{throttled: 41}}       # nothing lost but throttled samples
+      #=> %{tap: %{stale_handle: 3}}      # 3 taps never reached the screen
+
+  Kinds with no drops are absent, so `%{}` means nothing was dropped.
+
+  Kinds: `:tap`, `:press` (press_in/press_out), `:long_press`, `:double_tap`,
+  `:swipe`, `:change`, `:focus`, `:blur`, `:submit`, `:select`, `:dismiss`,
+  `:compose`, `:scroll` (including `scroll_began`/`scroll_ended`/... and
+  `top_reached`/`scrolled_past`), `:drag`, `:pinch`, `:rotate`,
+  `:pointer_move`, `:touch`, `:component`.
+
+  Reasons:
+
+    * `:stale_handle` — the handle no longer resolves: it was minted by an
+      earlier render and its slot now holds another pid or tag, or the node
+      left the tree. A handle from an earlier render whose node is unchanged
+      still resolves, so this means the event's target really went away.
+    * `:no_handler` — the node got the "no handler" sentinel because the
+      screen has more interactive elements than the handle table holds.
+    * `:throttled` — a high-frequency sample (scroll, drag, pinch, rotate,
+      pointer_move, touch move) the node's throttle discarded by design.
+    * `:no_slot` — every press/touch slot was taken (too many fingers down;
+      Android only, iOS has no slot cap).
+
+  Each drop other than `:throttled` is also logged at debug level
+  (`dropped tap event: stale_handle (handle N)`; logcat tag `MobNIF` on
+  Android, `[MobNIF][DEBUG]` in debug iOS builds).
+
+  The counters are process-wide and live since boot. Returns
+  `{:error, :not_loaded}` for an app whose native code predates them.
+  """
+  @spec dropped_events(node()) ::
+          %{atom() => %{atom() => non_neg_integer()}} | {:error, term()}
+  def dropped_events(node) do
+    node |> :rpc.call(:mob_nif, :dropped_events, []) |> normalize_dropped_events()
+  end
+
+  @doc """
+  Zero the counters `dropped_events/1` reads. Returns `:ok`, or
+  `{:error, :not_loaded}` for an app whose native code predates them.
+  """
+  @spec reset_dropped_events(node()) :: :ok | {:error, term()}
+  def reset_dropped_events(node) do
+    harness_result(:rpc.call(node, :mob_nif, :reset_dropped_events, []))
+  end
+
+  @doc false
+  # The NIF returns flat `[{kind, reason, count}]`; tests want to pattern-match
+  # `%{tap: %{stale_handle: n}}`. Split out so the shape is testable on the host.
+  @spec normalize_dropped_events(term()) ::
+          %{atom() => %{atom() => non_neg_integer()}} | {:error, term()}
+  def normalize_dropped_events(entries) when is_list(entries) do
+    Enum.reduce(entries, %{}, fn {kind, reason, count}, acc ->
+      Map.update(acc, kind, %{reason => count}, &Map.put(&1, reason, count))
+    end)
+  end
+
+  def normalize_dropped_events(other), do: harness_result(other)
+
+  @doc """
   Switch to a named tab stack. Synchronous.
 
   Pass `transition: :push`, `transition: :pop`, or `transition: :reset` to
@@ -720,9 +791,10 @@ defmodule Mob.Test do
   `list_id` must match the `:id` prop on the `type: :list` node. `index` is
   zero-based. Delivers `{:select, list_id, index}` to `handle_info/2`.
 
-  Sends the `{:tap, {:list, list_id, :select, index}}` a real row tap delivers,
-  so the screen records a receipt for it (`event: {:select, %Address{widget:
-  :list, id: list_id, instance: index}}`) and traces it, as it would a finger.
+  Sends `{:tap, {:list, list_id, :select, index}}`, which the screen handles
+  as it does a real row tap (that one also carries the item's hash), so it
+  records a receipt for it (`event: {:select, %Address{widget: :list, id:
+  list_id, instance: index}}`) and traces it, as it would a finger.
 
   Fire-and-forget. Takes `scene:`.
 

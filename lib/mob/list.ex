@@ -23,6 +23,13 @@ defmodule Mob.List do
         {:noreply, Mob.Socket.assign(socket, :selected, item)}
       end
 
+  Give items an `:id` when they carry live data. A row's tag includes a hash
+  of its item's `:id` (or of the whole item, when it has no `:id`), so a tap
+  that straddles a render still lands when the item is the same, and is
+  dropped when a different item has moved into that row. Without an `:id`, a
+  row whose fields change every render (a progress value) gets a new tag each
+  render, and a tap straddling one is dropped.
+
   ## Custom renderer
 
   Register a renderer in `mount/3` to control how each item looks:
@@ -108,9 +115,16 @@ defmodule Mob.List do
       |> Enum.map(fn {item, index} ->
         row = renderer.(item)
 
+        # The tag carries a hash of the item's identity as well as its index.
+        # Native taps resolve by identity: a handle from an earlier render is
+        # still delivered while its slot holds the same pid and tag (MOB-509).
+        # With the index alone, a list that changed under the finger would keep
+        # row 3's tag while showing another item there, and a tap aimed at the
+        # old item would select the new one. The hash changes the tag, so that
+        # tap is dropped instead. Mob.Screen strips it before handle_info.
         %{
           type: :box,
-          props: %{on_tap: {pid, {:list, id, :select, index}}},
+          props: %{on_tap: {pid, {:list, id, :select, index, row_key(item)}}},
           children: [row]
         }
       end)
@@ -127,6 +141,12 @@ defmodule Mob.List do
   def expand(node, _renderers, _pid), do: node
 
   # ── Private ──────────────────────────────────────────────────────────────────
+
+  # An item with a non-nil `:id` is identified by it, so a row whose other
+  # fields change every render (a progress value, a live timestamp) keeps its
+  # tag and stays tappable; anything else by its whole value.
+  defp row_key(%{id: item_id}) when not is_nil(item_id), do: :erlang.phash2(item_id)
+  defp row_key(item), do: :erlang.phash2(item)
 
   defp text_row(text) do
     %{

@@ -46,6 +46,14 @@ def handle_info({:tap, :save}, socket), do: ...
 def handle_info({:change, :email_changed, value}, socket), do: ...
 ```
 
+A tag should name what was tapped, not where it sits. A touch can complete a
+render or two after the frame the finger landed on (a screen that animates is
+always mid-render), and native still delivers it as long as the node at that
+spot kept the same tag. So in a loop, tag with the item's id
+(`{:delete, item.id}`), not its index (`{:delete, idx}`): when the list changes
+under the finger, an index tag stays the same and the tap lands on whatever
+moved into that position, while an id tag changes and the tap is dropped.
+
 ### Selection (lists)
 
 ```elixir
@@ -460,8 +468,9 @@ the same handler.
 
 When/if `Mob.List` is migrated to a stateful component, its row selection
 (`{:select, id, index}` in `handle_info/2`) will change to a canonical
-envelope emitted from the list's pid. The bridge converts the raw row tap
-(`{:tap, {:list, id, :select, index}}`), but `Mob.Screen.Server` hands the
+envelope emitted from the list's pid. The bridge converts the row tap
+(`{:tap, {:list, id, :select, index}}`; a real one also carries a hash of the
+item, `{:list, id, :select, index, hash}`), but `Mob.Screen.Server` hands the
 screen the simpler `{:select, id, index}`, which the bridge passes through.
 
 ## Common patterns

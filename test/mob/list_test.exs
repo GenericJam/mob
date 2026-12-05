@@ -79,9 +79,49 @@ defmodule Mob.ListTest do
       [row] = List.expand(node, %{}, pid).children
 
       assert row.type == :box
-      assert row.props.on_tap == {pid, {:list, :my_list, :select, 0}}
+      assert {^pid, {:list, :my_list, :select, 0, _item_hash}} = row.props.on_tap
       assert hd(row.children).type == :text
       assert hd(row.children).props.text == "x"
+    end
+
+    # Native taps resolve by identity (MOB-509): a handle from an earlier render
+    # is delivered while its slot holds the same pid and tag. A row's tag must
+    # therefore change when its item does, or a tap aimed at the item that used
+    # to be there would select the one that replaced it.
+    test "a row's tag changes with its item, and only with its item" do
+      pid = self()
+
+      tags = fn items ->
+        for row <-
+              List.expand(%{type: :list, props: %{id: :l, items: items}, children: []}, %{}, pid).children,
+            do: row.props.on_tap
+      end
+
+      [a0, b1] = tags.(["a", "b"])
+      [c0, b1_again] = tags.(["c", "b"])
+
+      assert b1 == b1_again
+      refute a0 == c0
+    end
+
+    # A row whose item has an :id keeps its tag while its other fields change,
+    # or a row showing live data (a progress value) would drop every tap that
+    # straddles a render — MOB-509 again, on exactly the screens that re-render.
+    test "an item with an :id keeps its row tag while its other fields change" do
+      pid = self()
+
+      tag = fn items ->
+        [row | _] =
+          List.expand(%{type: :list, props: %{id: :l, items: items}, children: []}, %{}, pid).children
+
+        row.props.on_tap
+      end
+
+      assert tag.([%{id: 7, progress: 0.1}]) == tag.([%{id: 7, progress: 0.9}])
+      refute tag.([%{id: 7, progress: 0.1}]) == tag.([%{id: 8, progress: 0.1}])
+      # Unsaved items (`id: nil`) must not all share one key, or rows would be
+      # identified by index alone again.
+      refute tag.([%{id: nil, name: "a"}]) == tag.([%{id: nil, name: "b"}])
     end
 
     test "uses custom renderer when registered" do
@@ -175,6 +215,13 @@ defmodule Mob.ListTest do
       :timer.sleep(50)
       socket = Mob.Screen.get_socket(pid)
       assert socket.assigns.selected == "alpha"
+    end
+
+    test "a real row tap, which carries the item's hash, is delivered as {:select, id, index}" do
+      {:ok, pid} = Mob.Screen.start_link(ListScreen, %{})
+      send(pid, {:tap, {:list, :my_list, :select, 2, :erlang.phash2("gamma")}})
+      :timer.sleep(50)
+      assert Mob.Screen.get_socket(pid).assigns.selected == "gamma"
     end
   end
 end

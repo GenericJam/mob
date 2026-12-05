@@ -470,7 +470,12 @@ defmodule Mob.Screen.Server do
   end
 
   # A list row selection arrives as a tap with a structured tag; the user sees
-  # the simpler {:select, id, index}.
+  # the simpler {:select, id, index}. A real row tap also carries the item's
+  # hash (see Mob.List.expand/3), which only native routing needs.
+  defp do_handle_info({:tap, {:list, id, :select, index, _item_hash}}, state) do
+    forward_input({:tap, {:list, id, :select, index}}, {:select, id, index}, state)
+  end
+
   defp do_handle_info({:tap, {:list, id, :select, index}} = input, state) do
     forward_input(input, {:select, id, index}, state)
   end
