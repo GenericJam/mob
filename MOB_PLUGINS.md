@@ -1095,6 +1095,9 @@ on the device, so restarting the app runs it (`mix mob.connect` restarts
 it); on a physical iPhone run `mix mob.deploy --native`. After
 `mix mob.push` or `mix mob.watch`, run `mix mob.deploy` first, then
 restart the app.
+A NIF module the app never had and that fails to load (its library isn't
+in the installed native build, e.g. a plugin activated since the last
+native build) is reported as a failure: run `mix mob.deploy --native`.
 
 ## Why this design
 
