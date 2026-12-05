@@ -228,23 +228,26 @@ defmodule Mob.UI do
   end
 
   @doc """
-  Returns a `:gpu_view` leaf node — a fragment-shader-driven GPU surface
-  backed by `MTKView` + Metal on iOS. The native side compiles the
-  supplied shader (Metal Shading Language) into a render pipeline, binds
-  the supplied uniforms in declaration order at fragment buffer slot 0,
-  and renders a full-screen quad at the display refresh rate.
+  Returns a `:gpu_view` leaf node — a fragment-shader-driven GPU surface.
+  On iOS it is an `MTKView` + Metal: the native side compiles the supplied
+  shader (Metal Shading Language) into a render pipeline, binds the
+  supplied uniforms in declaration order at fragment buffer slot 0, and
+  renders a full-screen quad at the display refresh rate.
 
-  Android support (`GLSurfaceView` + GLES 3.0) is not in v1.
+  On Android it is a `TextureView` drawn with GLES 3.0 (the generated
+  `MobBridge.kt`). The shader is a GLSL ES 3.0 fragment shader that
+  declares `in vec2 v_uv;` (0..1 across the view), `out vec4 frag_color;`
+  and, when it takes uniforms, `layout(std140) uniform Uniforms { ... };`,
+  which receives the same ordered list packed std140.
 
   ## Props
 
     * `:id` — required atom that identifies the GPU view across re-renders
       (so the native side keeps the same Metal pipeline / texture cache).
     * `:width` / `:height` — pt/dp, required.
-    * `:shader` — either a string of Metal Shading Language source (iOS),
-      or a map `%{ios: "...MSL..."}` (escape hatch — same as the string
-      form; the map form exists so future platforms can be added without
-      breaking the API).
+    * `:shader` — either a string of shader source for the platform the app
+      runs on, or a map `%{ios: "...MSL...", android: "...GLSL ES..."}` to
+      ship one shader per platform.
     * `:uniforms` — an **ordered list of values** packed into the shader's
       `Uniforms` struct in declaration order. Each element is one of:
       * a number — `float` (or `uint` if integer-typed at the BEAM level)
