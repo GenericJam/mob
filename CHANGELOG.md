@@ -10,6 +10,12 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Changed
+- **`Mob.UI.gpu_view/1` docs cover Android.** They said Android support was
+  "not in v1"; generated apps render it with a TextureView and GLES 3.0
+  (mob_new, MOB-559). The doc now gives the GLSL ES 3.0 shader contract and
+  the `%{ios: ..., android: ...}` shader map.
+
 ### Added
 - **`Mob.Device.screen_info/0`**: the screen's size, pixel ratio and safe-area
   insets in logical units, on both platforms and in release builds.
