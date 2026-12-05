@@ -141,7 +141,7 @@ defmodule Mob.ListTest do
       assert hd(row.children).props.text == "custom:a"
     end
 
-    test "on_end_reached prop passes through to lazy_list" do
+    test "on_end_reached and the canonical id pass through to lazy_list" do
       pid = self()
 
       node = %{
@@ -152,7 +152,7 @@ defmodule Mob.ListTest do
 
       expanded = List.expand(node, %{}, pid)
       assert expanded.props.on_end_reached == {pid, :load_more}
-      refute Map.has_key?(expanded.props, :id)
+      assert expanded.props.id == :my_list
       refute Map.has_key?(expanded.props, :items)
     end
 
