@@ -236,13 +236,14 @@ dropped and dots turned into underscores (`MobCharts.Chart` →
       ios: %{
         # Registry key (the Mob.Component module name, see above).
         view_module: "MobCharts_Chart",
-        # SwiftUI struct the generated mob_register_plugins() instantiates
-        # as `MobChartView(props: props)`. Without it the view is not
-        # registered and the host has to register it itself.
+        # SwiftUI struct the generated mob_register_plugins() instantiates.
+        # Without it the view is not registered and the host has to
+        # register it itself.
         swift_struct: "MobChartView",
         # The view sends events, so the bootstrap calls
         # `MobChartView(props: props, send: send)` (below). Leave it out (or
-        # set :props) for a view that only takes props.
+        # set :props) for a view that only takes props:
+        # `MobChartView(props: props)`.
         swift_init: :props_send
       },
 
@@ -313,6 +314,11 @@ Without `swift_init` (or with `swift_init: :props`) the bootstrap calls
 when the struct in `ios.swift_files` and `swift_init` disagree: a struct
 that declares `send` without opting in never gets the closure (or fails
 the host build), and `:props_send` on a struct with no `send` fails it.
+
+An older mob_dev ignores `swift_init` and calls `MobChartView(props: props)`,
+so a struct that requires `send` fails the host's Swift build. A plugin
+using `:props_send` should say so in `host_requirements`, e.g.
+`"mob_dev newer than 0.7.39: the generated iOS bootstrap passes send to MobChartView"`.
 
 ## Tier 3 — multi-screen plugin
 
@@ -1084,9 +1090,11 @@ is never replaced in a running app: reloading it would run `load_nif`
 again, which fails for a statically linked NIF that's already loaded and
 leaves every NIF function raising `:nif_not_loaded`. When it changed,
 `mix mob.deploy`, `mix mob.push` and `mix mob.watch` (mob_dev newer than
-0.7.39) skip it, name it, and say to restart the app;
-`mix mob.deploy` has already written it to the device, so the restart
-runs it.
+0.7.39) skip it and name it. After `mix mob.deploy` the new BEAM is already
+on the device, so restarting the app runs it (`mix mob.connect` restarts
+it); on a physical iPhone run `mix mob.deploy --native`. After
+`mix mob.push` or `mix mob.watch`, run `mix mob.deploy` first, then
+restart the app.
 
 ## Why this design
 
