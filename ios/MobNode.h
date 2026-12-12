@@ -52,6 +52,13 @@ NS_ASSUME_NONNULL_BEGIN
 typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, CGFloat h,
                              int64_t ts);
 
+// accessibility_actions (MOB-608): one named screen-reader action. `perform`
+// sends the action's {:tap, tag}.
+@interface MobAccessibilityAction : NSObject
+@property(nonatomic, copy) NSString *label;
+@property(nonatomic, copy) void (^perform)(void);
+@end
+
 @interface MobNode : NSObject
 
 // Layout
@@ -159,7 +166,7 @@ typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, C
 // a cross-platform OTP flow. Empty string = no hint. Additional values map onto
 // UITextContentType (username, password, email_address, etc.) as callers ask.
 @property(nonatomic, copy, nonnull) NSString *textContentTypeStr;
-@property(nonatomic, assign) BOOL isSecure;                 // mask input (SecureField on iOS)
+@property(nonatomic, assign) BOOL isSecure; // mask input (SecureField on iOS)
 @property(nonatomic, copy, nullable) void (^onFocus)(void);
 @property(nonatomic, copy, nullable) void (^onBlur)(void);
 @property(nonatomic, copy, nullable) void (^onSubmit)(void);
@@ -174,9 +181,9 @@ typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, C
 //   phase: "began" | "updating" | "committed" | "cancelled"
 @property(nonatomic, copy, nullable) void (^onCompose)(NSString *text, NSString *phase);
 @property(nonatomic, strong, nullable) UIColor *caretColor; // nil = follow textColor
-@property(nonatomic) BOOL caretAtEnd;           // `caret: "end"`: insertion point pinned to the end
-@property(nonatomic) NSInteger maxLength;       // UTF-16 units; 0 = unlimited
-@property(nonatomic) NSInteger textFieldLines;  // `lines:`; > 1 = multi-line, n rows tall
+@property(nonatomic) BOOL caretAtEnd;          // `caret: "end"`: insertion point pinned to the end
+@property(nonatomic) NSInteger maxLength;      // UTF-16 units; 0 = unlimited
+@property(nonatomic) NSInteger textFieldLines; // `lines:`; > 1 = multi-line, n rows tall
 // toggle
 @property(nonatomic) BOOL checked;
 // slider
@@ -320,6 +327,8 @@ typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, C
 @property(nonatomic, copy, nullable) NSString *accessibilityId;
 @property(nonatomic, copy, nullable) NSString *accessibilityLabel;
 @property(nonatomic, copy, nullable) NSString *accessibilityRole;
+// Named actions for VoiceOver's actions rotor; empty when the node has none.
+@property(nonatomic, copy) NSArray<MobAccessibilityAction *> *accessibilityActions;
 @property(nonatomic) BOOL disabled;
 
 // Icon — logical name resolved to an SF Symbol on iOS / Material Symbol

@@ -3,9 +3,12 @@
 //     make -C test/native run
 //
 // Compiles ios/mob_code_versions.h itself — the code mob_beam.m runs — against
-// a real directory tree standing in for the app's Documents. It does not cover
-// mob_dev uploading the versions or mob_beam.m passing the choice to -pa; those
-// were verified on an iPhone. See decisions/2026-10-15-ios-versioned-code-dirs.md.
+// a real directory tree standing in for the app's Documents. Built twice: as
+// code_versions_test (a dev build) and, with -DMOB_RELEASE as mob_beam.m is in
+// `mix mob.release`, as code_versions_release_test (MOB-581). It does not
+// cover mob_dev uploading the versions or mob_beam.m passing the choice to -pa;
+// those were verified on an iPhone. See
+// decisions/2026-10-15-ios-versioned-code-dirs.md.
 #include "../../ios/mob_code_versions.h"
 
 #include <stdlib.h>
@@ -99,6 +102,7 @@ static void test_parse_version(void) {
     CHECK(!mob_code_parse_version(".", &v) && !mob_code_parse_version("..", &v), "dot entries");
 }
 
+#ifndef MOB_RELEASE
 static void test_bundle_then_legacy(void) {
     char out[512], want[512];
     unsigned long long v;
@@ -205,6 +209,44 @@ static void test_collect_garbage(void) {
     CHECK(mob_code_collect_garbage(docs, APP, v) == 0, "nothing more to remove");
 }
 
+#else
+// A release installed over a dev install keeps the data container. It must
+// boot its signed bundle, never a deployed version or the legacy override
+// (which carry their own mob_beam_flags), and remove them (MOB-581).
+static void test_release_boots_the_bundle(void) {
+    char out[512];
+    unsigned long long v;
+    reset_docs();
+    write_file("app.db", "user data");
+    make_dir("otp/" APP);
+    write_file("otp/" APP "/" APP ".beam", "legacy");
+    write_file("otp/" APP "/mob_beam_flags", "-S 4:4");
+    write_file("otp/sibling.txt", "s");
+    deploy("0000000001", 1);
+    deploy("0000000002", 1);
+    write_file("otp/" APP ".versions/0000000002/mob_beam_flags", "-S 4:4");
+    deploy("0000000003", 0); // an upload cut short
+    make_dir("otp/" APP ".versions/notes");
+
+    CHECK(choose(out, sizeof(out), &v) == MOB_CODE_FROM_BUNDLE && strcmp(out, BUNDLE) == 0,
+          "a complete deploy is ignored: the bundle, got %s", out);
+
+    int removed = mob_code_discard_deploys(docs, APP);
+    CHECK(removed == 4, "removed 1, 2, 3 and legacy, got %d", removed);
+    CHECK(!exists("otp/" APP ".versions/0000000001") &&
+              !exists("otp/" APP ".versions/0000000002") &&
+              !exists("otp/" APP ".versions/0000000003"),
+          "every deployed version removed");
+    CHECK(!exists("otp/" APP), "legacy override removed");
+    CHECK(exists("otp/" APP ".versions/notes"), "unknown entries kept");
+    CHECK(exists("app.db") && exists("otp/sibling.txt"), "app data untouched");
+
+    CHECK(choose(out, sizeof(out), &v) == MOB_CODE_FROM_BUNDLE && strcmp(out, BUNDLE) == 0,
+          "still the bundle, got %s", out);
+    CHECK(mob_code_discard_deploys(docs, APP) == 0, "nothing more to remove");
+}
+#endif
+
 int main(void) {
     snprintf(docs, sizeof(docs), "/tmp/mob_code_versions_test.XXXXXX");
     if (!mkdtemp(docs)) {
@@ -212,15 +254,21 @@ int main(void) {
         return 1;
     }
     test_parse_version();
+#ifdef MOB_RELEASE
+    test_release_boots_the_bundle();
+    const char *name = "code_versions_release_test";
+#else
     test_bundle_then_legacy();
     test_highest_complete_version_wins();
     test_advertise();
     test_collect_garbage();
+    const char *name = "code_versions_test";
+#endif
     mob_code_remove_tree(docs);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;
     }
-    printf("code_versions_test: ok\n");
+    printf("%s: ok\n", name);
     return 0;
 }

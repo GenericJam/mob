@@ -32,7 +32,9 @@ mix mob.plugin.trust mob_notify   # apps generated before mob_new 0.6.24
 
 Delivery is core behavior: `{:notification, notif}` and
 `{:push_token, platform, token}` arrive in your screen's `handle_info/2`
-(the shape is below and in `Mob.Notification`). The server side is the
+(the shape is below and in `Mob.Notification`). With mob_notify 0.3.0 or
+later, a failed Android registration arrives as
+`{:push_token_error, :android, reason}`. The server side is the
 separate [`mob_push`](https://hexdocs.pm/mob_push) package.
 
 ---
@@ -223,6 +225,17 @@ def handle_info({:push_token, platform, token}, socket) do
   MyApp.PushTokens.upsert(socket.assigns.user_id, token, platform)
   {:noreply, socket}
 end
+
+# Android, mob_notify 0.3.0+: registration failed. `reason` is FCM's error
+# code (e.g. "SERVICE_NOT_AVAILABLE" when offline) or "firebase_unavailable"
+# when the app has no Firebase configuration. iOS sends no such message.
+def handle_info({:push_token_error, :android, reason}, socket) do
+  Logger.warning("push registration failed: #{reason}")
+  {:noreply, socket}
+end
+
+# Defining handle_info/2 replaces Mob.Screen's default catch-all, so keep one.
+def handle_info(_message, socket), do: {:noreply, socket}
 ```
 
 `platform` is `:ios` or `:android`. Each user may have multiple tokens (multiple

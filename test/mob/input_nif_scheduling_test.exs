@@ -27,7 +27,11 @@ defmodule Mob.InputNifSchedulingTest do
   # flagged, which made the rule stated in
   # decisions/2026-09-05-input-nifs-are-dirty-io.md false of its own codebase:
   # three of the Android ones waited on a latch with no timeout at all.
-  @blocking_both ~w(screen_info scroll_to clipboard_get webview_can_go_back safe_area)
+  #
+  # `device_battery_state` waits on the main queue on iOS and on two binder
+  # round-trips to the battery service on Android (MOB-456).
+  @blocking_both ~w(screen_info scroll_to clipboard_get webview_can_go_back safe_area
+                    device_battery_state)
 
   # MOB-380's held press: each call waits on the main looper (and on any
   # gesture holding the gesture mutex). iOS's are stubs that return
@@ -42,7 +46,7 @@ defmodule Mob.InputNifSchedulingTest do
   # inside a `dispatch_async` block, so it runs on the main thread and never
   # on the scheduler. Flagging them by grepping for the token is exactly the
   # mistake this file exists to prevent, and it was made here first.
-  @ios_only_ui_thread ~w(scroll_info color_scheme set_theme device_battery_state
+  @ios_only_ui_thread ~w(scroll_info color_scheme set_theme
                          device_foreground device_orientation battery_level)
 
   describe "Android" do

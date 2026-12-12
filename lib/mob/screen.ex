@@ -87,6 +87,54 @@ defmodule Mob.Screen do
   @callback terminate(reason :: term(), socket :: socket()) :: term()
 
   @doc """
+  Decide what the system back gesture does on this screen: the Android back
+  button or gesture, or the iOS left-edge swipe.
+
+  Optional. A screen without it gets the default: the router pops it, falls
+  back to the first stack at the root of another one, or exits the app at the
+  root (see `Mob.Router`). A screen that defines it is asked first:
+
+    * `{:pop, socket}` — go ahead with that default.
+    * `{:stay, socket}` — stay on this screen. Use it to ask first, e.g. show
+      a `Mob.Alert` and pop from `handle_info({:alert, ...}, socket)` once the
+      user confirms.
+
+  The returned socket becomes the screen's state either way, and the screen
+  repaints if it changed. A navigation set on it (`push_screen/2`, …) is
+  applied after `{:stay, socket}`.
+
+      def handle_back(%{assigns: %{pages: []}} = socket), do: {:pop, socket}
+
+      def handle_back(socket) do
+        {:stay,
+         Mob.Alert.alert(socket,
+           title: "Discard \#{length(socket.assigns.pages)} pages?",
+           buttons: [
+             [label: "Discard", style: :destructive, action: :discard],
+             [label: "Keep", style: :cancel]
+           ]
+         )}
+      end
+
+      def handle_info({:alert, :discard}, socket), do: {:noreply, Mob.Socket.pop_screen(socket)}
+
+  A WebView on the screen with history of its own goes back within the page
+  first, without asking.
+
+  The window's router waits for the answer, so decide quickly (show any
+  confirmation with `Mob.Alert`, which doesn't block) and never call the
+  router synchronously from `handle_back/1`: `Mob.Screen.get_socket/1`,
+  `get_current_module/1`, `get_nav_history/1`, `dispatch/3` and the
+  `Mob.Test` navigation calls can't be answered until it returns.
+
+  A crash in `handle_back/1` counts as `:stay`: the router doesn't pop. The
+  screen restarts like any crashed screen, which remounts it (assigns it
+  doesn't persist are lost). A screen that keeps crashing is given up on
+  after the router's restart limit, and that pops it.
+  """
+  @callback handle_back(socket :: socket()) :: {:pop, socket()} | {:stay, socket()}
+
+  @doc """
   Serialise assigns for persistence. Return a plain map of the keys you want
   restored on next launch. Defaults to the full assigns map minus any
   non-serialisable values (PIDs, references, ports, functions).
@@ -124,6 +172,7 @@ defmodule Mob.Screen do
     handle_event: 3,
     handle_info: 2,
     handle_async: 3,
+    handle_back: 1,
     terminate: 2,
     screen_key: 1
   ]
@@ -186,6 +235,22 @@ defmodule Mob.Screen do
 
       true ->
         quote(do: :ok)
+    end
+  end
+
+  @doc false
+  # `module`'s answer to the system back gesture: its handle_back/1's, or
+  # `{:pop, socket}` when it has none. Shared by Mob.Screen.Server and
+  # Mob.ScreenCase.render_back/1, so a test sees what a device does.
+  @spec __back__(module(), socket()) :: {:pop | :stay, socket()}
+  def __back__(module, socket) do
+    if function_exported?(module, :handle_back, 1) do
+      case module.handle_back(socket) do
+        {:pop, %Mob.Socket{} = socket} -> {:pop, socket}
+        {:stay, %Mob.Socket{} = socket} -> {:stay, socket}
+      end
+    else
+      {:pop, socket}
     end
   end
 

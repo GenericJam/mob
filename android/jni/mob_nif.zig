@@ -42,7 +42,10 @@ const jni = @import("mob_zig.zig");
 const erts = @import("mob_erts.zig");
 const tap_handle_codec = @import("tap_handle_codec.zig");
 const touch_throttle = @import("touch_throttle.zig");
+const event_drops = @import("event_drops.zig");
 const stored_queue = @import("mob_stored_queue.zig");
+const battery = @import("mob_battery.zig");
+const release = @import("mob_release.zig");
 
 // ── Logging tag for NIFs that log to Android logcat ──────────────────────
 
@@ -255,6 +258,10 @@ pub const BridgeMethods = extern struct {
     alert_show: jni.JMethodID = null,
     action_sheet_show: jni.JMethodID = null,
     toast_show: jni.JMethodID = null,
+    alert_open: jni.JMethodID = null,
+    action_sheet_open: jni.JMethodID = null,
+    alert_answer: jni.JMethodID = null,
+    alert_dismiss: jni.JMethodID = null,
     webview_eval_js: jni.JMethodID = null,
     webview_post_message: jni.JMethodID = null,
     webview_can_go_back: jni.JMethodID = null,
@@ -680,16 +687,17 @@ export fn nif_capabilities(
     // Keys and values are parallel arrays: keep them in the same order, and
     // keep each value next to the NIF that actually serves that call.
     const keys = [_]erts.ERL_NIF_TERM{
-        erts.atom(env, "view_tree"),      erts.atom(env, "ui_tree"),
-        erts.atom(env, "screen_info"),    erts.atom(env, "tap_xy"),
-        erts.atom(env, "tap_by_label"),   erts.atom(env, "long_press_xy"),
-        erts.atom(env, "swipe_xy"),       erts.atom(env, "type_text"),
+        erts.atom(env, "view_tree"),       erts.atom(env, "ui_tree"),
+        erts.atom(env, "screen_info"),     erts.atom(env, "tap_xy"),
+        erts.atom(env, "tap_by_label"),    erts.atom(env, "long_press_xy"),
+        erts.atom(env, "swipe_xy"),        erts.atom(env, "type_text"),
         erts.atom(env, "delete_backward"), erts.atom(env, "clear_text"),
-        erts.atom(env, "ax_action"),      erts.atom(env, "element_frames"),
-        erts.atom(env, "scroll_info"),    erts.atom(env, "scroll_to"),
-        erts.atom(env, "sample_region"),  erts.atom(env, "screenshot"),
-        erts.atom(env, "native_stats"),   erts.atom(env, "press_down_xy"),
-        erts.atom(env, "press_move_xy"),  erts.atom(env, "press_up_xy"),
+        erts.atom(env, "ax_action"),       erts.atom(env, "element_frames"),
+        erts.atom(env, "scroll_info"),     erts.atom(env, "scroll_to"),
+        erts.atom(env, "sample_region"),   erts.atom(env, "screenshot"),
+        erts.atom(env, "native_stats"),    erts.atom(env, "press_down_xy"),
+        erts.atom(env, "press_move_xy"),   erts.atom(env, "press_up_xy"),
+        erts.atom(env, "alert_answer"),
     };
     const vals = [_]erts.ERL_NIF_TERM{
         boolAtom(env, Bridge.ui_view_tree != null),
@@ -724,6 +732,7 @@ export fn nif_capabilities(
         boolAtom(env, Bridge.press_down_xy != null),
         boolAtom(env, Bridge.press_move_xy != null),
         boolAtom(env, Bridge.press_up_xy != null),
+        boolAtom(env, Bridge.alert_answer != null),
     };
     return erts.makeMap(env, &keys, &vals) orelse erts.atom(env, "error");
 }
@@ -1261,7 +1270,7 @@ pub export fn mob_nif_init_state() callconv(.c) c_int {
 // so we don't hold it across potentially-blocking work.
 
 /// Snapshot a TapHandle's routing under the tap_mutex. Returns null if
-/// the handle is unused/out of range. The boolean flag pulls seq too —
+/// the handle does not resolve. The boolean flag pulls seq too —
 /// only the throttled-event senders care about that.
 const TapSnap = struct {
     pid: erts.ErlNifPid,
@@ -1279,15 +1288,47 @@ fn resolveActiveTapLocked(handle: c_int) ?*TapHandle {
     return if (tap.tag_env == null) null else tap;
 }
 
+/// How every native event finds its route (MOB-509): by identity
+/// (tap_handle_codec.resolve). A handle from the committed render resolves;
+/// one from an earlier render still resolves when its slot has held the same
+/// pid and tag ever since that render (identity_start_generation, carried
+/// across unchanged renders by set_root). That is the window every event can
+/// fire in: set_root commits the new table on the BEAM thread before Compose
+/// applies the tree it describes, and a screen that re-renders ~30x/s is inside
+/// it most of the time. Handles were generation-strict for plain taps,
+/// gestures and scrolls, which dropped 10 of 14 real taps on such a screen. A
+/// slot whose pid or tag changed (another node now in the slot, or a tag that
+/// names something else) restarts its identity run, so an old handle is still
+/// refused rather than routed to what replaced it. Component events keep their
+/// own generation-strict table (decodeComponentHandle).
+fn resolveTapLocked(handle: c_int) ?*TapHandle {
+    const table = tap_tables[tap_active] orelse return null;
+    const committed = table[0..@intCast(tap_active_count)];
+    const slot = tap_handle_codec.resolve(handle, tap_table_generations[tap_active], committed) orelse return null;
+    return &committed[slot];
+}
+
 fn copyTap(tap: *const TapHandle, env: ?*erts.ErlNifEnv) TapSnap {
     return .{ .pid = tap.pid, .tag = erts.enif_make_copy(env, tap.tag), .seq = tap.seq };
 }
 
-fn snapTap(handle: c_int, env: ?*erts.ErlNifEnv) ?TapSnap {
+/// Count a dropped event (MOB-512) and log it at debug level. Throttled
+/// samples are counted but not logged: the throttle discards them by design,
+/// at the input rate, and a log write per sample would cost the UI thread more
+/// than the throttle saves. Never call with tap_mutex held: the log writes
+/// synchronously.
+fn noteDrop(kind: event_drops.Kind, reason: event_drops.Reason, handle: c_int) void {
+    event_drops.record(kind, reason);
+    if (reason != .throttled) {
+        logd_nif("dropped {s} event: {s} (handle {d})", .{ @tagName(kind), @tagName(reason), handle });
+    }
+}
+
+fn snapTap(handle: c_int, env: ?*erts.ErlNifEnv, kind: event_drops.Kind) ?TapSnap {
     erts.enif_mutex_lock(tap_mutex);
-    const h = resolveActiveTapLocked(handle) orelse {
+    const h = resolveTapLocked(handle) orelse {
         erts.enif_mutex_unlock(tap_mutex);
-        logd_nif("rejected stale event handle {d}", .{handle});
+        noteDrop(kind, event_drops.unresolved(handle), handle);
         return null;
     };
     const snap = copyTap(h, env);
@@ -1295,64 +1336,12 @@ fn snapTap(handle: c_int, env: ?*erts.ErlNifEnv) ?TapSnap {
     return snap;
 }
 
-fn snapChangeTap(handle: c_int, env: ?*erts.ErlNifEnv) ?TapSnap {
-    erts.enif_mutex_lock(tap_mutex);
-    if (resolveActiveTapLocked(handle)) |active| {
-        const snap = copyTap(active, env);
-        erts.enif_mutex_unlock(tap_mutex);
-        return snap;
-    }
-
-    const decoded = tap_handle_codec.decode(handle) orelse {
-        erts.enif_mutex_unlock(tap_mutex);
-        logd_nif("rejected stale event handle {d}", .{handle});
-        return null;
-    };
-    // `.?` rather than `orelse return null`: this function unlocks explicitly on
-    // every path (no defer), so an early return here would leave tap_mutex held
-    // and freeze every later tap, gesture and render. The unwrap is safe because
-    // tap_active_count is only ever set from a build count that a successful
-    // tapGrowLocked produced, so a nonzero count implies the table exists.
-    const active = if (decoded.slot < @as(usize, @intCast(tap_active_count)))
-        &(tap_tables[tap_active].?)[decoded.slot]
-    else {
-        erts.enif_mutex_unlock(tap_mutex);
-        logd_nif("rejected stale event handle {d}", .{handle});
-        return null;
-    };
-    if (active.tag_env == null or !tap_handle_codec.generationWithinIdentity(
-        decoded.generation,
-        active.identity_start_generation,
-        tap_table_generations[tap_active],
-    )) {
-        erts.enif_mutex_unlock(tap_mutex);
-        logd_nif("rejected stale event handle {d}", .{handle});
-        return null;
-    }
-
-    const snap = copyTap(active, env);
-    erts.enif_mutex_unlock(tap_mutex);
-    return snap;
-}
-
-/// `{:event, tag}` — used by focus/submit/select and the gesture senders
-/// that don't carry a payload.
-fn sendEvent(handle: c_int, comptime atom_name: [:0]const u8) void {
+/// `{atom, tag}` — used by tap, focus/blur/submit/select and the gesture
+/// senders that don't carry a payload.
+fn sendEvent(handle: c_int, comptime atom_name: [:0]const u8, kind: event_drops.Kind) void {
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
-    const msg = erts.makeTuple(env, .{
-        erts.enif_make_atom(env, atom_name.ptr),
-        snap.tag,
-    });
-    var pid = snap.pid;
-    _ = erts.enif_send(null, &pid, env, msg);
-}
-
-fn sendIdentityEvent(handle: c_int, comptime atom_name: [:0]const u8) void {
-    const env = erts.enif_alloc_env() orelse return;
-    defer erts.enif_free_env(env);
-    const snap = snapChangeTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, kind) orelse return;
     const msg = erts.makeTuple(env, .{
         erts.enif_make_atom(env, atom_name.ptr),
         snap.tag,
@@ -1366,7 +1355,7 @@ fn sendIdentityEvent(handle: c_int, comptime atom_name: [:0]const u8) void {
 fn sendChange(handle: c_int, value_term: erts.ERL_NIF_TERM) void {
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapChangeTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .change) orelse return;
     const msg = erts.makeTuple(env, .{
         erts.enif_make_atom(env, "change"),
         snap.tag,
@@ -1379,22 +1368,19 @@ fn sendChange(handle: c_int, value_term: erts.ERL_NIF_TERM) void {
 // ── Tap + change senders ────────────────────────────────────────────────
 
 /// Called from beam_jni.c's `nativeSendTap` JNI stub. Sends `{:tap, tag}`
-/// to the pid registered for `handle`. Generation-strict: a handle from an
-/// earlier render is dropped, so a positional tag (Mob.List's
-/// `{:select, id, index}`) never reaches a row that moved under it.
+/// to the pid registered for `handle`, resolved by identity (resolveTapLocked).
 pub export fn mob_send_tap(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "tap");
+    sendEvent(handle, "tap", .tap);
 }
 
 /// Called from beam_jni.c's `nativeSendPressTap` JNI stub, which the bridge
 /// uses instead of `nativeSendTap` for a node that also declares on_press_in
-/// or on_press_out (MOB-380). Such a node re-renders between the finger's
-/// down and up (press_in usually changes the screen), so its lift fires a
-/// handle from the previous render. Identity-tolerant, like change events:
-/// it still resolves when the slot holds the same pid and tag. Plain taps
-/// stay on the strict `mob_send_tap`.
+/// or on_press_out (MOB-380). It was the identity-tolerant tap while plain
+/// taps were generation-strict; now that every tap resolves by identity
+/// (MOB-509) the two are the same, and this stays for the generated
+/// beam_jni.c that still calls it.
 pub export fn mob_send_press_tap(handle: c_int) callconv(.c) void {
-    sendIdentityEvent(handle, "tap");
+    sendEvent(handle, "tap", .tap);
 }
 
 /// Called from beam_jni.c's `nativeSendDismiss` JNI stub. Sends
@@ -1408,7 +1394,7 @@ pub export fn mob_send_press_tap(handle: c_int) callconv(.c) void {
 /// screen down — or silently drops it if the screen has a catch-all, in which
 /// case the BEAM never learns the sheet closed and can't re-present it (MOB-104).
 pub export fn mob_send_dismiss(handle: c_int) callconv(.c) void {
-    sendIdentityEvent(handle, "dismiss");
+    sendEvent(handle, "dismiss", .dismiss);
 }
 
 pub export fn mob_send_change_str(handle: c_int, utf8: [*:0]const u8) callconv(.c) void {
@@ -1439,21 +1425,19 @@ pub export fn mob_send_change_float(handle: c_int, value: f64) callconv(.c) void
 // ── Focus / blur / submit / select / compose ────────────────────────────
 
 pub export fn mob_send_focus(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "focus");
+    sendEvent(handle, "focus", .focus);
 }
-/// Identity-tolerant, like the iOS final-text blur: focus is lost on the UI
-/// thread, often by the same handler that re-renders (Mob.Keyboard.dismiss/1
-/// next to an assign), and set_root commits the new table on the BEAM thread
-/// before Compose recomposes, so the blur carries the previous render's
-/// handle. A strict check dropped most of those blurs.
+/// Focus is lost on the UI thread, often by the same handler that re-renders
+/// (Mob.Keyboard.dismiss/1 next to an assign), so the blur usually carries the
+/// previous render's handle; identity resolution delivers it (mob#173).
 pub export fn mob_send_blur(handle: c_int) callconv(.c) void {
-    sendIdentityEvent(handle, "blur");
+    sendEvent(handle, "blur", .blur);
 }
 pub export fn mob_send_submit(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "submit");
+    sendEvent(handle, "submit", .submit);
 }
 pub export fn mob_send_select(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "select");
+    sendEvent(handle, "select", .select);
 }
 
 /// `{:compose, tag, %{text, phase}}` — IME composition events. phase is
@@ -1461,7 +1445,7 @@ pub export fn mob_send_select(handle: c_int) callconv(.c) void {
 pub export fn mob_send_compose(handle: c_int, text: ?[*:0]const u8, phase: [*:0]const u8) callconv(.c) void {
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .compose) orelse return;
 
     const text_cstr: [*:0]const u8 = text orelse "";
     const keys = [_]erts.ERL_NIF_TERM{
@@ -1488,22 +1472,22 @@ pub export fn mob_send_compose(handle: c_int, text: ?[*:0]const u8, phase: [*:0]
 // directions stay around for any beam_jni.c stubs that haven't migrated.
 
 pub export fn mob_send_long_press(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "long_press");
+    sendEvent(handle, "long_press", .long_press);
 }
 pub export fn mob_send_double_tap(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "double_tap");
+    sendEvent(handle, "double_tap", .double_tap);
 }
 pub export fn mob_send_swipe_left(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "swipe_left");
+    sendEvent(handle, "swipe_left", .swipe);
 }
 pub export fn mob_send_swipe_right(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "swipe_right");
+    sendEvent(handle, "swipe_right", .swipe);
 }
 pub export fn mob_send_swipe_up(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "swipe_up");
+    sendEvent(handle, "swipe_up", .swipe);
 }
 pub export fn mob_send_swipe_down(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "swipe_down");
+    sendEvent(handle, "swipe_down", .swipe);
 }
 
 // ── Press in / out (MOB-380) ─────────────────────────────────────────────
@@ -1511,8 +1495,8 @@ pub export fn mob_send_swipe_down(handle: c_int) callconv(.c) void {
 // finger is down, and the press itself usually causes one ("listening"). So
 // its routing is resolved at touch-down and kept here until the lift, rather
 // than looked up again from a handle that may be stale by then. Both handles
-// resolve identity-tolerantly, like change events: same slot, pid and tag
-// across renders. Ten slots: one per finger on a different node.
+// resolve by identity, like every event (resolveTapLocked): same slot, pid
+// and tag across renders. Ten slots: one per finger on a different node.
 const MAX_PRESSES: usize = 10;
 const PressSlot = struct {
     env: ?*erts.ErlNifEnv = null,
@@ -1541,7 +1525,7 @@ pub export fn mob_press_begin(in_handle: c_int, out_handle: c_int) callconv(.c) 
     var token: c_int = -1;
     if (out_handle >= 0) {
         const keep = erts.enif_alloc_env() orelse return -1;
-        const snap = snapChangeTap(out_handle, keep) orelse {
+        const snap = snapTap(out_handle, keep, .press) orelse {
             erts.enif_free_env(keep);
             return -1;
         };
@@ -1556,7 +1540,7 @@ pub export fn mob_press_begin(in_handle: c_int, out_handle: c_int) callconv(.c) 
         erts.enif_mutex_unlock(press_mutex);
         if (token < 0) {
             erts.enif_free_env(keep);
-            logd_nif("press slots exhausted; dropping press on handle {d}", .{out_handle});
+            noteDrop(.press, .no_slot, out_handle);
             return -1;
         }
     }
@@ -1567,7 +1551,7 @@ pub export fn mob_press_begin(in_handle: c_int, out_handle: c_int) callconv(.c) 
             return -1;
         };
         defer erts.enif_free_env(env);
-        const snap = snapChangeTap(in_handle, env) orelse {
+        const snap = snapTap(in_handle, env, .press) orelse {
             if (takePress(token)) |slot| erts.enif_free_env(slot.env);
             return -1;
         };
@@ -1593,8 +1577,8 @@ pub export fn mob_press_end(token: c_int) callconv(.c) void {
 // Like press_out, a pointer's routing is resolved once, at its down, and the
 // rest of its stream is sent from that copy: a pad re-renders on every hit,
 // and a handle looked up again at the lift could be stale by then. The down
-// itself resolves identity-tolerantly, because a second finger can land
-// between the BEAM's set_root and Compose applying the tree it describes.
+// itself resolves by identity, because a second finger can land between the
+// BEAM's set_root and Compose applying the tree it describes.
 // The slot also holds the pointer's move throttle (touch_throttle.zig): the
 // per-handle throttle fields are one position per node and clear_taps zeroes
 // them on every render.
@@ -1615,6 +1599,9 @@ const TouchSlot = struct {
 var touch_slots: [MAX_TOUCHES]TouchSlot = @splat(TouchSlot{});
 var touch_mutex: ?*erts.ErlNifMutex = null;
 
+// A token that doesn't resolve is not counted as a dropped event: the bridge
+// only holds tokens mob_touch_down returned, and ends each once, so a miss here
+// means the down already failed (and was counted) or the stream already ended.
 fn touchSlotLocked(token: c_int) ?*TouchSlot {
     if (token < 0) return null;
     const raw: u32 = @intCast(token);
@@ -1675,7 +1662,7 @@ pub export fn mob_touch_down(
     move_delta: f64,
 ) callconv(.c) c_int {
     const keep = erts.enif_alloc_env() orelse return -1;
-    const snap = snapChangeTap(handle, keep) orelse {
+    const snap = snapTap(handle, keep, .touch) orelse {
         erts.enif_free_env(keep);
         return -1;
     };
@@ -1706,7 +1693,7 @@ pub export fn mob_touch_down(
     erts.enif_mutex_unlock(touch_mutex);
     if (token < 0) {
         erts.enif_free_env(keep);
-        logd_nif("touch slots exhausted; dropping pointer {d} on handle {d}", .{ pointer_id, handle });
+        noteDrop(.touch, .no_slot, handle);
         return -1;
     }
     sendTouch(env, snap.pid, tag, "down", pointer_id, x, y, w, h, ts);
@@ -1724,6 +1711,7 @@ pub export fn mob_touch_move(token: c_int, x: f64, y: f64, w: f64, h: f64, ts: i
     };
     if (!slot.gate.moveDue(ts, x, y)) {
         erts.enif_mutex_unlock(touch_mutex);
+        event_drops.record(.touch, .throttled);
         return;
     }
     const pid = slot.pid;
@@ -1751,7 +1739,7 @@ pub export fn mob_touch_end(token: c_int, cancelled: c_int, x: f64, y: f64, w: f
 pub export fn mob_send_swipe_with_direction(handle: c_int, direction: [*:0]const u8) callconv(.c) void {
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .swipe) orelse return;
     const msg = erts.makeTuple(env, .{
         erts.enif_make_atom(env, "swipe"),
         snap.tag,
@@ -1789,12 +1777,22 @@ pub export fn mob_set_throttle_config(
 /// Returns true if this sample should emit (and updates last_emit_ns +
 /// last_x/y + seq under the mutex). `default_throttle_ms` and
 /// `default_delta` are the gesture-specific defaults applied when the
-/// per-handle config left those fields at 0.
-fn throttleCheck(handle: c_int, x: f64, y: f64, default_throttle_ms: i32, default_delta: f64) bool {
+/// per-handle config left those fields at 0. A sample it refuses is counted
+/// against `kind`: throttled, or unresolved when the handle no longer resolves.
+fn throttleCheck(handle: c_int, kind: event_drops.Kind, x: f64, y: f64, default_throttle_ms: i32, default_delta: f64) bool {
     erts.enif_mutex_lock(tap_mutex);
-    defer erts.enif_mutex_unlock(tap_mutex);
-    const h = resolveActiveTapLocked(handle) orelse return false;
+    const h = resolveTapLocked(handle) orelse {
+        erts.enif_mutex_unlock(tap_mutex);
+        noteDrop(kind, event_drops.unresolved(handle), handle);
+        return false;
+    };
+    const due = throttleDueLocked(h, x, y, default_throttle_ms, default_delta);
+    erts.enif_mutex_unlock(tap_mutex);
+    if (!due) event_drops.record(kind, .throttled);
+    return due;
+}
 
+fn throttleDueLocked(h: *TapHandle, x: f64, y: f64, default_throttle_ms: i32, default_delta: f64) bool {
     // An unconfigured slot takes the built-in default; a configured one takes
     // what the app asked for, including 0 (raw) for either field.
     const configured = h.throttle_configured != 0;
@@ -1872,10 +1870,10 @@ pub export fn mob_send_scroll(
     vy: f64,
     phase: [*:0]const u8,
 ) callconv(.c) void {
-    if (!isPhaseBoundary(phase) and !throttleCheck(handle, x, y, 33, 1.0)) return;
+    if (!isPhaseBoundary(phase) and !throttleCheck(handle, .scroll, x, y, 33, 1.0)) return;
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .scroll) orelse return;
     const ts_ms = @divTrunc(jni.nowNs(), 1_000_000);
     const payload = buildScrollMap(env, x, y, dx, dy, vx, vy, phase, ts_ms, snap.seq);
     const msg = erts.makeTuple(env, .{
@@ -1895,10 +1893,10 @@ pub export fn mob_send_drag(
     dy: f64,
     phase: [*:0]const u8,
 ) callconv(.c) void {
-    if (!isPhaseBoundary(phase) and !throttleCheck(handle, x, y, 16, 1.0)) return;
+    if (!isPhaseBoundary(phase) and !throttleCheck(handle, .drag, x, y, 16, 1.0)) return;
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .drag) orelse return;
     const ts_ms = @divTrunc(jni.nowNs(), 1_000_000);
     const keys = [_]erts.ERL_NIF_TERM{
         erts.enif_make_atom(env, "x"),
@@ -1929,10 +1927,10 @@ pub export fn mob_send_drag(
 }
 
 pub export fn mob_send_pinch(handle: c_int, scale: f64, velocity: f64, phase: [*:0]const u8) callconv(.c) void {
-    if (!isPhaseBoundary(phase) and !throttleCheck(handle, scale, 0, 16, 0.01)) return;
+    if (!isPhaseBoundary(phase) and !throttleCheck(handle, .pinch, scale, 0, 16, 0.01)) return;
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .pinch) orelse return;
     const ts_ms = @divTrunc(jni.nowNs(), 1_000_000);
     const keys = [_]erts.ERL_NIF_TERM{
         erts.enif_make_atom(env, "scale"),
@@ -1959,10 +1957,10 @@ pub export fn mob_send_pinch(handle: c_int, scale: f64, velocity: f64, phase: [*
 }
 
 pub export fn mob_send_rotate(handle: c_int, degrees: f64, velocity: f64, phase: [*:0]const u8) callconv(.c) void {
-    if (!isPhaseBoundary(phase) and !throttleCheck(handle, degrees, 0, 16, 1.0)) return;
+    if (!isPhaseBoundary(phase) and !throttleCheck(handle, .rotate, degrees, 0, 16, 1.0)) return;
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .rotate) orelse return;
     const ts_ms = @divTrunc(jni.nowNs(), 1_000_000);
     const keys = [_]erts.ERL_NIF_TERM{
         erts.enif_make_atom(env, "degrees"),
@@ -1989,10 +1987,10 @@ pub export fn mob_send_rotate(handle: c_int, degrees: f64, velocity: f64, phase:
 }
 
 pub export fn mob_send_pointer_move(handle: c_int, x: f64, y: f64) callconv(.c) void {
-    if (!throttleCheck(handle, x, y, 33, 4.0)) return;
+    if (!throttleCheck(handle, .pointer_move, x, y, 33, 4.0)) return;
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
-    const snap = snapTap(handle, env) orelse return;
+    const snap = snapTap(handle, env, .pointer_move) orelse return;
     const ts_ms = @divTrunc(jni.nowNs(), 1_000_000);
     const keys = [_]erts.ERL_NIF_TERM{
         erts.enif_make_atom(env, "x"),
@@ -2019,19 +2017,19 @@ pub export fn mob_send_pointer_move(handle: c_int, x: f64, y: f64) callconv(.c) 
 // ── Tier 2: semantic single-fire scroll events ──────────────────────────
 
 pub export fn mob_send_scroll_began(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "scroll_began");
+    sendEvent(handle, "scroll_began", .scroll);
 }
 pub export fn mob_send_scroll_ended(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "scroll_ended");
+    sendEvent(handle, "scroll_ended", .scroll);
 }
 pub export fn mob_send_scroll_settled(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "scroll_settled");
+    sendEvent(handle, "scroll_settled", .scroll);
 }
 pub export fn mob_send_top_reached(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "top_reached");
+    sendEvent(handle, "top_reached", .scroll);
 }
 pub export fn mob_send_scrolled_past(handle: c_int) callconv(.c) void {
-    sendEvent(handle, "scrolled_past");
+    sendEvent(handle, "scrolled_past", .scroll);
 }
 
 // ── Component event sender ──────────────────────────────────────────────
@@ -2055,6 +2053,7 @@ pub export fn mob_send_component_event(
     erts.enif_mutex_lock(component_mutex);
     const slot_index = decodeComponentHandle(handle) orelse {
         erts.enif_mutex_unlock(component_mutex);
+        noteDrop(.component, event_drops.unresolved(handle), handle);
         return;
     };
     const slot = &component_handles[slot_index];
@@ -3564,8 +3563,10 @@ pub export fn mob_deliver_notification(jpid: jni.JLong, json: [*:0]const u8) cal
     deliverNotification(json, jpid);
 }
 
-/// `mob_deliver_alert_action` — called from beam_jni.c when a dialog
-/// button is tapped. Routes to :mob_screen as {:alert, action_atom}.
+/// `mob_deliver_alert_action` — called from beam_jni.c when a dialog shown
+/// with the legacy alert_show / action_sheet_show (an app whose MobBridge.kt
+/// predates MOB-610) is answered. Routes to :mob_screen as
+/// {:alert, action_atom}.
 pub export fn mob_deliver_alert_action(action: [*:0]const u8) callconv(.c) void {
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
@@ -3576,6 +3577,39 @@ pub export fn mob_deliver_alert_action(action: [*:0]const u8) callconv(.c) void 
         erts.enif_make_atom(env, action),
     });
     _ = erts.enif_send(null, &pid, env, msg);
+}
+
+/// `mob_deliver_alert_answer` — called from beam_jni.c when an alert shown
+/// with alert_open / action_sheet_open completes (MOB-610), once. Sends
+/// {:mob_alert, id, action_atom} to `jowner`, the screen whose socket showed
+/// it, or to :mob_screen (its current screen) when it has none (0). A null
+/// action is the atom nil: closed without an answer.
+pub export fn mob_deliver_alert_answer(jowner: jni.JLong, id: jni.JLong, action: ?[*:0]const u8) callconv(.c) void {
+    if (jowner != 0) {
+        var owner = pidFromLong(jowner);
+        if (sendAlertAnswer(&owner, "mob_alert", id, action)) return;
+        // The screen has stopped since (popped, or remounted after a crash):
+        // :mob_screen hands {:mob_alert_fallback, id, action} to the screen
+        // on top.
+    }
+    const env = erts.enif_alloc_env() orelse return;
+    defer erts.enif_free_env(env);
+    var pid: erts.ErlNifPid = undefined;
+    if (erts.enif_whereis_pid(env, erts.atom(env, "mob_screen"), &pid) == 0) return;
+    _ = sendAlertAnswer(&pid, "mob_alert_fallback", id, action);
+}
+
+/// {tag, id, action} to `pid`, in its own env. False when `pid` is no longer
+/// alive.
+fn sendAlertAnswer(pid: *erts.ErlNifPid, comptime tag: [:0]const u8, id: jni.JLong, action: ?[*:0]const u8) bool {
+    const env = erts.enif_alloc_env() orelse return false;
+    defer erts.enif_free_env(env);
+    const msg = erts.makeTuple(env, .{
+        erts.atom(env, tag),
+        erts.enif_make_int64(env, id),
+        if (action) |a| erts.enif_make_atom(env, a) else erts.atom(env, "nil"),
+    });
+    return erts.enif_send(null, pid, env, msg) != 0;
 }
 
 // ── Mob.Peripheral.VendorUsb delivery functions ──────────────────────────
@@ -4060,57 +4094,142 @@ export fn nif_storage_save_to_photo_library(
 }
 
 // ── Alert / action sheet / toast ─────────────────────────────────────────
+//
+// MOB-610. alert_open/6 and action_sheet_open/5 take Mob.Alert's id for the
+// alert, the pid of the screen its answer goes to (or nil), and the scene
+// (always nil on Android). MobBridge keeps the dialog by id, and every way it
+// closes (a button, back, alert_answer, alert_dismiss) goes through one
+// completion that claims the id first, so it answers once, as
+// {:mob_alert, id, action} to that screen (mob_deliver_alert_answer).
+//
+// A MobBridge.kt from mob_new 0.6.26 or earlier has only alert_show and
+// action_sheet_show, which answer with a bare {:alert, action} naming no
+// alert. Those apps still get their dialog; the NIF returns :untracked, and
+// Mob.Alert keeps no record that nothing would ever close.
 
-export fn nif_alert_show(
+/// The C and Java strings an alert method takes, freed in one place.
+const AlertStrings = struct {
+    c: [3]?[*:0]u8 = .{ null, null, null },
+    j: [3]jni.JString = .{ null, null, null },
+
+    fn freeC(self: *AlertStrings) void {
+        for (self.c) |cs| freeCString(cs);
+    }
+
+    fn freeJ(self: *AlertStrings, jenv: *jni.JNIEnv) void {
+        for (self.j) |js| if (js != null) jni.deleteLocalRef(jenv, js);
+    }
+};
+
+fn alertId(env: ?*erts.ErlNifEnv, term: erts.ERL_NIF_TERM) ?jni.JLong {
+    var id: i64 = 0;
+    if (erts.enif_get_int64(env, term, &id) == 0) return null;
+    return id;
+}
+
+/// The screen an alert's answer goes to, as the jlong MobBridge hands back to
+/// mob_deliver_alert_answer; 0 for nil (the window's router then).
+fn alertOwner(env: ?*erts.ErlNifEnv, term: erts.ERL_NIF_TERM) ?jni.JLong {
+    if (erts.enif_is_identical(term, erts.atom(env, "nil")) != 0) return 0;
+    var pid: erts.ErlNifPid = undefined;
+    if (erts.enif_get_local_pid(env, term, &pid) == 0) return null;
+    return pidToJlong(pid);
+}
+
+/// Converts `terms` (binaries or iolists) to C strings. False on a bad term.
+fn alertCStrings(env: ?*erts.ErlNifEnv, terms: []const erts.ERL_NIF_TERM, out: *AlertStrings) bool {
+    for (terms, 0..) |term, i| {
+        const bin = getBinOrIolist(env, term) orelse return false;
+        out.c[i] = binToCString(bin) orelse return false;
+    }
+    return true;
+}
+
+export fn nif_alert_open(
     env: ?*erts.ErlNifEnv,
     argc: c_int,
     argv: [*]const erts.ERL_NIF_TERM,
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
-    const title_bin = getBinOrIolist(env, argv[0]) orelse return erts.badarg(env);
-    const msg_bin = getBinOrIolist(env, argv[1]) orelse return erts.badarg(env);
-    const btns_bin = getBinOrIolist(env, argv[2]) orelse return erts.badarg(env);
-
-    const title = binToCString(title_bin) orelse return erts.atom(env, "error");
-    defer freeCString(title);
-    const message = binToCString(msg_bin) orelse return erts.atom(env, "error");
-    defer freeCString(message);
-    const btns = binToCString(btns_bin) orelse return erts.atom(env, "error");
-    defer freeCString(btns);
-
+    const id = alertId(env, argv[0]) orelse return erts.badarg(env);
+    const owner = alertOwner(env, argv[1]) orelse return erts.badarg(env);
+    var s = AlertStrings{};
+    defer s.freeC();
+    if (!alertCStrings(env, argv[3..6], &s)) return erts.badarg(env);
     var attached: c_int = 0;
     const jenv = get_jenv(&attached) orelse return erts.atom(env, "error");
-    const jtitle = jni.newStringUTF(jenv, title);
-    const jmessage = jni.newStringUTF(jenv, message);
-    const jbtns = jni.newStringUTF(jenv, btns);
-    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.alert_show, jtitle, jmessage, jbtns);
-    jni.deleteLocalRef(jenv, jtitle);
-    jni.deleteLocalRef(jenv, jmessage);
-    jni.deleteLocalRef(jenv, jbtns);
+    defer detachIfAttached(attached);
+    defer s.freeJ(jenv);
+    for (0..3) |i| s.j[i] = jni.newStringUTF(jenv, s.c[i].?);
+
+    if (Bridge.alert_open != null) {
+        const shown = jenv.*.CallStaticBooleanMethod.?(jenv, Bridge.cls, Bridge.alert_open, id, owner, s.j[0], s.j[1], s.j[2]);
+        return if (shown != 0) erts.ok(env) else erts.atom(env, "error");
+    }
+    if (Bridge.alert_show == null) return notLoaded(env);
+    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.alert_show, s.j[0], s.j[1], s.j[2]);
+    return erts.atom(env, "untracked");
+}
+
+export fn nif_action_sheet_open(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    const id = alertId(env, argv[0]) orelse return erts.badarg(env);
+    const owner = alertOwner(env, argv[1]) orelse return erts.badarg(env);
+    var s = AlertStrings{};
+    defer s.freeC();
+    if (!alertCStrings(env, argv[3..5], &s)) return erts.badarg(env);
+    var attached: c_int = 0;
+    const jenv = get_jenv(&attached) orelse return erts.atom(env, "error");
+    defer detachIfAttached(attached);
+    defer s.freeJ(jenv);
+    for (0..2) |i| s.j[i] = jni.newStringUTF(jenv, s.c[i].?);
+
+    if (Bridge.action_sheet_open != null) {
+        const shown = jenv.*.CallStaticBooleanMethod.?(jenv, Bridge.cls, Bridge.action_sheet_open, id, owner, s.j[0], s.j[1]);
+        return if (shown != 0) erts.ok(env) else erts.atom(env, "error");
+    }
+    if (Bridge.action_sheet_show == null) return notLoaded(env);
+    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.action_sheet_show, s.j[0], s.j[1]);
+    return erts.atom(env, "untracked");
+}
+
+// nif_alert_answer/2 — MobBridge.alert_answer(id, index): press button `index`
+// of alert `id` for Mob.Test.answer_alert/3, through the same completion a
+// tap runs. Returns at once; the press runs on the UI thread.
+export fn nif_alert_answer(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    const id = alertId(env, argv[0]) orelse return erts.badarg(env);
+    var index: c_int = 0;
+    if (erts.enif_get_int(env, argv[1], &index) == 0 or index < 0) return erts.badarg(env);
+    if (Bridge.alert_answer == null) return notLoaded(env);
+    var attached: c_int = 0;
+    const jenv = get_jenv(&attached) orelse return erts.atom(env, "error");
+    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.alert_answer, id, @as(jni.JInt, index));
     detachIfAttached(attached);
     return erts.ok(env);
 }
 
-export fn nif_action_sheet_show(
+// nif_alert_dismiss/1 — MobBridge.alert_dismiss(id): close alert `id`
+// unanswered, when the screen that showed it stops.
+export fn nif_alert_dismiss(
     env: ?*erts.ErlNifEnv,
     argc: c_int,
     argv: [*]const erts.ERL_NIF_TERM,
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
-    const title_bin = getBinOrIolist(env, argv[0]) orelse return erts.badarg(env);
-    const btns_bin = getBinOrIolist(env, argv[1]) orelse return erts.badarg(env);
-    const title = binToCString(title_bin) orelse return erts.atom(env, "error");
-    defer freeCString(title);
-    const btns = binToCString(btns_bin) orelse return erts.atom(env, "error");
-    defer freeCString(btns);
-
+    const id = alertId(env, argv[0]) orelse return erts.badarg(env);
+    if (Bridge.alert_dismiss == null) return notLoaded(env);
     var attached: c_int = 0;
     const jenv = get_jenv(&attached) orelse return erts.atom(env, "error");
-    const jtitle = jni.newStringUTF(jenv, title);
-    const jbtns = jni.newStringUTF(jenv, btns);
-    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.action_sheet_show, jtitle, jbtns);
-    jni.deleteLocalRef(jenv, jtitle);
-    jni.deleteLocalRef(jenv, jbtns);
+    jenv.*.CallStaticVoidMethod.?(jenv, Bridge.cls, Bridge.alert_dismiss, id);
     detachIfAttached(attached);
     return erts.ok(env);
 }
@@ -4606,11 +4725,88 @@ export fn nif_device_battery_state(
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
-    // TODO(android): query BatteryManager. For now, unknown / -1.
+    var status: i32 = std.math.minInt(i32);
+    var capacity: i32 = std.math.minInt(i32);
+    readBattery(&status, &capacity);
     return erts.makeTuple(env, .{
-        erts.atom(env, "unknown"),
-        erts.enif_make_int(env, -1),
+        erts.enif_make_atom(env, battery.stateAtom(status)),
+        erts.enif_make_int(env, battery.percent(capacity)),
     });
+}
+
+// context.getSystemService("batterymanager").getIntProperty(STATUS / CAPACITY).
+// Leaves the outputs untouched (unknown) when there's no activity or JNI fails.
+fn readBattery(status: *i32, capacity: *i32) void {
+    var attached: c_int = 0;
+    const jenv = get_jenv(&attached) orelse return;
+    defer detachIfAttached(attached);
+    const ctx = applicationContext(jenv) orelse return;
+    defer jni.deleteLocalRef(jenv, ctx);
+
+    const ctx_cls = jni.getObjectClass(jenv, ctx);
+    defer jni.deleteLocalRef(jenv, ctx_cls);
+    const get_service = jni.getMethodID(jenv, ctx_cls, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+    if (get_service == null) return jni.exceptionClear(jenv);
+    const name = jni.newStringUTF(jenv, "batterymanager");
+    if (name == null) return jni.exceptionClear(jenv);
+    defer jni.deleteLocalRef(jenv, name);
+    const bm = callObjWithObj(jenv, ctx, get_service, name);
+    if (bm == null) return jni.exceptionClear(jenv);
+    defer jni.deleteLocalRef(jenv, bm);
+
+    const bm_cls = jni.getObjectClass(jenv, bm);
+    defer jni.deleteLocalRef(jenv, bm_cls);
+    const get_prop = jni.getMethodID(jenv, bm_cls, "getIntProperty", "(I)I");
+    if (get_prop == null) return jni.exceptionClear(jenv);
+    // getIntProperty can rethrow a dead system server. Never make the next JNI
+    // call with an exception pending, and treat a throw as "unknown".
+    status.* = callIntWithInt(jenv, bm, get_prop, battery.property_status);
+    if (takeException(jenv)) status.* = std.math.minInt(i32);
+    capacity.* = callIntWithInt(jenv, bm, get_prop, battery.property_capacity);
+    if (takeException(jenv)) capacity.* = std.math.minInt(i32);
+}
+
+// Clears a pending Java exception; true if there was one.
+fn takeException(env: *jni.JNIEnv) bool {
+    const ExceptionOccurred = fn (*jni.JNIEnv) callconv(.c) jni.JObject;
+    const occurred: *const ExceptionOccurred = @ptrCast(@alignCast(env.*.ExceptionOccurred.?));
+    const exc = occurred(env);
+    if (exc == null) return false;
+    jni.exceptionClear(env);
+    jni.deleteLocalRef(env, exc);
+    return true;
+}
+
+// Build.<field> / Build.VERSION.<field> as a binary; "" when unavailable.
+fn buildStringField(env: ?*erts.ErlNifEnv, class: [*:0]const u8, field: [*:0]const u8) erts.ERL_NIF_TERM {
+    const empty = cstrToBin(env, "", 0);
+    var attached: c_int = 0;
+    const jenv = get_jenv(&attached) orelse return empty;
+    defer detachIfAttached(attached);
+    const cls = jni.findClass(jenv, class);
+    if (cls == null) {
+        jni.exceptionClear(jenv);
+        return empty;
+    }
+    defer jni.deleteLocalRef(jenv, cls);
+    const GetStaticFieldID = fn (*jni.JNIEnv, jni.JClass, [*:0]const u8, [*:0]const u8) callconv(.c) jni.JFieldID;
+    const GetStaticObjectField = fn (*jni.JNIEnv, jni.JClass, jni.JFieldID) callconv(.c) jni.JObject;
+    const get_fid: *const GetStaticFieldID = @ptrCast(@alignCast(jenv.*.GetStaticFieldID.?));
+    const get_obj: *const GetStaticObjectField = @ptrCast(@alignCast(jenv.*.GetStaticObjectField.?));
+    const fid = get_fid(jenv, cls, field, "Ljava/lang/String;");
+    if (fid == null) {
+        jni.exceptionClear(jenv);
+        return empty;
+    }
+    const js = get_obj(jenv, cls, fid);
+    if (js == null) return empty;
+    defer jni.deleteLocalRef(jenv, js);
+    const utf = jni.getStringUTFChars(jenv, js) orelse {
+        jni.exceptionClear(jenv);
+        return empty;
+    };
+    defer jni.releaseStringUTFChars(jenv, js, utf);
+    return cstrToBin(env, utf, std.mem.span(utf).len);
 }
 
 export fn nif_device_thermal_state(
@@ -4670,8 +4866,7 @@ export fn nif_device_os_version(
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
-    // TODO(android): Build.VERSION.RELEASE via JNI.
-    return erts.enif_make_string(env, "", erts.ERL_NIF_LATIN1);
+    return buildStringField(env, "android/os/Build$VERSION", "RELEASE");
 }
 
 export fn nif_device_app_version(
@@ -4741,8 +4936,8 @@ export fn nif_device_model(
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
-    // TODO(android): Build.MODEL via JNI.
-    return erts.enif_make_string(env, "Android", erts.ERL_NIF_LATIN1);
+    // Build.MODEL is the end-user-visible name ("Pixel 8", "moto g power (2021)").
+    return buildStringField(env, "android/os/Build", "MODEL");
 }
 
 export fn nif_device_orientation(
@@ -5081,6 +5276,13 @@ inline fn callIntNoArgs(env: *jni.JNIEnv, obj: jni.JObject, mid: jni.JMethodID) 
 inline fn callLongNoArgs(env: *jni.JNIEnv, obj: jni.JObject, mid: jni.JMethodID) i64 {
     const fptr: *const CallLongMethodNoArgs = @ptrCast(@alignCast(env.*.CallLongMethod.?));
     return fptr(env, obj, mid);
+}
+
+const CallIntMethodOneInt = fn (env: *jni.JNIEnv, obj: jni.JObject, mid: jni.JMethodID, a: jni.JInt) callconv(.c) jni.JInt;
+
+inline fn callIntWithInt(env: *jni.JNIEnv, obj: jni.JObject, mid: jni.JMethodID, a: jni.JInt) jni.JInt {
+    const fptr: *const CallIntMethodOneInt = @ptrCast(@alignCast(env.*.CallIntMethod.?));
+    return fptr(env, obj, mid, a);
 }
 
 inline fn callObjWithObj(env: *jni.JNIEnv, obj: jni.JObject, mid: jni.JMethodID, a: jni.JObject) jni.JObject {
@@ -5634,8 +5836,15 @@ fn nifLoad(env: ?*erts.ErlNifEnv, priv: *?*anyopaque, info: erts.ERL_NIF_TERM) c
     if (!cacheRequired(jenv, "storage_dir", "(Ljava/lang/String;)Ljava/lang/String;", &Bridge.storage_dir)) return -1;
     if (!cacheRequired(jenv, "storage_save_to_media_store", "(JLjava/lang/String;Ljava/lang/String;)V", &Bridge.storage_save_to_media_store)) return -1;
     if (!cacheRequired(jenv, "storage_external_files_dir", "(Ljava/lang/String;)Ljava/lang/String;", &Bridge.storage_external_files_dir)) return -1;
-    if (!cacheRequired(jenv, "alert_show", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &Bridge.alert_show)) return -1;
-    if (!cacheRequired(jenv, "action_sheet_show", "(Ljava/lang/String;Ljava/lang/String;)V", &Bridge.action_sheet_show)) return -1;
+    // MOB-610. MobBridge.kt is app-owned: one generated by mob_new 0.6.26 or
+    // earlier has only alert_show / action_sheet_show, and a newer one has the
+    // alert_open family, so each is optional and nif_alert_open picks.
+    cacheOptional(jenv, "alert_open", "(JJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z", &Bridge.alert_open);
+    cacheOptional(jenv, "action_sheet_open", "(JJLjava/lang/String;Ljava/lang/String;)Z", &Bridge.action_sheet_open);
+    cacheOptional(jenv, "alert_answer", "(JI)V", &Bridge.alert_answer);
+    cacheOptional(jenv, "alert_dismiss", "(J)V", &Bridge.alert_dismiss);
+    cacheOptional(jenv, "alert_show", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &Bridge.alert_show);
+    cacheOptional(jenv, "action_sheet_show", "(Ljava/lang/String;Ljava/lang/String;)V", &Bridge.action_sheet_show);
     if (!cacheRequired(jenv, "toast_show", "(Ljava/lang/String;Ljava/lang/String;)V", &Bridge.toast_show)) return -1;
     if (!cacheRequired(jenv, "webview_eval_js", "(Ljava/lang/String;)V", &Bridge.webview_eval_js)) return -1;
     if (!cacheRequired(jenv, "webview_post_message", "(Ljava/lang/String;)V", &Bridge.webview_post_message)) return -1;
@@ -5670,30 +5879,41 @@ fn nifLoad(env: ?*erts.ErlNifEnv, priv: *?*anyopaque, info: erts.ERL_NIF_TERM) c
         return -1;
     }
 
-    // Test harness method IDs — optional. Apps without the harness build
-    // (release variants, downstream consumers that don't link it) won't
-    // have these and that's fine; the test NIFs return :not_loaded.
-    cacheOptional(jenv, "uiTree", "()Ljava/lang/String;", &Bridge.ui_tree);
-    cacheOptional(jenv, "uiViewTree", "()Ljava/lang/String;", &Bridge.ui_view_tree);
+    // Public bridge methods: bound in every build.
     cacheOptional(jenv, "screenInfo", "()[F", &Bridge.screen_info);
-    cacheOptional(jenv, "screenshot", "(Ljava/lang/String;ID)[B", &Bridge.screenshot);
-    cacheOptional(jenv, "scrollInfo", "(Ljava/lang/String;)Ljava/lang/String;", &Bridge.scroll_info);
     cacheOptional(jenv, "orientationLock", "(I)V", &Bridge.orientation_lock);
     cacheOptional(jenv, "keepAwake", "(I)V", &Bridge.keep_awake);
-    cacheOptional(jenv, "scrollTo", "(Ljava/lang/String;DD)Z", &Bridge.scroll_to);
-    cacheOptional(jenv, "elementFrames", "()Ljava/lang/String;", &Bridge.element_frames);
-    cacheOptional(jenv, "tapXy", "(FF)Z", &Bridge.tap_xy);
-    cacheOptional(jenv, "tapByLabel", "(Ljava/lang/String;)Z", &Bridge.tap_by_label);
-    cacheOptional(jenv, "typeText", "(Ljava/lang/String;)Z", &Bridge.type_text);
-    cacheOptional(jenv, "deleteBackward", "()Z", &Bridge.delete_backward);
-    cacheOptional(jenv, "clearText", "()Z", &Bridge.clear_text);
-    cacheOptional(jenv, "longPressXy", "(FFJ)Z", &Bridge.long_press_xy);
-    cacheOptional(jenv, "swipeXy", "(FFFF)Z", &Bridge.swipe_xy);
-    cacheOptional(jenv, "pressDownXy", "(FFJ)I", &Bridge.press_down_xy);
-    cacheOptional(jenv, "pressMoveXy", "(FF)I", &Bridge.press_move_xy);
-    cacheOptional(jenv, "pressUpXy", "(FF)I", &Bridge.press_up_xy);
-    cacheOptional(jenv, "renderStats", "()Ljava/lang/String;", &Bridge.render_stats);
-    cacheOptional(jenv, "renderStatsEnable", "(Z)Z", &Bridge.render_stats_enable);
+
+    // Test harness method IDs: optional, and never bound in a release build
+    // (MOB-510). An unbound method makes its harness NIF return
+    // {:error, :not_loaded} and capabilities/0 report it false: the same
+    // contract as an app whose MobBridge predates the method. This is the
+    // runtime counterpart of iOS's `#if !MOB_RELEASE` and gates the same set,
+    // screenshot and native_stats included. A runtime gate because debug
+    // and release APKs link the same .so; mob_init_bridge sets MOB_RELEASE=1
+    // for a non-debuggable app (mob_release.zig).
+    if (release.harnessEnabled(jni.getenv("MOB_RELEASE"))) {
+        cacheOptional(jenv, "uiTree", "()Ljava/lang/String;", &Bridge.ui_tree);
+        cacheOptional(jenv, "uiViewTree", "()Ljava/lang/String;", &Bridge.ui_view_tree);
+        cacheOptional(jenv, "screenshot", "(Ljava/lang/String;ID)[B", &Bridge.screenshot);
+        cacheOptional(jenv, "scrollInfo", "(Ljava/lang/String;)Ljava/lang/String;", &Bridge.scroll_info);
+        cacheOptional(jenv, "scrollTo", "(Ljava/lang/String;DD)Z", &Bridge.scroll_to);
+        cacheOptional(jenv, "elementFrames", "()Ljava/lang/String;", &Bridge.element_frames);
+        cacheOptional(jenv, "tapXy", "(FF)Z", &Bridge.tap_xy);
+        cacheOptional(jenv, "tapByLabel", "(Ljava/lang/String;)Z", &Bridge.tap_by_label);
+        cacheOptional(jenv, "typeText", "(Ljava/lang/String;)Z", &Bridge.type_text);
+        cacheOptional(jenv, "deleteBackward", "()Z", &Bridge.delete_backward);
+        cacheOptional(jenv, "clearText", "()Z", &Bridge.clear_text);
+        cacheOptional(jenv, "longPressXy", "(FFJ)Z", &Bridge.long_press_xy);
+        cacheOptional(jenv, "swipeXy", "(FFFF)Z", &Bridge.swipe_xy);
+        cacheOptional(jenv, "pressDownXy", "(FFJ)I", &Bridge.press_down_xy);
+        cacheOptional(jenv, "pressMoveXy", "(FF)I", &Bridge.press_move_xy);
+        cacheOptional(jenv, "pressUpXy", "(FF)I", &Bridge.press_up_xy);
+        cacheOptional(jenv, "renderStats", "()Ljava/lang/String;", &Bridge.render_stats);
+        cacheOptional(jenv, "renderStatsEnable", "(Z)Z", &Bridge.render_stats_enable);
+    } else {
+        logi_nif("nif_load: MOB_RELEASE=1, test harness not bound", .{});
+    }
 
     logi_nif("Mob NIF loaded (Compose backend)", .{});
     g_nif_loaded.store(true, .release);
@@ -5771,6 +5991,46 @@ export fn nif_native_stats_enable(
     return erts.ok(env);
 }
 
+// nif_dropped_events/0 — `[{Kind, Reason, Count}]` for every native event
+// kind/reason the bridge has dropped since boot (or the last reset), in
+// event_drops order; kinds with no drops are left out (MOB-512).
+export fn nif_dropped_events(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    _ = argv;
+    var items: [event_drops.kind_count * event_drops.reason_count]erts.ERL_NIF_TERM = undefined;
+    var n: usize = 0;
+    inline for (@typeInfo(event_drops.Kind).@"enum".field_names) |kind_name| {
+        inline for (@typeInfo(event_drops.Reason).@"enum".field_names) |reason_name| {
+            const count = event_drops.count(@field(event_drops.Kind, kind_name), @field(event_drops.Reason, reason_name));
+            if (count > 0) {
+                items[n] = erts.makeTuple(env, .{
+                    erts.enif_make_atom(env, kind_name.ptr),
+                    erts.enif_make_atom(env, reason_name.ptr),
+                    erts.enif_make_uint64(env, count),
+                });
+                n += 1;
+            }
+        }
+    }
+    return erts.makeList(env, items[0..n]);
+}
+
+// nif_reset_dropped_events/0 — zero every counter dropped_events/0 reports.
+export fn nif_reset_dropped_events(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    _ = argv;
+    event_drops.reset();
+    return erts.ok(env);
+}
+
 // ── NIF table + ERL_NIF_INIT entry point ─────────────────────────────────
 // Replaces the static `ErlNifFunc nif_funcs[]` + `ERL_NIF_INIT` macro
 // that used to live at the bottom of mob_nif.c. The entry point is the
@@ -5808,6 +6068,8 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "scroll_info", .arity = 1, .fptr = nif_scroll_info, .flags = 0 },
     .{ .name = "scroll_to", .arity = 3, .fptr = nif_scroll_to, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
     .{ .name = "element_frames", .arity = 0, .fptr = nif_element_frames, .flags = erts.ERL_NIF_DIRTY_JOB_CPU_BOUND },
+    .{ .name = "dropped_events", .arity = 0, .fptr = nif_dropped_events, .flags = 0 },
+    .{ .name = "reset_dropped_events", .arity = 0, .fptr = nif_reset_dropped_events, .flags = 0 },
     // Core mob functions.
     .{ .name = "platform", .arity = 0, .fptr = nif_platform, .flags = 0 },
     .{ .name = "color_scheme", .arity = 0, .fptr = nif_color_scheme, .flags = 0 },
@@ -5860,8 +6122,10 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "storage_save_to_media_store", .arity = 2, .fptr = nif_storage_save_to_media_store, .flags = 0 },
     .{ .name = "storage_external_files_dir", .arity = 1, .fptr = nif_storage_external_files_dir, .flags = 0 },
     .{ .name = "storage_save_to_photo_library", .arity = 1, .fptr = nif_storage_save_to_photo_library, .flags = 0 },
-    .{ .name = "alert_show", .arity = 3, .fptr = nif_alert_show, .flags = 0 },
-    .{ .name = "action_sheet_show", .arity = 2, .fptr = nif_action_sheet_show, .flags = 0 },
+    .{ .name = "alert_open", .arity = 6, .fptr = nif_alert_open, .flags = 0 },
+    .{ .name = "action_sheet_open", .arity = 5, .fptr = nif_action_sheet_open, .flags = 0 },
+    .{ .name = "alert_answer", .arity = 2, .fptr = nif_alert_answer, .flags = 0 },
+    .{ .name = "alert_dismiss", .arity = 1, .fptr = nif_alert_dismiss, .flags = 0 },
     .{ .name = "toast_show", .arity = 2, .fptr = nif_toast_show, .flags = 0 },
     .{ .name = "webview_eval_js", .arity = 1, .fptr = nif_webview_eval_js, .flags = 0 },
     .{ .name = "webview_post_message", .arity = 1, .fptr = nif_webview_post_message, .flags = 0 },
@@ -5869,9 +6133,10 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "webview_go_back", .arity = 0, .fptr = nif_webview_go_back, .flags = 0 },
     .{ .name = "register_component", .arity = 1, .fptr = nif_register_component, .flags = 0 },
     .{ .name = "deregister_component", .arity = 1, .fptr = nif_deregister_component, .flags = 0 },
-    // Mob.Device — lifecycle events + queries (Android stubs except dispatcher set).
+    // Mob.Device — lifecycle events + queries.
     .{ .name = "device_set_dispatcher", .arity = 1, .fptr = nif_device_set_dispatcher, .flags = 0 },
-    .{ .name = "device_battery_state", .arity = 0, .fptr = nif_device_battery_state, .flags = 0 },
+    // Dirty: two BatteryManager.getIntProperty binder round-trips.
+    .{ .name = "device_battery_state", .arity = 0, .fptr = nif_device_battery_state, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
     .{ .name = "device_thermal_state", .arity = 0, .fptr = nif_device_thermal_state, .flags = 0 },
     .{ .name = "device_network_state", .arity = 0, .fptr = nif_device_network_state, .flags = 0 },
     .{ .name = "device_low_power_mode", .arity = 0, .fptr = nif_device_low_power_mode, .flags = 0 },

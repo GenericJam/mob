@@ -499,11 +499,44 @@ defmodule Mob.Router do
   # A screen exited. Trapping turns this into a message rather than the owner's
   # death — the isolation MOB-112 exists to deliver. A pid we have already
   # dropped from `screens` was stopped deliberately, so its exit is expected.
+  # Any alert fallback it hadn't acknowledged goes to the screen on top now.
   def handle_info({:EXIT, pid, reason}, state) do
+    state = readdress_alert_fallbacks(state, pid)
+
     case Map.pop(state.screens, pid) do
-      {nil, _screens} -> {:noreply, state}
-      {entry, screens} -> {:noreply, restart_screen(entry, reason, %{state | screens: screens})}
+      {nil, _screens} ->
+        {:noreply, deliver_alert_fallbacks(state)}
+
+      {entry, screens} ->
+        state = restart_screen(entry, reason, %{state | screens: screens})
+        {:noreply, deliver_alert_fallbacks(state)}
     end
+  end
+
+  # MOB-610. Native couldn't hand an alert's answer to the screen that showed
+  # it (that screen stopped), so it belongs to the screen on top. Held until
+  # that screen acknowledges it: the screen on top may be the very one that
+  # stopped, its EXIT still queued behind this, or a replacement that dies
+  # before reading it. Each EXIT, and each screen stop_screen/2 stops, sends
+  # what that screen hadn't acknowledged to the screen on top after it. The
+  # screen acknowledges before anything else it sends here, and its EXIT or
+  # DOWN comes after that, so an answer it took is never sent on to another
+  # screen.
+  def handle_info({:mob_alert_fallback, id, action}, state) do
+    fallback = {id, action, nil}
+    state = Map.update(state, :alert_fallbacks, [fallback], &(&1 ++ [fallback]))
+    {:noreply, deliver_alert_fallbacks(state)}
+  end
+
+  def handle_info({:mob_alert_fallback_ack, id}, state) do
+    {:noreply, Map.update(state, :alert_fallbacks, [], &List.keydelete(&1, id, 0))}
+  end
+
+  # A screen stop_screen/2 stopped, which sends no EXIT (it was unlinked),
+  # still held fallbacks. Queued behind any acknowledgement it sent (see
+  # stop_screen/2), so only the ones it never took go to the screen on top.
+  def handle_info({:__mob_alert_fallbacks_of__, pid}, state) do
+    {:noreply, state |> readdress_alert_fallbacks(pid) |> deliver_alert_fallbacks()}
   end
 
   # Every notification native hands over, as Mob.Notification's JSON envelope.
@@ -537,28 +570,22 @@ defmodule Mob.Router do
     {:noreply, deliver_links(take_stored_links(state.nif), :launch, state)}
   end
 
-  # System back gesture (Android hardware/swipe, iOS edge-pan). Handled here so
-  # every screen gets back navigation without implementing anything. If a
-  # WebView is present in this router's window and has internal history,
-  # navigate within it first.
+  # System back gesture (Android back button/gesture, iOS edge-pan). Native
+  # never navigates on its own: both platforms only report the gesture, so
+  # every screen gets back navigation here without implementing anything. A
+  # WebView in this router's window with history of its own goes back within
+  # the page first. Then a screen that defines handle_back/1 decides (MOB-611).
   def handle_info({:mob, :back}, state) do
-    if state.render_mode == :render && webview_can_go_back?(state) do
-      webview_go_back(state)
-      {:noreply, state}
-    else
-      case {Mob.Nav.history(state.nav), Mob.Nav.back_target(state.nav)} do
-        {[_ | _], _} ->
-          {:noreply, apply_nav_action({:pop}, state, :async)}
+    cond do
+      state.render_mode == :render && webview_can_go_back?(state) ->
+        webview_go_back(state)
+        {:noreply, state}
 
-        # Nothing left to pop on a secondary stack: fall back to the first one
-        # rather than exiting and discarding every parked stack.
-        {[], {:switch, target}} ->
-          {:noreply, apply_nav_action({:switch_tab, target}, state, :async)}
+      screen_back(state.current) == :stay ->
+        {:noreply, state}
 
-        {[], :exit} ->
-          if state.render_mode == :render, do: state.nif.exit_app()
-          {:noreply, state}
-      end
+      true ->
+        {:noreply, system_back(state)}
     end
   end
 
@@ -641,6 +668,37 @@ defmodule Mob.Router do
     {:ok, fun.()}
   catch
     :exit, reason -> {:exit, reason}
+  end
+
+  # The current screen's handle_back/1 answer, `:pop` for a screen without one.
+  # A screen that crashes answering counts as :stay: no answer is no consent to
+  # leave. The exit then restarts (remounts) it like any crash, and the restart
+  # limit pops a screen that keeps crashing.
+  defp screen_back(%{module: module, pid: pid}) do
+    if function_exported?(module, :handle_back, 1) do
+      case safe_call(fn -> Mob.Screen.Server.back(pid) end) do
+        {:ok, decision} -> decision
+        {:exit, _reason} -> :stay
+      end
+    else
+      :pop
+    end
+  end
+
+  defp system_back(state) do
+    case {Mob.Nav.history(state.nav), Mob.Nav.back_target(state.nav)} do
+      {[_ | _], _} ->
+        apply_nav_action({:pop}, state, :async)
+
+      # Nothing left to pop on a secondary stack: fall back to the first one
+      # rather than exiting and discarding every parked stack.
+      {[], {:switch, target}} ->
+        apply_nav_action({:switch_tab, target}, state, :async)
+
+      {[], :exit} ->
+        if state.render_mode == :render, do: state.nif.exit_app()
+        state
+    end
   end
 
   defp start_screen(module, params, state), do: start_screen(module, params, make_ref(), state)
@@ -733,6 +791,45 @@ defmodule Mob.Router do
       function_exported?(Mob.Screen.Server, :render, 3) and
       function_exported?(Mob.Screen.Server, :render_sync, 3)
   end
+
+  # Each held fallback not yet sent to a live screen goes to the screen on top,
+  # tagged with this router so the screen can acknowledge it. One whose screen
+  # is still alive waits for its acknowledgement.
+  defp deliver_alert_fallbacks(state) do
+    pid = state.current && state.current.pid
+
+    case Map.get(state, :alert_fallbacks, []) do
+      [_ | _] = held when is_pid(pid) ->
+        held =
+          Enum.map(held, fn
+            {id, action, nil} ->
+              send(pid, {:mob_alert_fallback, id, action, self()})
+              {id, action, pid}
+
+            sent ->
+              sent
+          end)
+
+        Map.put(state, :alert_fallbacks, held)
+
+      _none_or_no_screen ->
+        state
+    end
+  end
+
+  # `pid` exited without acknowledging these, so they go out again.
+  defp readdress_alert_fallbacks(state, pid) do
+    case Map.get(state, :alert_fallbacks) do
+      nil ->
+        state
+
+      held ->
+        Map.put(state, :alert_fallbacks, Enum.map(held, &unsend(&1, pid)))
+    end
+  end
+
+  defp unsend({id, action, pid}, pid), do: {id, action, nil}
+  defp unsend(fallback, _pid), do: fallback
 
   defp all_entries(state) do
     parked =
@@ -984,6 +1081,14 @@ defmodule Mob.Router do
     }
 
     stop_process(pid)
+
+    # MOB-610. Any fallback sent to it and not yet acknowledged goes to the
+    # screen on top once this navigation is done. stop_process/1 returns after
+    # the screen's DOWN, so an acknowledgement it sent is already queued here,
+    # ahead of this message, and drops its fallback first.
+    if Enum.any?(Map.get(state, :alert_fallbacks, []), &match?({_id, _action, ^pid}, &1)),
+      do: send(self(), {:__mob_alert_fallbacks_of__, pid})
+
     state
   end
 
@@ -999,7 +1104,10 @@ defmodule Mob.Router do
     stop_screen(entry, state)
   end
 
+  # Returns once `pid` is gone.
   defp stop_process(pid) do
+    ref = Process.monitor(pid)
+
     if Process.alive?(pid) do
       # Unlink first. We are discarding this screen deliberately, so its
       # :shutdown exit must not travel back up the link — during the owner's own
@@ -1019,7 +1127,9 @@ defmodule Mob.Router do
       end
     end
 
-    :ok
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+    end
   end
 
   # ── Navigation ────────────────────────────────────────────────────────────

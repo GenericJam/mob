@@ -29,7 +29,11 @@ defmodule Mob.Socket do
             optional(:safe_area_confirmed) => boolean(),
             optional(:last_frame) => non_neg_integer(),
             optional(:list_renderers) => map(),
-            optional(:async) => map()
+            optional(:async) => map(),
+            # Mob.Alert's open alerts, the one in front first, and the screen
+            # a native alert completion goes to (MOB-610).
+            optional(:alerts) => [Mob.Alert.open()],
+            optional(:screen_pid) => pid()
           }
         }
 

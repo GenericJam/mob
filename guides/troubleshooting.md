@@ -279,6 +279,18 @@ on a 200-row screen, not once per frame — and is paid on every frame, enabled
 or not. Measured at roughly 4 µs per dense frame on a development Mac and
 plausibly 20-40 µs on a phone. Against a 27 ms frame that is under 0.2%.
 
+## The app misbehaves but the logs show nothing
+
+A tap does nothing, a screen hangs, or something restarts behind a screen
+that looks fine, and `Mob.Test.assigns/1` and the logs you read don't say
+why. Record the node while you reproduce it with Insider: start a session,
+mark the moment, act on the device, then read the digest of what came after
+(errors, crash and supervisor reports, restart loops). Run `mix mob.insider`
+(mob_dev 0.7.37 or later) for the commands. It works on dev builds deployed
+with `mix mob.deploy` to an iOS simulator or an Android emulator or phone,
+not on release builds or a physical iPhone. See
+[Observing a running app with Insider](agentic_coding.md#observing-a-running-app-with-insider).
+
 ## Distribution in production
 
 In development, `Mob.Dist.ensure_started/1` runs so `mix mob.connect` can

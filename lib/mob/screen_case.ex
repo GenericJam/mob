@@ -75,9 +75,10 @@ defmodule Mob.ScreenCase do
         Erlang-distribution RPC (built by `device_view/1`, gated behind
         `@tag :on_device`).
 
-    `tree/1`, `assigns/1`, `find/3`, `text/1`, `assert_renderable/2` and
-    `navigated_to/1` work against either, so an assertion reads the same whether
-    it ran here in milliseconds or against real hardware.
+    `tree/1`, `assigns/1`, `find/3`, `text/1`, `assert_renderable/2`,
+    `navigated_to/1`, `alerts/1` and `answer_alert/2` work against either, so
+    an assertion reads the same whether it ran here in milliseconds or against
+    real hardware.
     """
     @enforce_keys [:source]
     defstruct [:source, :module, :socket, :node]
@@ -216,6 +217,33 @@ defmodule Mob.ScreenCase do
   end
 
   @doc """
+  Send the system back gesture the way the router does and return the
+  updated `View`. A screen with `handle_back/1` is asked: `{:pop, socket}`
+  lets the back go ahead and `navigated_to/1` returns `{:pop}`, as after
+  `Mob.Socket.pop_screen/1`; `{:stay, socket}` keeps the screen, and
+  `navigated_to/1` returns whatever navigation it set, or `nil`. A screen
+  without `handle_back/1` always goes back. In-BEAM only; on a device,
+  `Mob.Test.back/2`.
+
+      view = render_back(view)
+      assert navigated_to(view) == nil
+      assert assigns(view).confirming_discard
+
+  `{:pop}` stands for the router's default (pop, the first stack at the root
+  of another one, or leaving the app at the root), which depends on a stack
+  the view doesn't have.
+  """
+  @spec render_back(View.t()) :: View.t()
+  def render_back(%View{source: :beam, module: module, socket: socket} = view) do
+    {decision, socket} = Mob.Screen.__back__(module, socket)
+
+    socket =
+      if decision == :pop, do: Mob.Socket.put_mob(socket, :nav_action, {:pop}), else: socket
+
+    %{view | socket: socket}
+  end
+
+  @doc """
   Wait for every task the screen started with `Mob.Socket.start_async/3`,
   deliver each outcome to its `handle_async/3`, and return the updated `View`.
   The in-BEAM equivalent of the results arriving on device; mirrors
@@ -286,6 +314,66 @@ defmodule Mob.ScreenCase do
   @spec assigns(View.t()) :: map()
   def assigns(%View{source: :beam, socket: socket}), do: socket.assigns
   def assigns(%View{source: :device, node: node}), do: Mob.Test.assigns(node)
+
+  @doc """
+  The alerts and action sheets (`Mob.Alert`) the screen has open, the one in
+  front first. Mirrors `Mob.Test.alerts/1` (and uses it on device).
+
+      view = render_info(view, {:tap, :close})
+      assert [%{title: "Discard 2 pages?", buttons: buttons}] = alerts(view)
+      assert Enum.map(buttons, & &1.label) == ["Discard", "Keep scanning"]
+
+  An alert is listed from the `Mob.Alert.alert/2` call until it is answered
+  with `answer_alert/2`. On a device this lists the whole window's alerts,
+  like `Mob.Test.alerts/1`.
+  """
+  @spec alerts(View.t()) :: [Mob.Alert.open()]
+  def alerts(%View{source: :beam, socket: socket}), do: Mob.Alert.__open__(socket)
+  def alerts(%View{source: :device, node: node}), do: Mob.Test.alerts(node)
+
+  @doc """
+  Press the button labelled `label` on the alert or action sheet in front:
+  the alert closes and the screen's `handle_info/2` receives that button's
+  `{:alert, action}`. Returns the updated `View`. Mirrors
+  `Mob.Test.answer_alert/2` (and uses it on device, which returns once the
+  screen has the answer).
+
+      view = answer_alert(view, "Discard")
+      assert alerts(view) == []
+      assert navigated_to(view) == {:pop}
+
+  Raises `ArgumentError` when no alert is open or the one in front has no
+  such button.
+  """
+  @spec answer_alert(View.t(), String.t()) :: View.t()
+  def answer_alert(%View{source: :beam, socket: socket} = view, label) do
+    with {:ok, %{id: id}, _index, action} <- Mob.Alert.__button__(alerts(view), label),
+         {:ok, socket} <- Mob.Alert.__close__(socket, id) do
+      render_info(%{view | socket: socket}, {:alert, action})
+    else
+      {:error, reason} -> raise ArgumentError, answer_alert_error(label, reason)
+    end
+  end
+
+  def answer_alert(%View{source: :device, node: node} = view, label) do
+    case Mob.Test.answer_alert(node, label) do
+      :ok ->
+        Mob.Test.settle(node)
+        view
+
+      {:error, reason} ->
+        raise ArgumentError, answer_alert_error(label, reason)
+    end
+  end
+
+  defp answer_alert_error(label, :no_alert),
+    do: "answer_alert(view, #{inspect(label)}): the screen has no alert open"
+
+  defp answer_alert_error(label, {:no_button, _label, labels}),
+    do: "answer_alert(view, #{inspect(label)}): the alert in front has buttons #{inspect(labels)}"
+
+  defp answer_alert_error(label, reason),
+    do: "answer_alert(view, #{inspect(label)}): #{inspect(reason)}"
 
   @doc """
   The screen the last event navigated to, or `nil` if none.

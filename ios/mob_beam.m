@@ -428,13 +428,18 @@ void mob_start_beam(const char *app_module) {
     // `mix mob.deploy` uploads newer ones into Documents/otp with `xcrun
     // devicectl device copy to`. mob_code_versions.h has the layout and the
     // order: the newest complete Documents/otp/<app>.versions/<N>, else the
-    // legacy Documents/otp/<app>, else the bundle (MOB-408).
+    // legacy Documents/otp/<app>, else the bundle (MOB-408). A release build
+    // always gets the bundle, and removes what a dev install left (MOB-581).
 #ifndef MOB_RELEASE
     // Tells mob_dev this runtime reads <app>.versions/.
     if (!mob_code_advertise(docs_dir, app_module))
         NSLog(@"[MobBeam] could not create Documents/otp/%s%s: mob.deploy will use the legacy "
               @"Documents/otp/%s",
               app_module, MOB_CODE_VERSIONS_SUFFIX, app_module);
+#else
+    int discarded = mob_code_discard_deploys(docs_dir, app_module);
+    if (discarded)
+        NSLog(@"[MobBeam] removed %d dev deploy(s) from Documents/otp", discarded);
 #endif
     static char bundle_beams[512];
     strlcpy(bundle_beams, beams_dir, sizeof(bundle_beams));

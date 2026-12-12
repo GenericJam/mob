@@ -231,7 +231,10 @@ defmodule Mob.Device do
   @spec foreground?() :: boolean()
   def foreground?, do: :mob_nif.device_foreground() == true
 
-  @doc "OS version string (e.g. \"17.4\")."
+  @doc """
+  OS version string: `UIDevice.systemVersion` on iOS (`"17.4"`),
+  `Build.VERSION.RELEASE` on Android (`"15"`).
+  """
   @spec os_version() :: String.t()
   def os_version, do: to_string(:mob_nif.device_os_version())
 
@@ -249,9 +252,35 @@ defmodule Mob.Device do
   @spec app_version() :: String.t() | nil
   def app_version, do: :mob_nif.device_app_version()
 
-  @doc "Device model (e.g. \"iPhone\", \"Pixel 8\")."
+  @doc """
+  Device model: `UIDevice.model` on iOS (`"iPhone"`), `Build.MODEL` on
+  Android (`"Pixel 8"`, `"moto g power (2021)"`).
+  """
   @spec model() :: String.t()
   def model, do: to_string(:mob_nif.device_model())
+
+  @doc """
+  The screen's size, pixel ratio and the first visible window's safe-area
+  insets, in logical units (points on iOS, dp on Android):
+
+      Mob.Device.screen_info()
+      #=> %{width: 393.0, height: 852.0, scale: 3.0,
+      #     safe_area: %{top: 59.0, bottom: 34.0, left: 0.0, right: 0.0}}
+
+  `:scale` is the device-pixel ratio. Available in release builds on both
+  platforms. On Android, an app whose generated `MobBridge.kt` predates its
+  `screenInfo` method gets zeros, and `:error` means the NIF couldn't reach
+  the JVM.
+  """
+  @spec screen_info() ::
+          %{
+            width: float(),
+            height: float(),
+            scale: float(),
+            safe_area: %{top: float(), bottom: float(), left: float(), right: float()}
+          }
+          | :error
+  def screen_info, do: :mob_nif.screen_info()
 
   @typedoc "A concrete interface orientation."
   @type orientation ::

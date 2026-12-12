@@ -99,7 +99,9 @@ defmodule Mob.ComponentServer do
     platform = opts[:platform]
     nif = opts[:nif] || @default_nif
 
-    socket = Mob.Socket.new(module, platform: platform)
+    # An alert the component shows is answered to its screen (MOB-610).
+    socket =
+      module |> Mob.Socket.new(platform: platform) |> Mob.Socket.put_mob(:screen_pid, screen_pid)
 
     case module.mount(props, socket) do
       {:ok, socket} ->
@@ -300,6 +302,9 @@ defmodule Mob.ComponentServer do
        }) do
     Mob.ComponentRegistry.deregister(screen_pid, id, module, self())
     if handle >= 0, do: nif.deregister_component(handle)
+    # MOB-610. An alert the component showed closes with it. First, so a
+    # raising terminate/2 can't leave it up.
+    Mob.Alert.__close_all__(socket, nif)
     module.terminate(reason, socket)
   end
 end

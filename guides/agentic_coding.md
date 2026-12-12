@@ -617,6 +617,15 @@ serial: one synthetic interaction in flight at a time, and exactly one agent
 driving a given device (see
 [Working with agent teams](#working-with-agent-teams)).
 
+A real touch can also be lost before any handler sees it: the native bridge
+refuses an event whose handle no longer resolves. `Mob.Test.tap/2` never
+crosses the bridge, so it can't show this. After driving the UI natively
+(`tap_xy/3`, `adb shell input tap`), `Mob.Test.dropped_events/1` says how many
+events of each kind the bridge dropped and why (`%{tap: %{stale_handle: 3}}`);
+`reset_dropped_events/1` zeroes the counters before a run. A drop is a bug
+report, not noise — except `:throttled`, which is a gesture throttle doing its
+job.
+
 ### Match the evidence to the question
 
 Each question has one cheapest sufficient source of evidence — collect that
@@ -644,6 +653,10 @@ one, not a screenshot of everything:
 - **Transitions and animation** ("did the push slide?") — a still proves
   nothing about motion. Use the MCP `record_video` / `stop_recording`
   tools, or capture a timed sequence of `screenshot/2` frames and compare.
+- **What happened during an action** ("the tap did nothing and the logs are
+  silent", "something restarts behind this screen") — an Insider session
+  marked before you act; see
+  [Observing a running app with Insider](#observing-a-running-app-with-insider).
 - **Human-facing evidence** ("show me it works") — screenshots and
   recordings. That's their real job; they're the *last* tool for deciding,
   and the first for demonstrating.
@@ -807,6 +820,95 @@ Mob.Test.inspect(node)
 Or just read the screen's `render/1` function — every interactive widget has a tag
 in its props. The tag atom in `on_tap: {self(), :my_tag}` is what you pass to
 `Mob.Test.tap(node, :my_tag)`.
+
+### Observing a running app with Insider
+
+[Insider](https://hexdocs.pm/insider) records what a running BEAM node does
+while you act on it: Logger events (warnings and errors by default), OTP crash
+and supervisor reports, Telemetry events, and VM and process samples (mailbox
+lengths and message shapes, never message values). Its CLI, `insider-lab`,
+talks to a Mob dev app's node over the same Erlang distribution `Mob.Test`
+uses. It works on an iOS simulator and on an Android emulator or phone, whose
+nodes are `...@127.0.0.1` in the Mac's EPMD. A physical iPhone's node is
+named by the phone's IP address, and `insider-lab` refuses non-loopback
+nodes, so it cannot observe a physical iPhone.
+
+**Dev builds only.** Insider observes a node only when it is in development.
+Mix never runs on a device, so the node can't tell on its own: `mix mob.deploy`
+(mob_dev 0.7.37 or later) bakes `config :insider, environment: :development`
+into dev builds, and `mix mob.release` bakes `environment: :production`, so
+Insider refuses release builds. The app sets nothing. A device build made with
+`MIX_ENV=test` isn't marked; host test runs (`mix test`) resolve to test
+through Mix. In development Insider uses its rich disclosure profile, which
+returns values as they are: that assumes the app holds no real personal data.
+If it does, add `{:insider, "~> 0.1", only: :dev}` to the app's deps and
+`if config_env() == :dev, do: config(:insider, :live_disclosure, :strict)` to
+`config/config.exs`. Keep both dev-only: Mix warns about configuration for an
+application that isn't a dependency in the current environment.
+
+#### When to reach for it
+
+`Mob.Test` answers questions about state you can name: the screen, the
+assigns, the tree. `mix mob.connect` and IEx let you call anything. Logs show
+what was printed. Insider adds the deciding fact when the evidence exists only
+while something happens: the error a tap logs and then forgets, the process
+that crashes and restarts behind a screen that looks fine, a screen that hangs
+with no output. Typical cases:
+
+- The app misbehaves after an action but `assigns/1` and the logs you looked
+  at show nothing.
+- A process restarts in a loop, or the app is stuck and you need to know
+  which process and why.
+- A bug appears only when a person drives the device, so you mark the moment
+  and read what came after.
+
+For state you can name, write a test (or read it with `Mob.Test`) instead:
+that is cheaper, exact, and stays as a regression check.
+
+#### Setup
+
+1. Install the CLI once, from Hex: `mix escript.install hex insider_lab`,
+   then put the escripts directory Mix prints (usually `~/.mix/escripts`) on
+   your `PATH`.
+2. The app needs no `:insider` dependency and no config: the CLI loads Insider
+   into the node on first contact, and mob_dev 0.7.37 or later marks dev
+   builds as development (see **Dev builds only** above). Don't add a
+   `config :insider` line to an app that doesn't depend on Insider: Mix warns
+   about configuration for an application it doesn't know, and an agent that
+   sees that warning will remove the line.
+3. Deploy the app (`mix mob.deploy`). On Android (emulator or phone), run
+   `mix mob.connect --no-iex` first: the device's node only appears in the
+   Mac's EPMD once its tunnels are up.
+4. Run `mix mob.insider` (mob_dev 0.7.37 or later). For each running node of
+   the app it prints the
+   `N=(--node ... --cookie-file ...)` line, using the app's private cookie
+   file under `~/.mob/dist_cookies/`, and the core commands below.
+
+#### The loop
+
+With `N` set from `mix mob.insider`:
+
+```bash
+insider-lab live capabilities "${N[@]}" --load   # first contact: loads Insider into the node
+insider-lab live welcome "${N[@]}"               # the node's quick start; check runtime.allowed is true
+insider-lab live start "${N[@]}" --component logger   # prints the session id, e.g. live-3
+insider-lab live mark "${N[@]}" --session live-3 --label 'about to tap Save'
+# act on the device: Mob.Test.tap/2, or ask the person holding it
+insider-lab live digest "${N[@]}" --session live-3 --since-mark --human
+insider-lab live events "${N[@]}" --session live-3 --cursor 0 --format compact
+insider-lab live stop "${N[@]}" --session live-3
+```
+
+`mix mob.insider <operation> [args...]` runs the same operation without the
+`N` line: `mix mob.insider digest --session live-3 --since-mark --human`.
+When several nodes run, pick one with `--node` or `--device`.
+
+Read the digest first (crash loops, top errors, Logger bursts), then the
+events for detail. An empty digest is not proof that nothing happened: check
+its `filtered` and `gaps` before concluding. A session's lease lapses after
+two minutes without a read; stop it when you are done.
+`insider-lab live help <operation>` lists one operation's flags, and
+`insider-lab live welcome "${N[@]}" --full` is the whole reference.
 
 ## Working with agent teams
 

@@ -383,6 +383,70 @@ defmodule Mob.RendererTest do
       assert is_integer(decoded["props"]["on_long_press"])
     end
 
+    test "accessibility_actions keep their labels and order, each with its own handle" do
+      pid = self()
+
+      tree = %{
+        type: :box,
+        props: %{
+          accessibility_label: "Top-left corner",
+          accessibility_actions: [
+            {"Move left", {pid, {:nudge, :tl, :left}}},
+            {"Move right", {pid, {:nudge, :tl, :right}}}
+          ]
+        },
+        children: []
+      }
+
+      Renderer.render(tree, :ios, MockNIF)
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+
+      assert [
+               %{"label" => "Move left", "on_action" => left},
+               %{"label" => "Move right", "on_action" => right}
+             ] =
+               :json.decode(json)["props"]["accessibility_actions"]
+
+      assert is_integer(left) and is_integer(right) and left != right
+    end
+
+    test "an accessibility action without a label or a {pid, tag} fails the render" do
+      for bad <- [{"", {self(), :x}}, {:move, {self(), :x}}, {"Move", :x}, "Move"] do
+        assert_raise ArgumentError, ~r/accessibility_actions takes/, fn ->
+          Renderer.render(
+            %{type: :box, props: %{accessibility_actions: [bad]}, children: []},
+            :android,
+            MockNIF
+          )
+        end
+      end
+    end
+
+    test "accessibility_actions: nil renders as no actions" do
+      Renderer.render(
+        %{type: :box, props: %{accessibility_actions: nil}, children: []},
+        :ios,
+        MockNIF
+      )
+
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      refute Map.has_key?(:json.decode(json)["props"], "accessibility_actions")
+    end
+
+    test "accessibility_actions on a non-box node fails the render" do
+      assert_raise ArgumentError, ~r/only supported on :box/, fn ->
+        Renderer.render(
+          %{
+            type: :text,
+            props: %{text: "Hi", accessibility_actions: [{"Move", {self(), :x}}]},
+            children: []
+          },
+          :ios,
+          MockNIF
+        )
+      end
+    end
+
     test "on_double_tap {pid, tag} is replaced by integer handle" do
       pid = self()
       tree = %{type: :button, props: %{on_double_tap: {pid, :zoom}}, children: []}
@@ -949,6 +1013,137 @@ defmodule Mob.RendererTest do
     end
   end
 
+  describe "system_bars (MOB-604)" do
+    setup do
+      on_exit(fn -> Application.delete_env(:mob, :theme) end)
+      :ok
+    end
+
+    defp root_bars(tree, platform \\ :android) do
+      MockNIF.reset()
+      Renderer.render(tree, platform, MockNIF)
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      :json.decode(json)["props"]["system_bars"]
+    end
+
+    test "an explicit value wins over the background, atom or string, on both platforms" do
+      for platform <- [:ios, :android], value <- [:light_content, "light_content"] do
+        tree = %{type: :column, props: %{background: :white, system_bars: value}, children: []}
+        assert root_bars(tree, platform) == "light_content"
+      end
+
+      tree = %{
+        type: :column,
+        props: %{background: 0xFF0E0F12, system_bars: :dark_content},
+        children: []
+      }
+
+      assert root_bars(tree) == "dark_content"
+    end
+
+    test "a dark camera Column under a light theme gets light content" do
+      Mob.Theme.set(background: :white)
+      tree = %{type: :column, props: %{background: 0xFF0E0F12}, children: []}
+      assert root_bars(tree) == "light_content"
+    end
+
+    test "with no root background, the theme's background decides" do
+      Mob.Theme.set(background: :white)
+      assert root_bars(%{type: :column, props: %{}, children: []}) == "dark_content"
+
+      Mob.Theme.set(background: :gray_950)
+
+      assert root_bars(%{type: :column, props: %{system_bars: :auto}, children: []}) ==
+               "light_content"
+    end
+
+    test "a Scroll root's own background decides, as for a Column (both paint it under the bars)" do
+      # Scroll is the usual root. When it followed the theme, a white Scroll
+      # under the default dark theme got white icons on white on iOS.
+      for platform <- [:ios, :android] do
+        Mob.Theme.set(background: :gray_900)
+        light = %{type: :scroll, props: %{background: :white}, children: []}
+        assert root_bars(light, platform) == "dark_content"
+
+        Mob.Theme.set(background: :white)
+        dark = %{type: :scroll, props: %{background: 0xFF0E0F12}, children: []}
+        assert root_bars(dark, platform) == "light_content"
+      end
+    end
+
+    test "a Scroll root's corner_radius does not stop its background reaching the bars" do
+      # Scroll ignores corner_radius, so its colour still fills the status bar.
+      Mob.Theme.set(background: :white)
+
+      rounded = %{type: :scroll, props: %{background: :black, corner_radius: 8}, children: []}
+      assert root_bars(rounded) == "light_content"
+    end
+
+    test "a translucent Scroll root follows the theme" do
+      Mob.Theme.set(background: :white)
+
+      assert root_bars(%{type: :scroll, props: %{background: 0x80000000}, children: []}) ==
+               "dark_content"
+    end
+
+    test "a root whose background stops at the safe area follows the theme, not its own colour" do
+      Mob.Theme.set(background: :white)
+
+      assert root_bars(%{type: :box, props: %{background: :black}, children: []}) ==
+               "dark_content"
+
+      rounded = %{type: :column, props: %{background: :black, corner_radius: 12}, children: []}
+      assert root_bars(rounded) == "dark_content"
+    end
+
+    test "a translucent root background follows the theme" do
+      Mob.Theme.set(background: :white)
+
+      assert root_bars(%{type: :column, props: %{background: 0x80000000}, children: []}) ==
+               "dark_content"
+    end
+
+    test "a theme token background resolves before deciding" do
+      Mob.Theme.set(background: :white, surface: :gray_900)
+
+      assert root_bars(%{type: :row, props: %{background: :surface}, children: []}) ==
+               "light_content"
+    end
+
+    test "only the root is stamped" do
+      tree = %{
+        type: :column,
+        props: %{},
+        children: [%{type: :text, props: %{text: "x"}, children: []}]
+      }
+
+      MockNIF.reset()
+      Renderer.render(tree, :ios, MockNIF)
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      [child] = :json.decode(json)["children"]
+      refute Map.has_key?(child["props"], "system_bars")
+    end
+
+    test "an unknown value fails the render" do
+      assert_raise ArgumentError, ~r/system_bars must be/, fn ->
+        Renderer.render(
+          %{type: :column, props: %{system_bars: :light}, children: []},
+          :ios,
+          MockNIF
+        )
+      end
+    end
+
+    test "the light/dark split is by contrast, not a 50% midpoint" do
+      # Relative luminance 0.162: white icons contrast better.
+      assert Renderer.dark_color?(0xFF707070)
+      # Relative luminance 0.184: black icons contrast better.
+      refute Renderer.dark_color?(0xFF777777)
+      assert Renderer.dark_color?(0xFF0E0F12)
+      refute Renderer.dark_color?(0xFFFFFFFF)
+    end
+  end
+
   describe "theme token resolution" do
     setup do
       # Reset to default theme after each test
@@ -981,7 +1176,8 @@ defmodule Mob.RendererTest do
       Renderer.render(tree, :ios, MockNIF)
       {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
 
-      assert :json.decode(json)["props"] == %{"spacing" => 8, "run_spacing" => 16}
+      assert Map.delete(:json.decode(json)["props"], "system_bars") ==
+               %{"spacing" => 8, "run_spacing" => 16}
     end
 
     test "radius token :radius_md resolves to theme value" do

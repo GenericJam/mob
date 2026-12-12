@@ -35,19 +35,23 @@ defmodule Mob.NativeBoxAccessibilityTest do
   test "iOS box exposes one labeled action and suppresses disabled input" do
     source = File.read!(Path.join(@root, "ios/MobRootView.swift"))
 
-    assert source =~ ".accessibilityElement(children: .ignore)"
+    assert source =~ "view.accessibilityElement(children: children)"
     assert source =~ "view.accessibilityLabel(label)"
 
-    # Collapse to one element for a label OR an explicit button role. Traits
-    # added without collapsing land on every descendant, so a role-only box
-    # would announce each nested Text as its own button.
-    assert source =~ "node.accessibilityLabel != nil || node.accessibilityRole == \"button\""
+    # Collapse to one element for a label, actions or an explicit button role.
+    # Traits added without collapsing land on every descendant, so a role-only
+    # box would announce each nested Text as its own button. A label replaces
+    # the children (.ignore); actions without a label merge them (.combine),
+    # or the element would have no name to announce.
+    assert source =~ "if node.accessibilityLabel != nil { return .ignore }"
+    assert source =~ "if !node.accessibilityActions.isEmpty { return .combine }"
+    assert source =~ "return node.accessibilityRole == \"button\" ? .ignore : nil"
 
     # Kept in its own ViewModifier: inlining these into MobBox's chain pushed
     # it past the Swift type-inference budget and failed the native build,
     # which no Elixir-side check can catch.
     assert source =~ "struct MobBoxSemantics: ViewModifier"
-    assert source =~ "isAccessibilityControl ? () : nil"
+    assert source =~ ".ifLet(accessibilityChildren)"
 
     # Traits go on as one unconditional OptionSet modifier. Branching on
     # `disabled` would make it a _ConditionalContent boundary and tear down the

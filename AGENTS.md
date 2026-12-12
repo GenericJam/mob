@@ -232,6 +232,24 @@ Tag atoms come from `on_tap: {self(), :tag_atom}` in the render tree. Check the
 screen's `render/1` to find them. After a tap, call `Mob.Test.screen(node)` again
 to confirm navigation happened. Call `Mob.Test.assigns(node)` to confirm state changed.
 
+### Observe what happened (Insider, dev builds only)
+
+When the action ran but state doesn't explain the result (the tap did nothing,
+a screen hangs, something restarts behind a screen that looks fine), record
+the node before guessing: it is the richest signal after `Mob.Test`, and
+richer than screenshots or a log you happened to catch. `mix mob.insider`
+(mob_dev 0.7.37 or later) prints the node, cookie file and `insider-lab live`
+commands for the running app (install the CLI with
+`mix escript.install hex insider_lab`; on Android run
+`mix mob.connect --no-iex` first for the tunnels; a physical iPhone's node
+isn't on loopback, which `insider-lab` refuses). Dev builds deployed with
+`mix mob.deploy` only: mob_dev marks them as development, with no config in
+the app, and `mix mob.release` forces Insider's environment to production, so
+Insider refuses release builds. Loop: `capabilities --load`, `welcome`,
+`start --component logger`, `mark`, act, `digest --since-mark --human`,
+`events`, `stop`. For state you can name, write a test instead. Full setup:
+[Observing a running app with Insider](guides/agentic_coding.md#observing-a-running-app-with-insider).
+
 ### Visual verify (MCP, slower, image-based — only when needed)
 
 When layout/animation/rendering matters, fall back to the platform MCP
@@ -646,18 +664,23 @@ These are the things we've burned ourselves on. Following them isn't optional.
    can route a callback from an old native tree into the current screen. A sender
    must also copy the tag into its delivery environment while holding that
    mutex; the table's `tag_env` may be freed as soon as the lock is released.
-   Change events, animation-delayed dismissals, press in/out, on_touch
-   streams, and taps on a node that also declares `on_press_in` /
-   `on_press_out` / `on_touch` may cross renders
-   when both retained registrations have identical PID and tag identity; plain
-   taps and the other gestures stay generation-strict. A plain tap must stay
-   strict because a positional tag (Mob.List's `{:select, id, index}`) from an
-   old tree would select a different row after the list changes. A press
-   node re-renders between a finger's down and up (`on_press_in`, an
-   `on_touch` down), so its tap
-   goes through the tolerant `mob_send_press_tap`. A press_out's routing is
-   copied at touch-down and sent from the copy, so the pair survives any number
-   of renders (`decisions/2026-10-03-press-in-out-and-held-press.md`).
+   Every native event resolves by identity (MOB-509): a handle from an earlier
+   render is delivered while its slot has held the same PID and tag since that
+   render, and dropped once either changed (`resolveTapLocked` /
+   `tap_handle_codec.resolve`, `mob_resolve_tap_locked`); component events keep
+   their own generation-strict table. Identity is per slot, so a render that
+   adds or removes a handler earlier in the tree still drops a tap straddling
+   it. Generation-strict taps dropped 10 of 14 real taps
+   on a screen re-rendering ~30x/s, because `set_root` commits the new table
+   before the UI applies the tree it describes. The price is that a tag must
+   identify its target, not its position: a tag that stays the same while the
+   thing under it changes gets the stale tap. Mob.List rows therefore carry a
+   hash of their item (`{:list, id, :select, index, hash}`, stripped before
+   `handle_info`). A press_out's routing is copied at touch-down and sent from
+   the copy, so the pair survives any number of renders
+   (`decisions/2026-10-03-press-in-out-and-held-press.md`). Every event the
+   bridge drops is counted by kind and reason (`Mob.Test.dropped_events/1`,
+   MOB-512); count new drop paths the same way rather than returning silently.
    Invalidate the building table's generation at `clear_taps` so stale lookup
    never observes a partially rebuilt table.
 

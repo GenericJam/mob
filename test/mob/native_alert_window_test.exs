@@ -10,7 +10,7 @@ defmodule Mob.NativeAlertWindowTest do
   @root_vc NativeSource.region(
              @source,
              "static UIViewController *root_vc(void) {",
-             "// ── NIF: alert_show/3"
+             "// ── Open alerts (MOB-610)"
            )
            |> NativeSource.code_only(:objc)
            |> String.replace(~r/\s+/, " ")

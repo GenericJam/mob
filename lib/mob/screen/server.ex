@@ -143,6 +143,17 @@ defmodule Mob.Screen.Server do
   @spec hot_reload(pid()) :: :ok
   def hot_reload(pid), do: GenServer.cast(pid, :__mob_hot_reload__)
 
+  @doc """
+  Ask this screen's `handle_back/1` what the system back gesture should do:
+  `:pop` or `:stay`. Only for a screen module that defines it.
+
+  No deadline, like `dispatch/3`: the router acts on the answer, and a timeout
+  would turn a slow `handle_back/1` into a navigation the screen may have
+  refused.
+  """
+  @spec back(pid()) :: :pop | :stay
+  def back(pid), do: GenServer.call(pid, :back, :infinity)
+
   # ── GenServer ─────────────────────────────────────────────────────────────
 
   # MOB-310. Every callback runs app code, and a crash's reason and stacktrace
@@ -217,6 +228,9 @@ defmodule Mob.Screen.Server do
       module
       |> Mob.Socket.new(platform: platform)
       |> Mob.Socket.put_mob(:scene, scene)
+      # Where a native completion of an alert this socket shows is sent
+      # (MOB-610), even from a task the socket is handed to.
+      |> Mob.Socket.put_mob(:screen_pid, self())
       |> then(fn socket ->
         {insets, status} = initial_safe_area(render_mode, nif, scene)
 
@@ -307,6 +321,13 @@ defmodule Mob.Screen.Server do
   end
 
   defp do_handle_call(:get_socket, _from, state), do: {:reply, state.socket, state}
+
+  defp do_handle_call(:back, _from, state) do
+    {decision, socket} = Mob.Screen.__back__(state.module, state.socket)
+
+    {:noreply, state} = after_forward(socket, state)
+    {:reply, decision, state}
+  end
 
   defp do_handle_call(:discard_persisted_state, _from, state) do
     if state.module.__mob_persist__(), do: Mob.ScreenState.delete(state.module, state.socket)
@@ -449,7 +470,12 @@ defmodule Mob.Screen.Server do
   end
 
   # A list row selection arrives as a tap with a structured tag; the user sees
-  # the simpler {:select, id, index}.
+  # the simpler {:select, id, index}. A real row tap also carries the item's
+  # hash (see Mob.List.expand/3), which only native routing needs.
+  defp do_handle_info({:tap, {:list, id, :select, index, _item_hash}}, state) do
+    forward_input({:tap, {:list, id, :select, index}}, {:select, id, index}, state)
+  end
+
   defp do_handle_info({:tap, {:list, id, :select, index}} = input, state) do
     forward_input(input, {:select, id, index}, state)
   end
@@ -548,6 +574,31 @@ defmodule Mob.Screen.Server do
     do_handle_info(Mob.VendorUsb.normalize_message(msg), state)
   end
 
+  # An alert or action sheet completed (MOB-610). Native sends it here, the
+  # screen whose socket showed it, once: every way the alert closes claims
+  # its id first. The record, if this socket kept it, goes; then the screen
+  # gets the answer as `{:alert, action}`. A nil action means it closed
+  # without one (it couldn't be shown, or its screen stopped).
+  defp do_handle_info({:mob_alert, id, action}, state) when is_integer(id) and is_atom(action) do
+    state =
+      case Mob.Alert.__close__(state.socket, id) do
+        {:ok, socket} -> %{state | socket: socket}
+        :error -> state
+      end
+
+    if is_nil(action), do: {:noreply, state}, else: forward({:alert, action}, state)
+  end
+
+  # An alert's answer whose own screen had stopped, handed on by the router
+  # (see Mob.Router). Acknowledged first, so the router stops holding it before
+  # this screen's callback runs and can send anything else. The router sends a
+  # screen each id at most once.
+  defp do_handle_info({:mob_alert_fallback, id, action, router}, state)
+       when is_integer(id) and is_atom(action) and is_pid(router) do
+    send(router, {:mob_alert_fallback_ack, id})
+    do_handle_info({:mob_alert, id, action}, state)
+  end
+
   # Activated plugins get first crack at every notification. One whose :match
   # matches handles it and the screen never sees it.
   defp do_handle_info({:notification, payload} = message, state) when is_map(payload) do
@@ -586,6 +637,11 @@ defmodule Mob.Screen.Server do
   end
 
   defp do_terminate(reason, state) do
+    # MOB-610. Nothing would receive the answer to an alert this screen showed
+    # once it has stopped, so it closes with the screen. First, so a raising
+    # state dump or terminate/2 can't leave it up.
+    Mob.Alert.__close_all__(state.socket, state.nif)
+
     if Map.get(state, :persist_on_terminate, true) and state.module.__mob_persist__() do
       Mob.ScreenState.dump(state.module, state.socket)
     end

@@ -109,9 +109,11 @@ defmodule Mob.Dist do
   def ensure_started(opts \\ []) do
     cond do
       release_mode?() ->
-        # Mob never enables distribution in App Store / TestFlight builds:
-        # mob_beam.m omits its development -name/-setcookie flags and embedded
-        # EPMD. An app may still opt in explicitly through Mob.InitArgs; this
+        # Mob never enables distribution in release builds. iOS: mob_beam.m
+        # (-DMOB_RELEASE) omits its development -name/-setcookie flags and
+        # embedded EPMD. Android: the launcher sets MOB_RELEASE=1 for a
+        # non-debuggable APK (mob_release.zig), so no EPMD or listener starts
+        # here. An app may still opt in explicitly through Mob.InitArgs; this
         # helper remains a no-op and does not manage that app-owned node.
         :ok
 
@@ -139,6 +141,8 @@ defmodule Mob.Dist do
   end
 
   @doc false
+  # True when the launcher marked this a release build: iOS -DMOB_RELEASE,
+  # Android a non-debuggable APK. Only the exact value "1" counts.
   @spec release_mode?() :: boolean()
   def release_mode?, do: System.get_env("MOB_RELEASE") == "1"
 

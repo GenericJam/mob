@@ -68,7 +68,12 @@ defmodule Mob.Event.Bridge do
   @spec legacy_to_canonical(term(), term(), keyword()) :: result()
   def legacy_to_canonical(msg, screen_id, opts \\ [])
 
-  # Structured list-row tap: `{:tap, {:list, id, :select, index}}`
+  # Structured list-row tap: `{:tap, {:list, id, :select, index}}`. A real row
+  # tap also carries the item's hash (Mob.List.expand/3), which only native
+  # routing needs.
+  def legacy_to_canonical({:tap, {:list, id, :select, index, _item_hash}}, screen_id, opts),
+    do: legacy_to_canonical({:tap, {:list, id, :select, index}}, screen_id, opts)
+
   def legacy_to_canonical({:tap, {:list, id, :select, index}}, screen_id, opts) do
     addr =
       Address.new(

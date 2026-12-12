@@ -438,6 +438,18 @@ defmodule Mob.RenderStatsTest do
       assert [%{taps_walked: 9}] = RenderStats.frames()
     end
 
+    test "counts one handle per accessibility action" do
+      actions = [
+        %{"label" => "Move left", "on_action" => 4},
+        %{"label" => "Move right", "on_action" => 5}
+      ]
+
+      RenderStats.start_frame(S, :none)
+      RenderStats.finish(node_with(%{"on_tap" => 1, "accessibility_actions" => actions}), 0)
+
+      assert [%{taps_walked: 3}] = RenderStats.frames()
+    end
+
     test "agrees with the count accumulate/2 observes" do
       # The two are independent: one walks the finished tree, the other counts
       # calls as they happen. They are in the same summary, so a disagreement

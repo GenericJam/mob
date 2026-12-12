@@ -72,8 +72,10 @@
     storage_save_to_media_store/2,
     storage_external_files_dir/1,
     %% Alerts / overlays
-    alert_show/3, alert_show/4,
-    action_sheet_show/2, action_sheet_show/3,
+    alert_open/6,
+    action_sheet_open/5,
+    alert_answer/2,
+    alert_dismiss/1,
     toast_show/2,
     %% WebView
     webview_eval_js/1, webview_eval_js/2,
@@ -98,13 +100,14 @@
     device_orientation/0,
     device_lock_orientation/1,
     device_keep_awake/1,
+    %% Screen geometry: public API (Mob.Device.screen_info/0), in every build.
+    screen_info/0,
     %% Test harness — native UI inspection and interaction
     ui_tree/0,
     ui_view_tree/0,
     capabilities/0,
     ui_paint_debug/0,
     ui_debug/0,
-    screen_info/0,
     tap/1,
     ax_action/2,
     ax_action_at_xy/3,
@@ -128,6 +131,8 @@
     element_frames/0,
     native_stats/0,
     native_stats_enable/1,
+    dropped_events/0,
+    reset_dropped_events/0,
     %% Peripheral.VendorUsb (Android USB host; iOS returns :unsupported)
     vendor_usb_list_devices/1,
     vendor_usb_request_permission/1,
@@ -145,6 +150,41 @@
     %% shape.
     %% DNS — see Mob.DNS and guides/dns_on_ios.md
     resolve_ipv4/1
+]).
+
+%% The test-harness NIFs: what a release build refuses. iOS compiles them out
+%% under MOB_RELEASE (ios/mob_nif.m's nif_funcs[] gates exactly these; `screenshot`
+%% comes back with the `ios_release_screenshot` opt-in) and Android's release
+%% build gates them at runtime (MOB-510), so in a shipped app each one raises or
+%% returns an error. App code must not call them: `mix mob.release` (mob_dev)
+%% reads this attribute from the compiled module, without loading it, and fails
+%% a release whose own BEAMs call one (MOB-517). This is the one list of them:
+%% keep it and the native gates in step (Mob.HarnessNifsTest checks iOS).
+-harness_nifs([
+    {ui_tree, 0},
+    {ui_view_tree, 0},
+    {ui_paint_debug, 0},
+    {ui_debug, 0},
+    {tap, 1},
+    {ax_action, 2},
+    {ax_action_at_xy, 3},
+    {tap_xy, 2},
+    {type_text, 1},
+    {delete_backward, 0},
+    {key_press, 1},
+    {clear_text, 0},
+    {long_press_xy, 3},
+    {press_down_xy, 3},
+    {press_move_xy, 2},
+    {press_up_xy, 2},
+    {swipe_xy, 4},
+    {screenshot, 3},
+    {sample_region, 4},
+    {scroll_info, 1},
+    {scroll_to, 3},
+    {element_frames, 0},
+    {native_stats, 0},
+    {native_stats_enable, 1}
 ]).
 
 -nifs([
@@ -236,6 +276,8 @@
     element_frames/0,
     native_stats/0,
     native_stats_enable/1,
+    dropped_events/0,
+    reset_dropped_events/0,
     %% Post-mortem — iOS MetricKit ingest (drain-on-demand)
     post_mortem_ios_drain/0,
     %% Post-mortem — Android ApplicationExitInfo ingest (drain-on-demand)
@@ -248,10 +290,10 @@
     storage_save_to_media_store/2,
     storage_external_files_dir/1,
     %% Alerts / overlays
-    alert_show/3,
-    alert_show/4,
-    action_sheet_show/2,
-    action_sheet_show/3,
+    alert_open/6,
+    action_sheet_open/5,
+    alert_answer/2,
+    alert_dismiss/1,
     toast_show/2,
     %% WebView
     webview_eval_js/1,
@@ -456,16 +498,28 @@ native_stats() -> erlang:nif_error(not_loaded).
 %% Enabling also clears the sample window, so a run never reports samples
 %% from an earlier one.
 native_stats_enable(_On) -> erlang:nif_error(not_loaded).
+
+%% dropped_events() -> [{Kind, Reason, Count}]
+%% Native events the bridge dropped instead of delivering, since boot or the
+%% last reset, one entry per kind/reason with a nonzero count (MOB-512). Kind is
+%% tap | press | long_press | double_tap | swipe | change | focus | blur |
+%% submit | select | dismiss | compose | scroll | drag | pinch | rotate |
+%% pointer_move | touch | component; Reason is stale_handle | no_handler |
+%% throttled | no_slot. See Mob.Test.dropped_events/1.
+dropped_events() -> erlang:nif_error(not_loaded).
+
+%% reset_dropped_events() -> ok
+reset_dropped_events() -> erlang:nif_error(not_loaded).
 storage_dir(_Location) -> erlang:nif_error(not_loaded).
 storage_exclude_from_backup(_Path) -> erlang:nif_error(not_loaded).
 storage_excluded_from_backup(_Path) -> erlang:nif_error(not_loaded).
 storage_save_to_photo_library(_Path) -> erlang:nif_error(not_loaded).
 storage_save_to_media_store(_Path, _Type) -> erlang:nif_error(not_loaded).
 storage_external_files_dir(_Type) -> erlang:nif_error(not_loaded).
-alert_show(_Title, _Message, _ButtonsJson) -> erlang:nif_error(not_loaded).
-alert_show(_SceneId, _Title, _Message, _ButtonsJson) -> erlang:nif_error(not_loaded).
-action_sheet_show(_Title, _ButtonsJson) -> erlang:nif_error(not_loaded).
-action_sheet_show(_SceneId, _Title, _ButtonsJson) -> erlang:nif_error(not_loaded).
+alert_open(_Id, _Owner, _SceneId, _Title, _Message, _ButtonsJson) -> erlang:nif_error(not_loaded).
+action_sheet_open(_Id, _Owner, _SceneId, _Title, _ButtonsJson) -> erlang:nif_error(not_loaded).
+alert_answer(_Id, _ButtonIndex) -> erlang:nif_error(not_loaded).
+alert_dismiss(_Id) -> erlang:nif_error(not_loaded).
 toast_show(_Message, _Duration) -> erlang:nif_error(not_loaded).
 webview_eval_js(_Code) -> erlang:nif_error(not_loaded).
 webview_eval_js(_SceneId, _Code) -> erlang:nif_error(not_loaded).

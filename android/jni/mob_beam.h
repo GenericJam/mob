@@ -177,8 +177,15 @@ void mob_deliver_vendor_usb_event(jlong pid, int session,
                                   const char *reason); // atom-safe ASCII or NULL
 
 // Deliver {:alert, action_atom} to the registered :mob_screen process.
-// Called from beam_jni.c when a dialog button is tapped.
+// Called from beam_jni.c when a dialog shown with the legacy alert_show /
+// action_sheet_show is answered.
 void mob_deliver_alert_action(const char *action);
+
+// Deliver {:mob_alert, id, action_atom} (MOB-610) to `owner`, the screen an
+// alert shown with alert_open / action_sheet_open belongs to, or to
+// :mob_screen when it is 0. Called from beam_jni.c when the alert completes;
+// `id` is Mob.Alert's id for it, and a NULL action is the atom nil.
+void mob_deliver_alert_answer(jlong owner, jlong id, const char *action);
 
 // Deliver {:component_event, event, payload_json} to a native view component process.
 // Called from beam_jni.c when Kotlin fires a component event via the send callback.

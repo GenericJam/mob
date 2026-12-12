@@ -72,6 +72,7 @@ pub extern fn __errno() *c_int;
 pub extern fn strerror(errnum: c_int) [*:0]const u8;
 pub extern fn strncmp(s1: [*]const u8, s2: [*]const u8, n: usize) c_int;
 pub extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+pub extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 pub extern fn mkdir(pathname: [*:0]const u8, mode: ModeT) c_int;
 pub extern fn unlink(pathname: [*:0]const u8) c_int;
 pub extern fn symlink(target: [*:0]const u8, linkpath: [*:0]const u8) c_int;

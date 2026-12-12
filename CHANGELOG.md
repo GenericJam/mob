@@ -8,7 +8,178 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
-## [Unreleased]
+## [0.9.41] - 2026-12-04
+
+### Added
+- **`Mob.Device.screen_info/0`**: the screen's size, pixel ratio and safe-area
+  insets in logical units, on both platforms and in release builds.
+- **`mob_nif`'s `-harness_nifs` attribute** lists the test-harness NIFs a
+  release build refuses, the one list of them. mob_dev 0.7.40's
+  `mix mob.release` reads it to fail a release whose app code calls one. (MOB-517)
+- **Count the native events the bridge drops: `Mob.Test.dropped_events/1`.**
+  Returns `%{kind => %{reason => count}}` for every event the iOS/Android
+  bridge refused since boot (or since `Mob.Test.reset_dropped_events/1`):
+  kinds `:tap`, `:press`, `:drag`, `:scroll`, `:change`, `:touch`, ...;
+  reasons `:stale_handle`, `:no_handler`, `:throttled`, `:no_slot`. Each drop
+  but a throttled sample is also logged at debug level. `Mob.Test.tap/2` never
+  crosses the bridge, so these losses were invisible to tests; drive the UI
+  natively (`tap_xy/3`, `adb shell input tap`) and compare before and after.
+  See the testing guide. (MOB-512)
+
+### Security
+- **Android release builds no longer run Erlang distribution or the test
+  harness.** A release APK started EPMD (4369) and a distribution listener
+  (9100) on localhost, like a dev build. Any app on the phone could reach
+  them, and any app that knew the cookie (for example an app hardcoding one
+  in `Mob.Dist.ensure_started/1`) got a remote shell with the app's
+  permissions. The Android launcher now sets `MOB_RELEASE=1` for a
+  non-debuggable APK before the BEAM starts, so `Mob.Dist.ensure_started/1`
+  does nothing, as on iOS. The test-harness NIFs (tap/type/swipe, view and
+  element trees, scroll, screenshot, native stats) aren't bound either. They
+  return `{:error, :not_loaded}`, and `Mob.Test.capabilities/1` reports them
+  `false`. Android has no release opt-in for `screenshot` like iOS's
+  `MOB_ENABLE_SCREENSHOT`. `screen_info` stays available. Existing apps pick
+  this up by rebuilding against this mob, without regenerating. Debug builds
+  and `mix mob.deploy` are unchanged. (MOB-510)
+
+### Fixed
+- **`Mob.Device.battery_level/0`, `battery_state/0`, `os_version/0` and
+  `model/0` return real values on Android** (MOB-456). They returned `-1`,
+  `:unknown`, `""` and `"Android"`. Battery now comes from `BatteryManager`
+  (0..100, `:charging | :full | :unplugged`; plugged-in-but-paused counts as
+  `:charging`, as on iOS), the OS version from
+  `Build.VERSION.RELEASE` (`"15"`) and the model from `Build.MODEL`
+  (`"moto g power (2021)"`). Needs a native rebuild (`mix mob.deploy --native`).
+- **iOS release builds keep `:mob_nif.screen_info/0`.** It was compiled out
+  with the test harness, so an app that read the screen size quit on launch
+  in its TestFlight build while every dev build worked; `capabilities` now
+  reports it in every build. (MOB-517)
+- **An iOS release build boots its own bundle, not a dev deploy.** Installed
+  over a dev install, it loaded the BEAMs (and `mob_beam_flags`) `mix
+  mob.deploy` had left in `Documents/otp`. It now ignores them and deletes them
+  at boot. Reported by Malian (GenericJam/mob#231). (MOB-581)
+- **Taps no longer get lost on a screen that keeps re-rendering.** A plain
+  `on_tap` resolved its native handle generation-strictly, so a touch that
+  completed a render after the frame it landed on was dropped: 4 of 14 real
+  taps got through on an app re-rendering ~30x/s. Every native event (taps,
+  long press, swipes, drags, scrolls, pinch, focus/submit, ...) now resolves
+  like change events and press taps already did: delivered while the node
+  keeps the same slot, pid and tag, dropped once its slot holds something
+  else. A render that adds or removes an interactive node earlier in the tree
+  shifts the slots after it, so a tap straddling that render is still dropped
+  (and counted). A drag's `began`/`ended` resolve the same way, which removes
+  the stale-handle cause of a lost `ended` (MOB-511). (MOB-509)
+
+### Changed (BREAKING)
+- **A tap tag must name its target, not its position.** Native events now
+  survive a render that lands between the touch and the event (see Fixed), so a
+  tag that stays the same while what it points at changes gets the late tap.
+  A row tagged `{:delete, idx}` inside `Enum.with_index` can receive a tap
+  aimed at the item that used to sit at `idx`; tag it `{:delete, item.id}`.
+  `Mob.List` does this itself: a row's tag now also carries a hash of its item
+  (its `:id` when it has one), so a tap on a row whose item changed under the
+  finger is dropped. `handle_info` still gets `{:select, id, index}`. (MOB-509)
+
+### Changed
+- **`Mob.UI.gpu_view/1` docs cover Android.** They said Android support was
+  "not in v1"; generated apps render it with a TextureView and GLES 3.0
+  (mob_new 0.6.28, MOB-559). The doc now gives the GLSL ES 3.0 shader contract
+  and the `%{ios: ..., android: ...}` shader map.
+
+## [0.9.40] - 2026-12-04
+
+### Added
+- **Named screen-reader actions on a box: `accessibility_actions`.** A list
+  of `{label, {pid, tag}}`; each shows in VoiceOver's actions rotor and
+  TalkBack's actions menu, and choosing one delivers `{:tap, tag}`, as
+  `on_tap` does. With a box's existing `accessibility_label` and the
+  `offset_x`/`offset_y` every node takes (now documented), this makes
+  regions drawn on a `:canvas` reachable: lay an empty labelled box over
+  each one, with actions for what a finger would do there. A box without
+  `on_tap` takes no touches, so the canvas keeps its drag. Android needs
+  mob_new's matching `MobBridge.kt` change. See the components guide,
+  `:box` and `:canvas`. (MOB-608)
+- **Per-screen status and navigation bar appearance.** A root node's
+  `system_bars: :light_content | :dark_content | :auto` sets the bars' icons
+  for as long as that screen shows. `:auto` (the default) picks whichever
+  contrasts better with what is behind the bars: a Scroll, or a square Column or
+  Row, root's opaque `background`, else the theme's `:background`. So a dark
+  app in light mode, or a dark camera screen, gets light icons instead of
+  following the phone's light/dark setting. iOS applies it in
+  `MobHostingController`; Android needs mob_new's matching `MainActivity.kt`
+  and `MobBridge.kt` change, which also paints the root's background under
+  the bars as iOS does, so release this together with that mob_new change.
+  See the theming guide, "Status and navigation bars". (MOB-604)
+- **Screens can intercept the system back gesture (MOB-611).** An optional
+  `handle_back/1` returns `{:pop, socket}` to let back go ahead or
+  `{:stay, socket}` to stay, e.g. to ask "Discard 2 pages?" first. It covers
+  the Android back button and gesture and the iOS edge swipe.
+  `Mob.ScreenCase.render_back/1` tests it in the BEAM; `Mob.Test.back/2` on a
+  device.
+- **Tests can see and answer alerts.** `Mob.Test.alerts/1` lists the alerts
+  and action sheets open in the window (title, message, buttons, and the
+  screen that showed each), the one in front first, and
+  `Mob.Test.answer_alert/2` presses a button by its label: the native layer
+  presses it through the same path a tap takes, the dialog closes, and the
+  screen that showed it receives that button's `{:alert, action}`. An alert
+  is answered once, whether a tap and an answer race or two answers do.
+  `Mob.ScreenCase` gets the same `alerts/1` and `answer_alert/2` for host
+  tests, where `Mob.Alert` now skips the native dialog instead of crashing
+  (as does `toast/3`). Tests list an alert only if the screen kept the
+  socket `Mob.Alert` returns, so return it from your callback. (MOB-610)
+
+  Two behaviour changes come with it. An alert's answer now goes to the
+  screen whose socket showed it: the screen itself, the screen that handed a
+  task its socket, or the screen a component belongs to. Before, it went to
+  whichever screen was current when the alert was answered. The answer still
+  arrives if the callback dropped the socket; if that screen has stopped by
+  then, it goes to the window's current screen. A screen that is no longer on
+  top gets its answer but can't push or pop from it. And an alert kept on a
+  screen's socket closes, unanswered, when that screen stops (it is popped,
+  say), as a component's does when the component stops.
+
+  Release order: this mob first (as 0.9.40), then mob_new's matching
+  `MobBridge.kt` and `beam_jni.c` change, whose generated apps link mob's
+  new `mob_deliver_alert_answer`. An Android app without that change shows
+  alerts as before, but tests can't see or answer them, and
+  `Mob.Test.capabilities/1` reports `alert_answer: false`. See the testing
+  guide, "Testing alerts and action sheets".
+
+### Changed
+- **Upgrading: rebuild natively** (`mix mob.deploy --native`, or a release
+  build). This release changes `mob_nif`'s native functions (alerts and
+  action sheets, system bars, screen-reader actions) and Mob's own iOS
+  sources. A BEAM-only deploy of 0.9.40 onto an app built with an older mob
+  fails to load `mob_nif`, and every screen crashes on launch, on both
+  platforms.
+- **Over-the-air bundles (mob_deliver) and the new features.** A bundle
+  carries only your modules, so it never brings these NIF changes to a
+  device. Publish screens that use `handle_back/1` or `accessibility_actions`
+  with the manifest's `min_app_version` set to a 0.9.40 build: on
+  an older build `handle_back/1` is ignored (back pops without asking) and
+  `accessibility_actions` fails the render.
+- **iPad action sheets without a cancel button.** Tapping outside one now
+  answers `{:alert, :dismiss}`; it used to send nothing. A screen that
+  defines `handle_info/2` without a catch-all crashes on it; match
+  `{:alert, :dismiss}` or keep a catch-all.
+- **Docs: screen orientation.** Device Capabilities shows mob_dev 0.7.37's
+  `orientations: :portrait | :landscape | :all` in `mob.exs`, which locks both
+  the iPhone and the Android launcher activity.
+- **Docs: push registration failures.** The Push Notifications and Device
+  Capabilities guides show mob_notify 0.3.0's
+  `{:push_token_error, :android, reason}` and keep a catch-all
+  `handle_info/2` in their examples: a screen that defines `handle_info/2`
+  loses `Mob.Screen`'s default catch-all, and an unmatched message crashes it.
+- **Docs: observing a running app with Insider.** The Agentic Coding guide
+  shows how an agent records a running dev app (iOS simulator, Android
+  emulator or phone; not a physical iPhone, whose node isn't on loopback)
+  with [Insider](https://hexdocs.pm/insider)'s
+  `insider-lab` CLI and `mix mob.insider` (mob_dev 0.7.37 or later): when to
+  reach for it rather than `Mob.Test` or a test, and the mark, act, digest
+  loop. The app needs no dependency or config: `mix mob.deploy` marks dev
+  builds as development and `mix mob.release` marks release builds as
+  production, so Insider refuses them. Troubleshooting points to it for an app
+  that misbehaves while the logs show nothing.
 
 ## [0.9.39] - 2026-12-03
 

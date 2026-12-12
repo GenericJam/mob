@@ -3,6 +3,9 @@
 #import "MobNode.h"
 #import <math.h>
 
+@implementation MobAccessibilityAction
+@end
+
 @implementation MobNode
 
 - (instancetype)init {
@@ -63,6 +66,7 @@
         _videoLoop = NO;
         _videoControls = YES;
         _children = [NSMutableArray array];
+        _accessibilityActions = @[];
     }
     return self;
 }

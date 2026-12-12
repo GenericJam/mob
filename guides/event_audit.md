@@ -102,8 +102,10 @@ can be removed.
 ## Migration path for `Mob.List`
 
 Currently `Mob.List` is a render helper, not a stateful component. Each row
-gets `on_tap: {screen_pid, {:list, list_id, :select, index}}`. `Mob.Screen.Server`
-has hardcoded knowledge of this shape and re-emits as `{:select, list_id, index}`.
+gets `on_tap: {screen_pid, {:list, list_id, :select, index, item_hash}}` (the
+hash keeps a stale tap off a row whose item changed, MOB-509).
+`Mob.Screen.Server` has hardcoded knowledge of this shape, drops the hash and
+re-emits as `{:select, list_id, index}`.
 
 Under the new event model, this becomes a stateful component (planned, not in
 this pass):
@@ -114,7 +116,7 @@ this pass):
    etc.) and emits semantic events upward to its parent
 
 Until that lands, the bridge module handles the existing list-tap shape:
-`{:tap, {:list, id, :select, index}}` →
+`{:tap, {:list, id, :select, index}}` (or the 5-tuple, hash ignored) →
 `{:mob_event, addr(:list, id, instance: index), :select, nil}`.
 
 ## Tests
