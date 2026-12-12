@@ -529,6 +529,10 @@ item. Prefer this over `:scroll` + `:column` for any list of more than ~20 items
 ~MOB(<List id={:names} items={assigns.names} />)
 ```
 
+The required `id` is preserved when `:list` expands to `:lazy_list`. It is the
+list's canonical identity for helpers such as `Mob.Test.scroll_info/2` and
+`Mob.Test.scroll_to/3`, so keep it stable across renders.
+
 ### `:lazy_list`
 
 A virtualized list that renders rows on demand. Supports `on_end_reached` for pagination.
