@@ -129,8 +129,8 @@ defmodule Mob.List do
         }
       end)
 
-    # Drop list-specific props; pass through any others (e.g. on_end_reached)
-    list_props = Map.drop(props, [:id, :items])
+    # Items become children; retain :id and pass through other props (e.g. on_end_reached).
+    list_props = Map.drop(props, [:items])
     %{type: :lazy_list, props: list_props, children: children}
   end
 
