@@ -348,7 +348,7 @@ defmodule Mob.Screen.Server do
 
   defp finish_event(socket, state, receipt, before_assigns, before_tree, started) do
     # The handler's own assigns, captured before the paint. `do_paint/5` runs
-    # `ensure_safe_area/3`, which writes `:safe_area` the first time insets
+    # `ensure_safe_area/2`, which writes `:safe_area` the first time insets
     # resolve and on rotation — reading assigns afterwards reported
     # `:assigns_changed` for an inert handler and blamed `render/1` for a
     # framework-written assign.
@@ -492,7 +492,7 @@ defmodule Mob.Screen.Server do
   # paint re-reads. Intercepted here rather than forwarded to the user's
   # handle_info, which has no reason to know about windows.
   #
-  # Without this the correction had no trigger: `ensure_safe_area/3` is only
+  # Without this the correction had no trigger: `ensure_safe_area/2` is only
   # reached from a paint, and nothing repaints when a scene connects. A screen
   # that painted during a prewarmed launch would show its placeholder as the
   # user's first visible frame and keep it until they interacted.
@@ -543,10 +543,19 @@ defmodule Mob.Screen.Server do
   # The rest — assign first, drop a repeat, tolerate a screen with no clause —
   # is `Mob.SizeClass.apply_change/3`, shared with `Mob.ScreenCase` so a test
   # sees exactly what a device does.
+  #
+  # Native sends this on every configuration change, and a rotation is one even
+  # when it leaves the class where it was (a tablet stays regular/regular) while
+  # moving the camera cutout to another edge. So the inset confirmation is
+  # dropped whether or not the class moved, and an unchanged class still repaints
+  # (skippably) to pick the new insets up (mob_new #155).
   defp do_handle_info({:mob_size_class, h, v}, state)
        when Mob.SizeClass.class?(h) and Mob.SizeClass.class?(v) do
-    case Mob.SizeClass.apply_change(state.module, state.socket, {h, v}) do
-      :unchanged -> {:noreply, state}
+    socket = Mob.Socket.put_mob(state.socket, :safe_area_confirmed, false)
+    state = %{state | socket: socket}
+
+    case Mob.SizeClass.apply_change(state.module, socket, {h, v}) do
+      :unchanged -> {:noreply, %{state | socket: repaint_if_changed(state)}}
       {:noreply, socket} -> after_forward(socket, state)
     end
   end
@@ -782,7 +791,7 @@ defmodule Mob.Screen.Server do
     do: state.socket
 
   defp do_paint(state, transition, mode, activation_token, skippable) do
-    socket = ensure_safe_area(state.socket, state.socket.__mob__.platform, state.nif)
+    socket = ensure_safe_area(state.socket, state.nif)
     platform = socket.__mob__.platform
     list_renderers = Map.get(socket.__mob__, :list_renderers, %{})
 
@@ -890,7 +899,7 @@ defmodule Mob.Screen.Server do
   # It matters because the BEAM can reach here before a window exists: a
   # background launch connects no window scene at all, and an iOS 15+ prewarmed
   # launch runs `didFinishLaunchingWithOptions:` long before the user taps the
-  # icon. `ensure_safe_area/3` used to stop asking as soon as the key existed,
+  # icon. `ensure_safe_area/2` used to stop asking as soon as the key existed,
   # so a placeholder taken then left the root screen laid out under the notch
   # and home indicator for the rest of its life.
   defp initial_safe_area(:render, nif, scene), do: read_safe_area(nif, scene)
@@ -922,15 +931,15 @@ defmodule Mob.Screen.Server do
     end
   end
 
-  defp ensure_safe_area(socket, platform, nif) do
+  defp ensure_safe_area(socket, nif) do
     cond do
-      platform != :ios ->
-        Mob.Socket.assign_new(socket, :safe_area, fn -> @zero_insets end)
-
       # Confirmed readings are not re-read on every paint — each read is a hop
       # to the main thread. They are not permanent either: insets DO change
       # under a screen (rotation, a resized scene), so `{:mob_window,
-      # :connected}` clears this flag and the next paint asks again.
+      # :connected}`, `{:mob_scene, :bound, _}` and `{:mob_size_class, _, _}`
+      # clear this flag and the next paint asks again. Android reads this way
+      # too (mob_new #155): its insets used to be read once at mount, so a tab
+      # root that mounted before a rotation kept the old cutout for good.
       socket.__mob__[:safe_area_confirmed] ->
         socket
 

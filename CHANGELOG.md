@@ -8,6 +8,18 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- **Android: `assigns.safe_area` follows rotation.** The insets were read once
+  at mount and never again, so after a rotation a tab root that mounted earlier
+  kept the old cutout inset while one that mounted later got the new one. Android
+  now re-reads them on every configuration change (`{:mob_size_class, _, _}`,
+  even when the class did not move), as iOS already did. The keyboard half of
+  the report (a `bottom` of ~300 dp read while the IME was up) is fixed in
+  mob_new's generated `MobBridge.kt`: copy `getSafeArea` from a new project.
+  (mob_new #155)
+
 ## [0.9.41] - 2026-12-04
 
 ### Added
