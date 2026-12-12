@@ -269,6 +269,10 @@ an iOS 15+ prewarmed launch runs long before the user taps the icon — the assi
 holds zeros until the platform can answer, and the window connecting triggers a
 re-read and a repaint.
 
+On Android the insets are the system bars and the display cutout, never the
+on-screen keyboard. They are re-read after a rotation or any other configuration
+change, so a screen that mounted before it sees the new shape on its next paint.
+
 On device the assign is always present, so `assigns.safe_area` is safe to read
 directly. Under `Mob.ScreenCase` it is not: `mount_screen/3` builds a socket
 without it, so a test that renders a screen reading `assigns.safe_area` should
