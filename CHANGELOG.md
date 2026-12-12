@@ -8,17 +8,35 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
-## [Unreleased]
+## [0.9.42] - 2026-12-12
+
+### Changed
+- **A `:list` keeps its `:id` when it expands to a `:lazy_list`.** The
+  required list id used to be dropped, so the native side keyed the list's
+  scroll state by its event slot and `Mob.Test.scroll_info/2` and
+  `scroll_to/3` could not find a high-level list by id. The id now reaches
+  native as the list's identity, as it already did for a raw `:lazy_list`, so
+  keep it stable across renders: it is the key the list's scroll state is kept
+  under. On Android, an app generated before mob_new 0.6.29 keeps that state in
+  one map keyed by the id alone, so two lists with the same `:id` under
+  different parents scroll together; port the list-state change from mob_new
+  0.6.29's changelog, or give such lists distinct ids. (#117, thanks @NginxL)
 
 ### Fixed
 - **Android: `assigns.safe_area` follows rotation.** The insets were read once
   at mount and never again, so after a rotation a tab root that mounted earlier
   kept the old cutout inset while one that mounted later got the new one. Android
   now re-reads them on every configuration change (`{:mob_size_class, _, _}`,
-  even when the class did not move), as iOS already did. The keyboard half of
-  the report (a `bottom` of ~300 dp read while the IME was up) is fixed in
-  mob_new's generated `MobBridge.kt`: copy `getSafeArea` from a new project.
-  (mob_new #155)
+  even when the class did not move), as iOS already did. The other half of the
+  report, a `bottom` of ~300 dp read while the keyboard was up, is fixed in the
+  `MobBridge.kt` and `MainActivity.kt` that mob_new 0.6.29 generates; existing
+  apps port them as its changelog describes (`systemSafeInsets`, its two call
+  sites, and the end of `MainActivity.onConfigurationChanged`).
+  (GenericJam/mob_new#155)
+
+### Docs
+- The surface matrix and packages guide list the `mob_translate` plugin
+  (on-device translation; not on Hex yet).
 
 ## [0.9.41] - 2026-12-04
 
