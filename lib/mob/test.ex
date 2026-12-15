@@ -740,8 +740,8 @@ defmodule Mob.Test do
   @doc """
   Switch to a named tab stack. Synchronous.
 
-  Pass `transition: :push`, `transition: :pop`, or `transition: :reset` to
-  exercise the same directional animation as `Mob.Socket.switch_tab/3`.
+  Pass `transition: :none` explicitly, or use `:push`, `:pop`, or `:reset` to
+  exercise the same animation as `Mob.Socket.switch_tab/3`.
   `mount_params: %{...}` is passed to a target root only on its first mount.
   Takes `scene:`.
   """
@@ -774,13 +774,13 @@ defmodule Mob.Test do
     end
   end
 
-  defp validate_tab_transition!(transition) when transition in [:push, :pop, :reset],
+  defp validate_tab_transition!(transition) when transition in [:none, :push, :pop, :reset],
     do: transition
 
   defp validate_tab_transition!(transition) do
     raise ArgumentError,
           "Mob.Test.switch_tab/3: invalid transition #{Kernel.inspect(transition)}. " <>
-            "Expected one of [:push, :pop, :reset]."
+            "Expected one of [:none, :push, :pop, :reset]."
   end
 
   # ── Lists ─────────────────────────────────────────────────────────────────────

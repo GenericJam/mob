@@ -205,10 +205,10 @@ defmodule Mob.ComponentServer do
   end
 
   defp do_handle_info(
-         {:DOWN, monitor, :process, screen_pid, reason},
+         {:DOWN, monitor, :process, screen_pid, _reason},
          %{screen_monitor: monitor, screen_pid: screen_pid} = state
        ) do
-    {:stop, reason, state}
+    {:stop, :shutdown, state}
   end
 
   # Preserve graceful termination for callers that deliberately link a

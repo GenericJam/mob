@@ -227,9 +227,10 @@ history and its own live screens (`Mob.Nav` holds this state). The rules:
   state is preserved, every declared root stays reachable, and the orphan is
   never itself a switch target.
 
-Known gaps, tracked on the epic: parked screens miss `terminate/2` and
-persisted-state sync (MOB-116); re-selecting the active tab is a no-op rather
-than popping that stack to its root (MOB-117).
+Known gaps, tracked on the epic: `reset_to/4` with `scope: :stack` does not
+re-derive which stack its destination belongs to (MOB-115); parked screens
+miss `terminate/2` and persisted-state sync (MOB-116); re-selecting the active
+tab is a no-op rather than popping that stack to its root (MOB-117).
 
 ## Navigation animations
 
@@ -248,10 +249,10 @@ identities. A navigation's animation survives coalescing: an ordinary re-render
 (a timer tick, a component update) queued behind a push cannot swallow the
 push's animation.
 
-`switch_tab/3` accepts the same validated transition values (`:push`, `:pop`,
-or `:reset`) and an optional `mount_params` map. Unlike `reset_to/4`, its
-legacy `switch_tab/2` form deliberately uses `:none`, preserving the
-unanimated tab-swap behavior.
+`switch_tab/3` accepts `:none`, `:push`, `:pop`, or `:reset`, and an optional
+`mount_params` map. `:none` is the default and preserves the unanimated tab
+swap; `switch_tab/2` uses it implicitly. Unlike `reset_to/4`, `switch_tab/3`
+also accepts `transition: :none` explicitly.
 
 ## Passing data on pop
 

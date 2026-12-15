@@ -14,6 +14,7 @@ defmodule Mob.Socket do
 
   @type platform :: :android | :ios
   @type transition :: :push | :pop | :reset
+  @type tab_transition :: transition() | :none
 
   @type t :: %__MODULE__{
           assigns: map(),
@@ -282,6 +283,8 @@ defmodule Mob.Socket do
   defp validate_transition!(transition, _function) when transition in @valid_transitions,
     do: transition
 
+  defp validate_transition!(:none, "switch_tab/3"), do: :none
+
   defp validate_transition!(other, function) do
     raise ArgumentError,
           "Mob.Socket.#{function}: invalid transition #{inspect(other)}. " <>
@@ -299,8 +302,8 @@ defmodule Mob.Socket do
   @doc """
   Switch to the named tab in a tab_bar or drawer layout.
 
-  By default, switching tabs has no animation. Pass `transition: :push`,
-  `transition: :pop`, or `transition: :reset` when the tab order implies
+  By default, switching tabs has no animation. Pass `transition: :none`
+  explicitly, or use `:push`, `:pop`, or `:reset` when the tab order implies
   directional movement or a cross-fade. `mount_params: %{...}` supplies the
   params for the target root's first mount. A previously mounted stack ignores
   later mount params and restores its existing screen state.
@@ -311,7 +314,7 @@ defmodule Mob.Socket do
   end
 
   @spec switch_tab(t(), atom(), [
-          {:transition, transition()} | {:mount_params, map()}
+          {:transition, tab_transition()} | {:mount_params, map()}
         ]) :: t()
   def switch_tab(socket, tab, opts) when is_atom(tab) and is_list(opts) do
     transition =
