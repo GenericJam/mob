@@ -3843,10 +3843,14 @@ static ERL_NIF_TERM nif_size_class(ErlNifEnv *env, int argc, const ERL_NIF_TERM 
 }
 
 // Called from MobRootView.swift when its horizontal/vertical size class pair
-// changes, and once when it first appears, with the id of the scene the root
-// view is in (NULL before it knows). Sends {:mob_size_class, H, V} to that
-// window's router, which hands it to every live screen. Screens drop a value
-// they already hold, so reporting the same pair twice is harmless.
+// changes, and once when it first appears, and from MobHostingController
+// whenever the window's safe area changes (MOB-629), with the id of the scene
+// the root view is in (NULL before it knows). Sends {:mob_size_class, H, V} to
+// that window's router, which hands it to every live screen. A pair a screen
+// already holds is not a no-op: the screen skips its
+// {:mob_size_class_changed, _} callback but drops its confirmed insets and
+// re-reads them on a skippable repaint, which is how a rotation that keeps
+// the class reaches :safe_area.
 void mob_notify_size_class(const char *scene_id, const char *horizontal, const char *vertical) {
     if (!horizontal || !vertical)
         return;
@@ -6221,6 +6225,15 @@ static UIScreen *mob_scene_screen(UIWindowScene *scene) {
 // screen_info/0 reads the default scene, as safe_area/0 does; screen_info/1
 // takes a scene id (MOB-245) and answers `no_window` for a scene native
 // doesn't hold.
+//
+// The insets come from the scene's first window, the one safe_area/0 and
+// safe_area/1 read, so screen_info's `safe_area` and the `:safe_area` assign
+// agree for the same scene.
+//
+// screen_info/1 is called from screen processes (Mob.Device.screen_info/1),
+// so it waits for the main thread the bounded way nif_safe_area does, and a
+// timeout answers `no_window` like a missing scene. screen_info/0 keeps its
+// plain dispatch_sync: it is public API documented to always answer a map.
 static ERL_NIF_TERM nif_screen_info(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
     NSString *sceneId = argc == 1 ? mob_scene_id_from_term(env, argv[0]) : nil;
     if (argc == 1 && !sceneId)
@@ -6228,24 +6241,29 @@ static ERL_NIF_TERM nif_screen_info(ErlNifEnv *env, int argc, const ERL_NIF_TERM
     __block CGRect bounds = CGRectZero;
     __block CGFloat scale = 1.0;
     __block UIEdgeInsets insets = UIEdgeInsetsZero;
-    __block BOOL known = YES;
-    dispatch_sync(dispatch_get_main_queue(), ^{
+    __block BOOL known = NO;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    void (^read)(void) = ^{
       UIWindowScene *scene = mob_window_scene_for(sceneId);
-      if (sceneId && !scene) {
-          known = NO;
-          return;
+      if (!(sceneId && !scene)) {
+          UIScreen *screen = mob_scene_screen(scene);
+          bounds = screen.bounds;
+          scale = screen.scale;
+          UIWindow *window = scene.windows.firstObject;
+          if (window)
+              insets = window.safeAreaInsets;
+          known = YES;
       }
-      UIScreen *screen = mob_scene_screen(scene);
-      bounds = screen.bounds;
-      scale = screen.scale;
-      // The insets of that scene's first visible window.
-      for (UIWindow *w in scene.windows) {
-          if (!w.isHidden) {
-              insets = w.safeAreaInsets;
-              break;
-          }
-      }
-    });
+      dispatch_semaphore_signal(done);
+    };
+    if (argc == 1) {
+        dispatch_async(dispatch_get_main_queue(), read);
+        dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC));
+        if (dispatch_semaphore_wait(done, deadline) != 0)
+            return enif_make_atom(env, "no_window");
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), read);
+    }
     if (!known)
         return enif_make_atom(env, "no_window");
 
