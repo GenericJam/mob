@@ -173,6 +173,7 @@ Stacks children vertically.
 | `height` | positive number | Fixed height in dp/pt. Overrides `fill_height`. |
 | `fill_width` | boolean | Stretch to fill available width (default `false`: the column is as wide as its widest child) |
 | `fill_height` | boolean | Stretch to fill available height |
+| `respect_fold` | boolean | Screen root only (a `:column`, `:row` or `:box`): `false` stops the root keeping its children off iPhone Duo's fold. Default `true`; see [Reserved regions and the fold](screen_lifecycle.md#reserved-regions-and-the-fold) |
 
 A column's children start at its leading edge. `align` is not implemented on a
 column yet, on either platform.

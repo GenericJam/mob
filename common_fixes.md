@@ -1196,3 +1196,15 @@ automatic default is itself provisional until the 27.1 simulator confirms it
 (decision 4 of the record). Until then a mob app on Duo has no fold awareness
 at all, and anything on the inner display can cross the fold when the device
 is partially folded.
+
+**Status (2026-12-17)**: `:reserved_regions` and `respect_fold` shipped with
+MOB-202, on by default; `<Arrangement>` is still MOB-203. Two more causes:
+
+4. **The app was built without the iOS 27.1 SDK**, or from build files that
+   don't pass mob_dev's SDK defines: the fold code is compiled out and
+   `assigns.reserved_regions` is `[]` on Duo. `mix mob.doctor`'s iPhone Duo
+   row says which.
+5. **A child too big for the region beside the fold stays where it was**:
+   a fixed width wider than half the inner display under a vertical fold,
+   or a child taller than the space below a horizontal one. Make it
+   flexible, or place it with `:reserved_regions`.

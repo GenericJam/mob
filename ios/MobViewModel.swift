@@ -56,6 +56,27 @@ import QuartzCore
     /// colour rather than the system's (MOB-567). Nil until the first theme
     /// arrives; the root shows the system background until then.
     @Published public var themeBackground: UIColor?
+    /// The window's reserved regions (MOB-202), inactive ones included, in
+    /// window points and `MobReservedRegion`'s order. Written by
+    /// `MobHostingController` on the layout pass that finds them changed.
+    /// `[]` without the iOS 27.1 SDK, before iOS 27.1, and on any device
+    /// without a fold or a reserved camera area. The screen root keeps its
+    /// children off the active division (`MobFoldHost`).
+    @Published public var reservedRegions: [MobReservedRegion] = []
+    /// Whether `reservedRegions` has been read from a laid-out window yet.
+    public var reservedRegionsRead = false
+
+    /// `reservedRegions` for `nif_reserved_regions`, nil until the window has
+    /// laid out once. Main thread.
+    @objc public var reservedRegionsReport: [[String: Any]]? {
+        reservedRegionsRead ? reservedRegions.map(\.report) : nil
+    }
+
+    /// The active division, if any, in window points: the band the screen
+    /// root keeps its children off.
+    var activeDivision: CGRect? {
+        reservedRegions.first { $0.kind == .division && $0.active }?.frame
+    }
 
     /// ObjC entry point for `nif_set_theme`. Main thread only.
     @objc public func applyThemeBackground(_ color: UIColor?) {
@@ -193,6 +214,35 @@ import QuartzCore
     }
 }
 
+/// One reserved region of a window (MOB-202): what `UIView.reservedRegions`
+/// reports, with the frame converted to window points. Ordered divisions
+/// first, then occlusions, each top to bottom and then left to right, the
+/// order `Mob.ReservedRegions` keeps.
+public struct MobReservedRegion: Equatable, Comparable {
+    public enum Kind: String { case division, occlusion }
+
+    let kind: Kind
+    let frame: CGRect
+    let margins: UIEdgeInsets
+    let active: Bool
+
+    public static func < (lhs: MobReservedRegion, rhs: MobReservedRegion) -> Bool {
+        if lhs.kind != rhs.kind { return lhs.kind == .division }
+        if lhs.frame.minY != rhs.frame.minY { return lhs.frame.minY < rhs.frame.minY }
+        return lhs.frame.minX < rhs.frame.minX
+    }
+
+    /// The dictionary `mob_reserved_regions_term` encodes.
+    var report: [String: Any] {
+        [
+            "kind": kind.rawValue,
+            "frame": NSValue(cgRect: frame),
+            "margins": NSValue(uiEdgeInsets: margins),
+            "active": NSNumber(value: active)
+        ]
+    }
+}
+
 /// Call `body` with `sceneId` as a C string, or with nil, for the C functions
 /// that take a scene id (mob_handle_back, mob_notify_size_class).
 func mobWithSceneId(_ sceneId: String?, _ body: (UnsafePointer<CChar>?) -> Void) {
@@ -286,12 +336,65 @@ public class MobHostingController: UIHostingController<MobRootView> {
         rootView = MobRootView(model: model)
         mobObserveSystemBars()
         mobPublishSafeArea()
+        mobReportReservedRegions()
     }
 
     override public func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         mobPublishSafeArea()
         mobReportGeometryChange()
+    }
+
+    // MOB-202: reserved regions are re-read on every layout pass. UIKit tracks
+    // the `reservedRegions` query made here (automatic observation tracking)
+    // and lays the view out again when the regions change, which covers the
+    // changes that move no geometry: the fold turning active as the device is
+    // partly folded, a camera occlusion turning active. Folding, unfolding and
+    // rotating resize the window, which lays it out anyway.
+    override public func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        mobReportReservedRegions()
+    }
+
+    /// Publish the window's reserved regions to the model (the root view's
+    /// fold honouring reads them there, and so does `nif_reserved_regions`)
+    /// and to the BEAM, when they differ from what the model holds. Not
+    /// before the controller shows its own scene's model, for the reason
+    /// mobPublishSafeArea gives.
+    private func mobReportReservedRegions() {
+        guard mobSceneModelAdopted else { return }
+        let regions = mobReadReservedRegions()
+        let model = rootView.model
+        if model.reservedRegionsRead && model.reservedRegions == regions { return }
+        model.reservedRegions = regions
+        model.reservedRegionsRead = true
+        let report = regions.map(\.report)
+        mobWithSceneId(model.sceneId) { mob_notify_reserved_regions($0, report) }
+    }
+
+    /// The window's reserved regions, inactive ones included, in window
+    /// points. The API is iOS 27.1 and exists only in the 27.1 SDK, so it is
+    /// compiled in only when mob_dev's build defines MOB_IOS_SDK_27_1 (mob_dev
+    /// decisions/2026-12-17-ios-sdk-defines-from-mob-dev.md) and called only on
+    /// iOS 27.1 or later; everywhere else the window has none.
+    private func mobReadReservedRegions() -> [MobReservedRegion] {
+        #if MOB_IOS_SDK_27_1
+        if #available(iOS 27.1, *) {
+            let options: UIView.ReservedRegion.QueryOptions = .includeInactive
+            let found: [(MobReservedRegion.Kind, UIView.ReservedRegion)] =
+                view.reservedRegions(kind: .division, options: options).map { (.division, $0) }
+                + view.reservedRegions(kind: .occlusion, options: options).map { (.occlusion, $0) }
+            return found.map { kind, region in
+                MobReservedRegion(
+                    kind: kind,
+                    frame: view.convert(region.frame, to: nil),
+                    margins: region.margins,
+                    active: region.isActive
+                )
+            }.sorted()
+        }
+        #endif
+        return []
     }
 
     // MOB-629: a geometry change that keeps the size class (rotating iPhone

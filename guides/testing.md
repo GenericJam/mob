@@ -61,6 +61,29 @@ end
 
 See [Size class](screen_lifecycle.md#size-class).
 
+### Testing layouts around the fold
+
+`mount_screen/4` mounts with no reserved regions unless you pass
+`reserved_regions:`, and `change_reserved_regions/2` changes them the way
+folding, unfolding or rotating an iPhone Duo does — the assign first, then
+`handle_info({:mob_reserved_regions_changed, regions}, socket)`:
+
+```elixir
+@fold %{kind: :division, frame: {455.5, 0.0, 40.0, 669.0},
+        margins: %{top: 0.0, right: 20.0, bottom: 0.0, left: 20.0}, active: true}
+
+test "half-open, the reader shows a page either side of the fold" do
+  view = MyApp.ReaderScreen |> mount_screen() |> change_reserved_regions([@fold])
+  assert find(view, :row, id: "two_pages")
+end
+```
+
+The root's automatic fold honouring (`respect_fold`) is native layout, so the
+tree these helpers return is what `render/1` produced. On a device, read
+`Mob.Test.assigns(node).reserved_regions` and compare with
+`Mob.Test.element_frames(node)`. See
+[Reserved regions and the fold](screen_lifecycle.md#reserved-regions-and-the-fold).
+
 ### Testing async loading
 
 A screen that loads with `Mob.Socket.start_async/3` mounts in its loading

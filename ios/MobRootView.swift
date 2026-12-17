@@ -305,10 +305,13 @@ struct MobNodeView: View {
                     lazy: lazyContainer,
                     alignment: .leading,
                     spacing: CGFloat(node.gap),
-                    weighted: mobHasStackWeights(node.childNodes, axis: .vertical)
+                    weighted: mobHasStackWeights(node.childNodes, axis: .vertical),
+                    foldRoot: screenRoot,
+                    respectsFold: node.respectFold
                 ) {
                     ForEach(mobIdentifiedChildren(node.childNodes)) { item in
                         MobNodeView(node: item.node, layoutWeightAxis: .vertical)
+                            .layoutValue(key: MobFoldExemptKey.self, value: mobFoldExempt(item.node))
                             .layoutValue(key: MobStackWeightKey.self, value: mobStackWeight(item.node, axis: .vertical))
                     }
                 }
@@ -381,13 +384,17 @@ struct MobNodeView: View {
                 let rowLayout = mobHasStackWeights(node.childNodes, axis: .horizontal)
                     ? AnyLayout(MobWeightedRowLayout(alignment: alignment, spacing: CGFloat(node.gap)))
                     : AnyLayout(HStackLayout(alignment: alignment, spacing: CGFloat(node.gap)))
-                rowLayout {
+                MobFoldRow(
+                    layout: rowLayout, alignment: alignment, spacing: CGFloat(node.gap),
+                    foldRoot: screenRoot, respectsFold: node.respectFold
+                ) {
                     ForEach(mobIdentifiedChildren(node.childNodes)) { item in
                         MobNodeView(
                             node: item.node,
                             layoutWeightAxis: .horizontal,
                             prioritizeHorizontalText: prioritizesText
                         )
+                        .layoutValue(key: MobFoldExemptKey.self, value: mobFoldExempt(item.node))
                         .layoutValue(key: MobStackWeightKey.self, value: mobStackWeight(item.node, axis: .horizontal))
                     }
                 }
@@ -431,7 +438,7 @@ struct MobNodeView: View {
                 MobWrap(node: node)
 
             case .box:
-                MobBox(node: node, clipRadius: clipRadius)
+                MobBox(node: node, clipRadius: clipRadius, foldRoot: screenRoot)
 
             case .label:
                 // Only span the parent's full width when the caller explicitly
@@ -1184,15 +1191,13 @@ private struct MobBoxSemantics: ViewModifier {
 private struct MobBox: View {
     let node: MobNode
     let clipRadius: CGFloat
+    /// The screen's root Box (MOB-202): see MobBoxStack.
+    var foldRoot = false
 
     var body: some View {
         let alignment: Alignment = boxAlignmentFromString(node.boxAlign)
 
-        let stack = ZStack(alignment: alignment) {
-            ForEach(mobIdentifiedChildren(node.childNodes)) { item in
-                MobNodeView(node: item.node)
-            }
-        }
+        let stack = MobBoxStack(node: node, alignment: alignment, foldRoot: foldRoot)
 
         return Group {
             if node.fixedWidth > 0 {
@@ -3029,6 +3034,10 @@ public struct MobRootView: View {
     /// outside any animation mid-slide.
     @State private var navToken: Int = 0
     @State private var availableSheetHeight: CGFloat = 1
+    /// Where the screen slots sit in the window and how big they are: the
+    /// active fold arrives in window points and the screen root needs it in
+    /// its slot's (MOB-202).
+    @State private var slotFrame: CGRect = .zero
 
     /// Share of the root's height a content-detent sheet may occupy at most.
     /// Keeps a tall sheet visibly a sheet — parent still showing behind it —
@@ -3088,8 +3097,19 @@ public struct MobRootView: View {
                             slotOffset[i] = slotOffset[i] < 0 ? -width : width
                         }
                     }
+                    .onChange(of: geometry.frame(in: .global), initial: true) { _, frame in
+                        slotFrame = frame
+                    }
             }
         }
+        // The active fold for the screen root to keep its children off
+        // (MOB-202), moved from window points into the slots' coordinates.
+        // Nil while the device is flat or closed, and on every other device.
+        .environment(\.mobScreenFold, model.activeDivision.map { division in
+            MobScreenFold(
+                division: division.offsetBy(dx: -slotFrame.minX, dy: -slotFrame.minY),
+                slot: slotFrame.size)
+        })
         .environment(\.mobAvailableSheetHeight, availableSheetHeight)
         // Every open `:anchored` panel on the active screen is drawn here, at
         // the root, so no Box or Scroll between it and its anchor can clip it.
@@ -3149,6 +3169,9 @@ public struct MobRootView: View {
         if let root = slots[index] {
             MobNodeView(node: root, screenRoot: true)
                 .equatable()
+                // The root's own frame, before the slide offset: the space the
+                // fold honouring measures the root container in (MOB-202).
+                .coordinateSpace(.named(mobScreenSlotSpace))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .offset(x: slotOffset[index])
                 .opacity(slotOpacity[index])

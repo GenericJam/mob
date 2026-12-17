@@ -8,6 +8,36 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
+## [Unreleased]
+
+### Added
+- **`:reserved_regions`: iPhone Duo's fold and the camera areas, on every
+  screen (MOB-202).** The socket carries `assigns.reserved_regions`, a list
+  of `%{kind: :division | :occlusion, frame: {x, y, w, h}, margins:
+  %{top:, right:, bottom:, left:}, active: boolean}` in window points,
+  inactive regions included, and every live screen gets
+  `{:mob_reserved_regions_changed, regions}` when they change: folding,
+  unfolding, the fold turning active as the device is partly folded, a
+  rotation. It is kept apart from `:safe_area`. On iOS it is read from the
+  window with the iOS 27.1 API, which needs an app built with the 27.1 SDK
+  or later and mob_dev's SDK defines, and iOS 27.1 at run time; elsewhere,
+  and on Android, it is `[]`. `Mob.ScreenCase` gains a `reserved_regions:`
+  option on `mount_screen/4` and `change_reserved_regions/2`. See
+  `Mob.ReservedRegions` and "Reserved regions and the fold" in the screen
+  lifecycle guide.
+
+### Changed
+- **iOS: a screen root keeps its children off iPhone Duo's fold while the
+  device is partly folded (MOB-202).** A root `:column`, `:row` or `:box`
+  moves a direct child that would straddle an active fold: past the fold
+  (with the children after it) when the fold runs across the stack, the
+  whole stack into the larger side when it runs along it, and the child
+  beside it in a Box. Nothing moves when the device is flat or
+  closed, when no child would straddle the fold, or for a root `:scroll` or
+  list; scrolls, lists and spacers inside the root may straddle it.
+  `respect_fold: false` on the root turns it off, for screens that paint
+  across the crease. Layout on every other device is unchanged.
+
 ## [0.9.44] - 2026-12-17
 
 ### Fixed

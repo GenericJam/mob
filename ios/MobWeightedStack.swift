@@ -226,11 +226,18 @@ struct MobWeightedColumnLayout: Layout {
 // fine here because `lazy` is fixed for a given node's position in the tree.
 // `weighted`: MobWeightedColumnLayout via AnyLayout (MOB-569). A lazy stack
 // ignores it; inside a vertical scroll there is no leftover height to split.
+// `foldRoot`: the screen's root Column (MOB-202), laid out by
+// MobFoldColumnLayout around that stack so its children keep off an active
+// fold; `respectsFold` false (`respect_fold: false`) gives it no band. Fixed
+// for a given position, like `lazy`, so a fold coming or going keeps the
+// children's identity.
 struct MobEitherStack<Content: View>: View {
     let lazy: Bool
     let alignment: HorizontalAlignment
     let spacing: CGFloat
     let weighted: Bool
+    let foldRoot: Bool
+    let respectsFold: Bool
     @ViewBuilder let content: Content
 
     init(
@@ -238,12 +245,16 @@ struct MobEitherStack<Content: View>: View {
         alignment: HorizontalAlignment,
         spacing: CGFloat,
         weighted: Bool,
+        foldRoot: Bool = false,
+        respectsFold: Bool = true,
         @ViewBuilder content: () -> Content
     ) {
         self.lazy = lazy
         self.alignment = alignment
         self.spacing = spacing
         self.weighted = weighted
+        self.foldRoot = foldRoot
+        self.respectsFold = respectsFold
         self.content = content()
     }
 
@@ -254,7 +265,15 @@ struct MobEitherStack<Content: View>: View {
             let layout = weighted
                 ? AnyLayout(MobWeightedColumnLayout(alignment: alignment, spacing: spacing))
                 : AnyLayout(VStackLayout(alignment: alignment, spacing: spacing))
-            layout { content }
+            if foldRoot {
+                MobFoldHost(layout: { [alignment, spacing, respectsFold] band in
+                    AnyLayout(MobFoldColumnLayout(
+                        inner: layout, alignment: alignment, spacing: spacing,
+                        band: respectsFold ? band : nil))
+                }) { content }
+            } else {
+                layout { content }
+            }
         }
     }
 }
