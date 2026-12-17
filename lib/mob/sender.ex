@@ -299,6 +299,7 @@ defmodule Mob.Sender do
         reserved_transition: reserved_transition,
         activation_gate: nil
     }
+
     {:reply, :ok, state |> Map.put(:pending, pending) |> put_slot(scene, slot)}
   end
 
