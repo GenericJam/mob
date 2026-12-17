@@ -338,6 +338,91 @@ iPhone-sized window that never changes class.
 Under `Mob.ScreenCase`, `mount_screen/4` takes `size_class:` and
 `change_size_class/2` simulates a change; see the [testing guide](testing.md).
 
+## Reserved regions and the fold
+
+The socket always has a `:reserved_regions` assign: the parts of the window
+that hardware has reserved. On iPhone Duo that is the fold, a *division*,
+and the cameras and vertical status bar drawn over the display,
+*occlusions*. On every other device it holds what the system reports there
+(an iPhone's status bar and Dynamic Island are occlusions), and on Android it
+is always `[]`.
+
+```elixir
+assigns.reserved_regions
+#=> [
+#     %{kind: :division, frame: {455.5, 0.0, 40.0, 669.0},
+#       margins: %{top: 0.0, right: 20.0, bottom: 0.0, left: 20.0}, active: true},
+#     %{kind: :occlusion, frame: {867.0, 0.0, 84.0, 124.0},
+#       margins: %{top: 0.0, right: 0.0, bottom: 0.0, left: 0.0}, active: true}
+#   ]
+```
+
+`frame` is `{x, y, width, height}` in window points, the units
+`Mob.Test.element_frames/1` uses, and includes `margins`. Duo's fold is
+`active` only while the device is partly folded; flat, it is still listed,
+inactive, so a screen can make choices that shouldn't change as the device
+moves (an even number of grid columns, a page either side). Closed, there is
+no fold at all. Divisions come first, then occlusions. `Mob.ReservedRegions`
+has the details. Regions are never merged into `:safe_area`.
+
+When they change — folding, unfolding, the fold becoming active, a rotation —
+every live screen gets the new list in the assign and then:
+
+```elixir
+def handle_info({:mob_reserved_regions_changed, regions}, socket) do
+  # assigns.reserved_regions already holds `regions`
+  {:noreply, Mob.Socket.assign(socket, :two_pages, Enum.any?(regions, &(&1.kind == :division)))}
+end
+```
+
+The clause is optional, as for size class. One fold or rotation can bring a
+few reports while the window animates; the last is the settled one.
+
+### The root keeps clear of an active fold
+
+A screen whose root is a `:column`, `:row` or `:box` has the root's direct
+children kept off an active division. Nothing changes while the device is
+flat or closed, nor when no child would overlap the fold.
+
+- **A fold across the stack** (a Column under a horizontal fold, a Row under
+  a vertical one): the stack is split at the first child that would overlap
+  the fold. Children before it stay where they are; it and every child after
+  it start just past the fold. Order never changes.
+- **A fold along the stack** (a Column under a vertical fold, a Row under a
+  horizontal one): moving children along the stack can't clear it, so the
+  whole stack is laid out in the larger side beside the fold (the leading or
+  top side when they are equal), as in a narrower window. On Duo's inner
+  display in its landscape orientation that is the left half; use
+  `<Arrangement>` for content on both halves.
+- **A Box**: each child that would overlap the fold is laid out in the
+  larger side beside it, aligned as it was.
+- **Exempt**: a `Spacer` may overlap the fold, and so may scrolling content —
+  a root `Scroll` or list is never moved, and neither is a scroll or list
+  that is a child of the root. Apple's guidance is that scrolling content
+  doesn't displace. Occlusions are never honoured automatically.
+- **Too big to move**: nothing is scaled or clipped. A child longer than the
+  space past the fold, or with a fixed size wider than the side it would
+  move to, stays where it is.
+
+A screen that means to paint across the crease — a game, a canvas,
+full-bleed media, a camera viewfinder — opts out on its root:
+
+```elixir
+%{type: :box, props: %{respect_fold: false, fill_height: true}, children: [...]}
+```
+
+Anything nested deeper than the root's children, and overlays such as
+`:anchored` panels, should read `assigns.reserved_regions` themselves.
+
+This needs an app built with the iOS 27.1 SDK or later and mob_dev's SDK
+defines (`mix mob.doctor` reports both) and runs on iOS 27.1 or later; it is
+iOS only. The design is decision 4 of
+`decisions/2026-10-01-fold-aware-layouts.md`.
+
+Under `Mob.ScreenCase`, `mount_screen/4` takes `reserved_regions:` and
+`change_reserved_regions/2` simulates a change; see the
+[testing guide](testing.md).
+
 ## Crashes and restarts
 
 A crash in a screen callback kills that screen's process only. The router

@@ -240,6 +240,9 @@ typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, C
 @property(nonatomic) BOOL lazyContent;
 // scroll only: `anchor: "bottom"` — open at the end, follow it while pinned (MOB-481).
 @property(nonatomic) BOOL scrollAnchorBottom;
+// screen root only: `respect_fold: false` stops the root keeping its children
+// off an active fold (MOB-202). Default YES.
+@property(nonatomic) BOOL respectFold;
 @property(nonatomic)
     BOOL fillHeight; // fill parent height (default NO) — used for full-screen overlays/dialogs
 @property(nonatomic) CGFloat cornerRadius; // rounded corners in pt (default 0)

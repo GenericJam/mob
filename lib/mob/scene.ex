@@ -51,8 +51,8 @@ defmodule Mob.Scene do
 
   * Its own navigation: `push_screen/2` and friends act on the window the
     screen is in, and so does the back gesture.
-  * Its own `:safe_area` and `:size_class` assigns: two windows side by side
-    are often different classes.
+  * Its own `:safe_area`, `:size_class` and `:reserved_regions` assigns: two
+    windows side by side are often different classes.
   * Alerts and action sheets (`Mob.Alert`) shown by a screen appear in that
     screen's window, and their results come back to it.
   * `Mob.WebView` calls and `Mob.Keyboard.dismiss/1` act on the screen's own

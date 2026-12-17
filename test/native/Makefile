@@ -11,7 +11,7 @@ CC      ?= clang
 CFLAGS  ?= -fobjc-arc -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?= -framework Foundation
 
-BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test code_versions_release_test erts_dir_test touch_throttle_test event_drops_test log_cap_test weighted_stack_test webview_lifecycle_test corner_clip_test
+BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test code_versions_release_test erts_dir_test touch_throttle_test event_drops_test log_cap_test weighted_stack_test fold_layout_test webview_lifecycle_test corner_clip_test
 
 .PHONY: run ios-nif clean
 run: $(BINS)
@@ -58,9 +58,15 @@ log_cap_test: log_cap_test.c ../../ios/mob_log_cap.h
 	$(CC) -Wall -Wextra -Werror $< -o $@
 
 # Lays real SwiftUI views out with the shipped ios/MobWeightedStack.swift on
-# macOS (MOB-569); the test file stubs the renderer types it reads.
-weighted_stack_test: weighted_stack_test.swift ../../ios/MobWeightedStack.swift
-	xcrun swiftc -parse-as-library -O ../../ios/MobWeightedStack.swift $< -o $@
+# macOS (MOB-569); the test file stubs the renderer types it reads. The
+# Column's stack wraps the screen root in ios/MobFoldLayout.swift's layout.
+weighted_stack_test: weighted_stack_test.swift ../../ios/MobWeightedStack.swift ../../ios/MobFoldLayout.swift
+	xcrun swiftc -parse-as-library -O ../../ios/MobWeightedStack.swift ../../ios/MobFoldLayout.swift $< -o $@
+
+# Lays a screen root Column, Row and Box out on macOS with the shipped
+# ios/MobFoldLayout.swift (MOB-202): children kept off an active fold.
+fold_layout_test: fold_layout_test.swift ../../ios/MobFoldLayout.swift
+	xcrun swiftc -parse-as-library -O ../../ios/MobFoldLayout.swift $< -o $@
 
 webview_lifecycle_test: webview_lifecycle_test.swift ../../ios/MobWebViewLifecycle.swift
 	xcrun swiftc -parse-as-library -O ../../ios/MobWebViewLifecycle.swift $< -o $@

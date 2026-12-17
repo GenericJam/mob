@@ -819,7 +819,7 @@ These are the things we've burned ourselves on. Following them isn't optional.
 
 ## Device shapes
 
-Foldables (iPhone Duo), iPad and Split View: layout keys on `:size_class` (MOB-204), never orientation; the fold will be `:reserved_regions` (MOB-202, not yet shipped), kept apart from `:safe_area`.
+Foldables (iPhone Duo), iPad and Split View: layout keys on `:size_class` (MOB-204), never orientation; the fold and camera areas are `:reserved_regions` (MOB-202, `Mob.ReservedRegions`), kept apart from `:safe_area`, and a root Column/Row/Box keeps its children off an active fold unless it sets `respect_fold: false` (`ios/MobFoldLayout.swift`, host-tested by `test/native/fold_layout_test.swift`). iOS 27.1 API goes under `#if MOB_IOS_SDK_27_1` plus `#available(iOS 27.1, *)`; `test/mob/reserved_regions_native_source_test.exs` checks it.
 Read `decisions/2026-10-01-fold-aware-layouts.md` before touching size class, reserved regions, `<Arrangement>`, hinge events, scene accessories or multi-window.
 
 ---

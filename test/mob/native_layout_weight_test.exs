@@ -53,7 +53,7 @@ defmodule Mob.NativeLayoutWeightTest do
     assert row =~
              "AnyLayout(MobWeightedRowLayout(alignment: alignment, spacing: CGFloat(node.gap)))"
 
-    assert row =~ "rowLayout {"
+    assert row =~ "MobFoldRow(\n                    layout: rowLayout,"
 
     assert row =~
              ".layoutValue(key: MobStackWeightKey.self, value: mobStackWeight(item.node, axis: .horizontal))"

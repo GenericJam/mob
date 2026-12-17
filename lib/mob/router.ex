@@ -598,6 +598,13 @@ defmodule Mob.Router do
     {:noreply, state}
   end
 
+  # The window's reserved regions changed (MOB-202). Every live screen gets
+  # them, for the same reason every one gets a size class.
+  def handle_info({:mob_reserved_regions, _regions} = message, state) do
+    Enum.each(all_entries(state), &send(&1.pid, message))
+    {:noreply, state}
+  end
+
   # The theme changed (`theme_changed/0`). Only the screen on show repaints.
   # Any other screen's frame would be dropped by Mob.Sender, and a screen
   # popped back to or a parked tab switched to repaints unconditionally when

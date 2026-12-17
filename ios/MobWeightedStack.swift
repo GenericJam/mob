@@ -38,6 +38,15 @@ func mobHasStackWeights(_ children: [MobNode], axis: MobLayoutWeightAxis) -> Boo
     }
 }
 
+/// The main-axis sizes a weighted Row / Column hands its children, for the
+/// screen root's fold layout to find the child that would straddle the fold
+/// (MOB-202) by the same arithmetic the stack places with.
+func mobWeightedMainSizes(axis: Axis, spacing: CGFloat) -> (ProposedViewSize, LayoutSubviews) -> [CGFloat] {
+    { proposal, subviews in
+        MobWeightedStack(axis: axis, spacing: spacing) { _ in 0 }.mainSizes(proposal, subviews)
+    }
+}
+
 /// The arithmetic shared by the row and column layouts. Given a finite
 /// main-axis size it does what Compose's Row and Column do: unweighted children
 /// first, then what is left after them and the gaps is divided between the
@@ -61,6 +70,11 @@ private struct MobWeightedStack {
         var guides: [CGFloat]
         var crossLead: CGFloat
         var crossExtent: CGFloat
+    }
+
+    /// Each child's size along the main axis, as `place` hands them out.
+    func mainSizes(_ proposal: ProposedViewSize, _ subviews: LayoutSubviews) -> [CGFloat] {
+        arrange(proposal, subviews).main
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, _ subviews: LayoutSubviews) -> CGSize {
@@ -226,11 +240,18 @@ struct MobWeightedColumnLayout: Layout {
 // fine here because `lazy` is fixed for a given node's position in the tree.
 // `weighted`: MobWeightedColumnLayout via AnyLayout (MOB-569). A lazy stack
 // ignores it; inside a vertical scroll there is no leftover height to split.
+// `foldRoot`: the screen's root Column (MOB-202), laid out by
+// MobFoldColumnLayout around that stack so its children keep off an active
+// fold; `respectsFold` false (`respect_fold: false`) gives it no band. Fixed
+// for a given position, like `lazy`, so a fold coming or going keeps the
+// children's identity.
 struct MobEitherStack<Content: View>: View {
     let lazy: Bool
     let alignment: HorizontalAlignment
     let spacing: CGFloat
     let weighted: Bool
+    let foldRoot: Bool
+    let respectsFold: Bool
     @ViewBuilder let content: Content
 
     init(
@@ -238,12 +259,16 @@ struct MobEitherStack<Content: View>: View {
         alignment: HorizontalAlignment,
         spacing: CGFloat,
         weighted: Bool,
+        foldRoot: Bool = false,
+        respectsFold: Bool = true,
         @ViewBuilder content: () -> Content
     ) {
         self.lazy = lazy
         self.alignment = alignment
         self.spacing = spacing
         self.weighted = weighted
+        self.foldRoot = foldRoot
+        self.respectsFold = respectsFold
         self.content = content()
     }
 
@@ -254,7 +279,16 @@ struct MobEitherStack<Content: View>: View {
             let layout = weighted
                 ? AnyLayout(MobWeightedColumnLayout(alignment: alignment, spacing: spacing))
                 : AnyLayout(VStackLayout(alignment: alignment, spacing: spacing))
-            layout { content }
+            if foldRoot {
+                let sizes = weighted ? mobWeightedMainSizes(axis: .vertical, spacing: spacing) : nil
+                MobFoldHost(layout: { [alignment, spacing, respectsFold] band in
+                    AnyLayout(MobFoldColumnLayout(
+                        inner: layout, alignment: alignment, spacing: spacing,
+                        band: respectsFold ? band : nil, weightedSizes: sizes))
+                }) { content }
+            } else {
+                layout { content }
+            }
         }
     }
 }

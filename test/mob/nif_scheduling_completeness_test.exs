@@ -28,7 +28,7 @@ defmodule Mob.NifSchedulingCompletenessTest do
     audio_output_level ax_action ax_action_at_xy battery_level clear_text
     clipboard_get color_scheme delete_backward device_battery_state dismiss_keyboard
     device_foreground device_orientation key_press long_press_xy resolve_ipv4
-    safe_area scene_multiple_supported scene_request screen_info scroll_info scroll_to
+    reserved_regions safe_area scene_multiple_supported scene_request screen_info scroll_info scroll_to
     set_theme size_class swipe_xy tap tap_xy
     type_text webview_can_go_back
   )

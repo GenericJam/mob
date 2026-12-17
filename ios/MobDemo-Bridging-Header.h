@@ -48,6 +48,15 @@ void mob_notify_color_scheme(const char *scheme);
 // {:mob_size_class, H, V} to that window's router. Implemented in mob_nif.m.
 void mob_notify_size_class(const char *scene_id, const char *horizontal, const char *vertical);
 
+// Called from MobHostingController when a layout pass finds the window's
+// reserved regions (MOB-202) changed, and when it first reads them. `regions`
+// holds one NSDictionary per region: kind ("division" | "occlusion"), frame
+// (NSValue CGRect, window points), margins (NSValue UIEdgeInsets) and active
+// (NSNumber BOOL). `scene_id` is the controller's window scene (NULL before it
+// knows). Sends {:mob_reserved_regions, Regions} to that window's router.
+// Implemented in mob_nif.m.
+void mob_notify_reserved_regions(const char *scene_id, NSArray *regions);
+
 // Called from MobFrameTracker (SwiftUI) as a tagged element lays out, recording
 // its on-screen frame (logical points) keyed by the element's :id. Read back via
 // the element_frames NIF so an agent can locate/drive elements without a

@@ -238,6 +238,10 @@ defmodule Mob.Screen.Server do
         |> Mob.Socket.assign(:safe_area, insets)
         |> Mob.Socket.put_mob(:safe_area_confirmed, status == :confirmed)
         |> Mob.Socket.assign(:size_class, initial_size_class(render_mode, nif, scene))
+        |> Mob.Socket.assign(
+          :reserved_regions,
+          initial_reserved_regions(render_mode, nif, scene)
+        )
       end)
 
     case module.mount(Keyword.get(opts, :params, %{}), %{}, socket) do
@@ -526,12 +530,26 @@ defmodule Mob.Screen.Server do
 
     state = %{state | scene: scene, socket: socket}
 
-    with :render <- state.render_mode,
-         size_class = Mob.SizeClass.read(state.nif, scene),
-         {:noreply, socket} <- Mob.SizeClass.apply_change(state.module, state.socket, size_class) do
-      after_forward(socket, state)
+    if state.render_mode == :render do
+      size_class = Mob.SizeClass.read(state.nif, scene)
+      regions = Mob.ReservedRegions.read(state.nif, scene)
+      socket = state.socket
+
+      {socket, changed?} =
+        case Mob.SizeClass.apply_change(state.module, socket, size_class) do
+          :unchanged -> {socket, false}
+          {:noreply, socket} -> {socket, true}
+        end
+
+      {socket, changed?} =
+        case Mob.ReservedRegions.apply_change(state.module, socket, regions) do
+          :unchanged -> {socket, changed?}
+          {:noreply, socket} -> {socket, true}
+        end
+
+      if changed?, do: after_forward(socket, state), else: {:noreply, state}
     else
-      _no_window_or_unchanged -> {:noreply, state}
+      {:noreply, state}
     end
   end
 
@@ -557,6 +575,28 @@ defmodule Mob.Screen.Server do
     case Mob.SizeClass.apply_change(state.module, socket, {h, v}) do
       :unchanged -> {:noreply, %{state | socket: repaint_if_changed(state)}}
       {:noreply, socket} -> after_forward(socket, state)
+    end
+  end
+
+  # The window's reserved regions changed (MOB-202): a fold, an unfold, the
+  # fold turning active as the device is partly folded, a rotation, a camera
+  # occlusion turning active. Native reports them to the router, which sends
+  # them to every live screen, for the reason it sends size classes to all.
+  # A list the screen already holds is dropped by
+  # `Mob.ReservedRegions.apply_change/3`, shared with `Mob.ScreenCase`.
+  # Anything that is not a list of regions is dropped too: it is a native bug,
+  # and a screen must not die of it.
+  defp do_handle_info({:mob_reserved_regions, regions}, state) do
+    if Mob.ReservedRegions.valid?(regions) do
+      regions = Mob.ReservedRegions.sort(regions)
+
+      case Mob.ReservedRegions.apply_change(state.module, state.socket, regions) do
+        :unchanged -> {:noreply, state}
+        {:noreply, socket} -> after_forward(socket, state)
+      end
+    else
+      Logger.warning("[mob] malformed reserved regions from native: #{inspect(regions)}")
+      {:noreply, state}
     end
   end
 
@@ -910,6 +950,11 @@ defmodule Mob.Screen.Server do
   defp initial_size_class(:render, nif, scene), do: Mob.SizeClass.read(nif, scene)
   defp initial_size_class(_mode, _nif, _scene), do: Mob.SizeClass.placeholder()
 
+  # Off device there is no window and so no regions; tests set them with
+  # `Mob.ScreenCase` or send `{:mob_reserved_regions, regions}`.
+  defp initial_reserved_regions(:render, nif, scene), do: Mob.ReservedRegions.read(nif, scene)
+  defp initial_reserved_regions(_mode, _nif, _scene), do: []
+
   # A bound screen (MOB-245) reads its own window scene's insets.
   defp read_safe_area(nif, scene) do
     answer = if scene, do: nif.safe_area(scene), else: nif.safe_area()
@@ -960,10 +1005,13 @@ defmodule Mob.Screen.Server do
 
           live = socket.assigns.size_class
 
+          # The window's regions are read live, like its insets: a dump taken
+          # open must not hand a closed device a fold.
           restored_socket =
             socket
             |> Mob.Socket.assign(restored)
             |> Mob.Socket.assign(:safe_area, socket.assigns.safe_area)
+            |> Mob.Socket.assign(:reserved_regions, socket.assigns.reserved_regions)
 
           # The dump was taken in whatever window the app last ran in, and
           # assigns derived from that class (columns, panes) came back with it.

@@ -352,9 +352,23 @@ MOB-202 adds a `:reserved_regions` assign and a
   `active: false` (Apple's `includeInactive`), so a screen can make
   structural choices such as even grid columns while the device is flat, as
   Apple suggests (item 3). MOB-202's draft `[{kind, {x, y, w, h}}]` has
-  nowhere to put the active flag; this shape replaces it.
+  nowhere to put the active flag; this shape replaces it. *(Decided
+  2026-12-17, MOB-202: each map also carries `margins: %{top:, right:,
+  bottom:, left:}`, shaped like `:safe_area`. Apple's region has margins
+  (the 20-pt sides of the fold's 40-pt band are margin kept for
+  interactive content), and `frame` includes them, as Apple's does. The
+  list is ordered divisions first, then occlusions, each top to bottom and
+  then left to right, so two reports compare equal when the regions are
+  the same. Read on iOS from the window's root view
+  (`MobHostingController`) on every layout pass, which UIKit repeats when
+  the regions change; `[]` on Android and wherever the 27.1 API isn't
+  compiled in or available. Every change is sent, so a fold, unfold or
+  rotation can bring two to five reports while the window animates; the
+  last is the settled one. See `Mob.ReservedRegions`.)*
 - **Always present.** The assign is `[]` on every device without reserved
-  regions. Until MOB-202 ships, every platform implementation returns `[]`. This follows the
+  regions. Until MOB-202 ships, every platform implementation returns `[]`.
+  *(Decided 2026-12-17, MOB-202: iOS before the window has laid out holds
+  `[]` too, and the real value arrives as an ordinary change.)* This follows the
   `:safe_area` rule that a documented assign is never missing
   (`decisions/2026-09-10-a-safe-area-read-with-no-window-is-not-an-answer.md`).
   Like safe area, a value read before a window exists must not be trusted
@@ -366,7 +380,10 @@ MOB-202 adds a `:reserved_regions` assign and a
 scope is narrower than MOB-202 proposed. The mechanism is provisional.**
 This record decides the default and the opt-out, not the geometry. MOB-202
 has to specify the geometry, and the 27.1 simulator has to show it working,
-before the default ships.
+before the default ships. *(Decided 2026-12-17, MOB-202: the geometry is
+specified below, after the list of what MOB-202 had to specify, and it
+ships on by default. It was checked on the iOS 27.3 Duo simulator in every
+pose the simulator has.)*
 
 Scope:
 
@@ -428,6 +445,87 @@ Why only direct children, and nothing more ambitious:
 4. All of it confirmed on the 27.1 simulator in every pose: book, tent,
    laptop and rotated.
 
+*(Decided 2026-12-17, MOB-202: the specification, as
+`ios/MobFoldLayout.swift` implements it.*
+
+- *Where it applies. The screen's root, when it is a `Column`, `Row` or
+  `Box` and has no `respect_fold: false`, and only while
+  `:reserved_regions` holds an **active** division. The band is the
+  division's whole frame, margins included. An inactive division (the
+  device flat) and a closed device (no division at all) change nothing:
+  the root is laid out exactly as it is everywhere else. Only direct
+  children move; occlusions are never honoured.*
+- *Nothing moves unless a child would straddle the band. The root is laid
+  out as it would be without a fold, and only a child whose frame would
+  overlap the band starts a displacement. A `Spacer` may straddle it (it
+  paints nothing), and so may a `Scroll` or a list: scrolling content
+  doesn't displace (111463). Those are laid out where they fall, across
+  the band. A root `Scroll` or `List` is not honoured at all.*
+- *1, which region: a band across the root's main axis (a `Column` under
+  a horizontal fold, orientation B; a `Row` under a vertical one,
+  orientation A) splits the stack at the first child that would straddle
+  it. The children before it are laid out as a stack in the region before
+  the band and stay where they were; that child and every later one are
+  laid out as a stack in the region after the band, starting at its far
+  edge. So the default region is the one after the band (below it under a
+  horizontal fold, trailing under a vertical one), which matches 111463's
+  controls at the bottom in laptop pose and alerts on the trailing side in
+  book pose, and order is never changed. Flexible children (`Spacer`,
+  `weight`, `fill_height`) fill the region they end up in. In a `Box`,
+  whose children don't flow, each child that would straddle the band is
+  laid out in the larger of the two regions beside it, aligned there as it
+  was in the whole `Box`; when the regions are equal, the leading or top
+  one.*
+- *2, a band along the main axis (a `Column` under a vertical fold,
+  orientation A; a `Row` under a horizontal one, orientation B): moving
+  children along the main axis can't clear it, so the whole stack is laid
+  out in the larger of the two regions beside the band, within the stack's
+  own frame (so its padding still applies), as it would be in a narrower
+  or shorter window; the leading or top region when they are equal. On
+  Duo's inner display in orientation A the regions are equal, so a root
+  `Column` uses the leading half. This is whole-stack and not per-child so
+  that the stack keeps one width, and spreading its children over both
+  halves is `<Arrangement>`'s job (MOB-203).*
+- *3, a child larger than the region: nothing is ever scaled, clipped or
+  made smaller than the region offers. Across the main axis, when the
+  straddling child and everything after it, laid out as a stack, don't fit
+  in the region after the band, nothing moves and the child straddles the
+  band: moving them would push the last children off the screen.
+  (Corrected 2026-12-17, MOB-202 review: the first version checked only
+  the straddling child, and pushed a footer below the screen.) Along it, a child that keeps a
+  fixed size wider (or taller) than the region keeps it and straddles the
+  band; its siblings still move into the region. In a `Box`, a child that
+  doesn't fit beside the band stays where it was.*
+- *Scroll views and lists that span the band are left alone, as the root
+  and as the root's children, and so is what they contain. A screen that
+  wants a fixed control inside one clear of the fold places it with
+  `:reserved_regions`.*
+- *Room after the band: a root stack hugs its content from the top-leading
+  corner of the screen, so the room after a band across it runs to the
+  end of the screen, not of the stack. Content moved there can run into a
+  bottom inset the stack pads for, as overflowing content always could.*
+- *4, poses checked on the Duo simulator (iOS 27.3), a root `Column` with
+  a full-width button where the fold falls: half-open (book and laptop)
+  in all four orientations, open and closed in A and B, the `respect_fold:
+  false` opt-out in each half-open one, and a `Box` and a `Scroll` root
+  half-open. The simulator's half-open pose is one angle (about 129°);
+  tent pose is the laptop orientation rotated (`landscape-right` against
+  `landscape-left`), and it behaves the same. The PR (MOB-202) has the
+  readback.*
+- *Right-to-left layout: "before" and "after" follow the layout
+  direction, so under a vertical fold a right-to-left Row's children that
+  move go to the left of the fold. (Corrected 2026-12-17, MOB-202 review:
+  this note said right-to-left needed no handling because Duo's fold is
+  centred. That was wrong: a root stack that hugs its content sits at the
+  right edge right to left, so a band taken in left-to-right coordinates
+  pointed at the wrong children and could move content off the screen. The
+  band is now mirrored within the container, and the container is measured
+  in the slot's coordinate space, which sits on the slot's filling frame so
+  a root hugging the right edge is measured where it is (a second review
+  found it on the root's own frame, which put every hugging root at 0).
+  `fold_layout_test.swift` builds the slot the same way and has a
+  right-to-left hugging Row. Not checked on the simulator.)*
+
 **Triggers for revisiting this:**
 
 - 27.1 SwiftUI may already displace plain stacks hosted in a
@@ -439,6 +537,10 @@ Why only direct children, and nothing more ambitious:
   away.
 - If MOB-202 cannot make cases 2 and 3 predictable, the default becomes
   opt-in (the alternative below), and a new record supersedes this one.
+
+*(Decided 2026-12-17, MOB-202: neither fired. The Duo simulator showed that
+SwiftUI doesn't displace mob's stacks (see the addendum), and cases 2 and 3
+have the rules above.)*
 
 **Alternative recorded and rejected for now:** opt-in with
 `respect_fold: true`, or no automatic behaviour at all, leaving everything

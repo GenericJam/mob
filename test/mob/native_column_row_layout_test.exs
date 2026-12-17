@@ -23,7 +23,9 @@ defmodule Mob.NativeColumnRowLayoutTest do
                "                    lazy: lazyContainer,\n" <>
                "                    alignment: .leading,\n" <>
                "                    spacing: CGFloat(node.gap),\n" <>
-               "                    weighted: mobHasStackWeights(node.childNodes, axis: .vertical)\n" <>
+               "                    weighted: mobHasStackWeights(node.childNodes, axis: .vertical),\n" <>
+               "                    foldRoot: screenRoot,\n" <>
+               "                    respectsFold: node.respectFold\n" <>
                "                ) {"
 
     stack = File.read!(Path.join(@root, "ios/MobWeightedStack.swift"))
@@ -70,7 +72,8 @@ defmodule Mob.NativeColumnRowLayoutTest do
 
     assert source =~
              "                    : AnyLayout(HStackLayout(alignment: alignment, spacing: CGFloat(node.gap)))\n" <>
-               "                rowLayout {"
+               "                MobFoldRow(\n" <>
+               "                    layout: rowLayout,"
 
     assert source =~
              "                .frame(\n" <>

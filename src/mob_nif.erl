@@ -13,6 +13,7 @@
     exit_app/0,
     safe_area/0, safe_area/1,
     size_class/0, size_class/1,
+    reserved_regions/0, reserved_regions/1,
     %% Window scenes (MOB-245; iOS only)
     scenes/0,
     scene_request/0,
@@ -204,6 +205,8 @@
     safe_area/1,
     size_class/0,
     size_class/1,
+    reserved_regions/0,
+    reserved_regions/1,
     scenes/0,
     scene_request/0,
     scene_multiple_supported/0,
@@ -362,6 +365,15 @@ safe_area(_SceneId) -> erlang:nif_error(not_loaded).
 size_class() -> erlang:nif_error(not_loaded).
 %% size_class(SceneId) — as size_class/0, for that scene's window.
 size_class(_SceneId) -> erlang:nif_error(not_loaded).
+%% The window's reserved regions (MOB-202): a list of
+%% #{kind => division | occlusion, frame => {X, Y, W, H},
+%%   margins => #{top, right, bottom, left}, active => boolean()},
+%% inactive regions included, or no_window before the window has laid out
+%% (iOS). Always [] on Android and on iOS before 27.1. See Mob.ReservedRegions.
+reserved_regions() -> erlang:nif_error(not_loaded).
+%% reserved_regions(SceneId) — as reserved_regions/0, for that scene's window
+%% (iOS only).
+reserved_regions(_SceneId) -> erlang:nif_error(not_loaded).
 %% [{SceneId, IsDefault}] for every attached window scene, oldest first. See
 %% Mob.Scenes.
 scenes() -> erlang:nif_error(not_loaded).

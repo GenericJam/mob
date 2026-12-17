@@ -4539,6 +4539,21 @@ export fn nif_size_class(
     return erts.makeTuple(env, .{ erts.enif_make_atom(env, sc.h), erts.enif_make_atom(env, sc.v) });
 }
 
+/// reserved_regions/0 — always [] (MOB-202). Android's fold data (Jetpack
+/// WindowManager's FoldingFeature) is MOB-625; until then this is the no-op
+/// seam of decision 9 in decisions/2026-10-01-fold-aware-layouts.md: no
+/// regions, and nothing here ever sends {:mob_reserved_regions, _}. A screen
+/// written for iPhone Duo runs unchanged with `assigns.reserved_regions == []`.
+export fn nif_reserved_regions(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    _ = argv;
+    return erts.makeList(env, &.{});
+}
+
 /// Send {:mob_size_class, H, V} to the :mob_screen router, which hands it to
 /// every live screen. Sent on every configuration change and on every activity
 /// (re)creation; screens drop a value they already hold, so a change that did
@@ -6083,6 +6098,7 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "exit_app", .arity = 0, .fptr = nif_exit_app, .flags = 0 },
     .{ .name = "safe_area", .arity = 0, .fptr = nif_safe_area, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
     .{ .name = "size_class", .arity = 0, .fptr = nif_size_class, .flags = 0 },
+    .{ .name = "reserved_regions", .arity = 0, .fptr = nif_reserved_regions, .flags = 0 },
     .{ .name = "haptic", .arity = 1, .fptr = nif_haptic, .flags = 0 },
     .{ .name = "dismiss_keyboard", .arity = 0, .fptr = nif_dismiss_keyboard, .flags = 0 },
     .{ .name = "torch", .arity = 1, .fptr = nif_torch, .flags = 0 },

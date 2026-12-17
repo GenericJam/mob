@@ -128,15 +128,18 @@ defmodule Mob.ScreenCase do
   Mount a screen and return a `View` handle. Calls `Mob.Socket.new/1` then the
   screen's `mount/3`, asserting it returns `{:ok, socket}`.
 
-  The socket carries `:size_class` before `mount/3` runs, as it does on device:
-  `Mob.SizeClass.placeholder/0` (`{:compact, :regular}`, a portrait phone)
-  unless `opts` sets one.
+  The socket carries `:size_class` and `:reserved_regions` before `mount/3`
+  runs, as it does on device: `Mob.SizeClass.placeholder/0`
+  (`{:compact, :regular}`, a portrait phone) and `[]` (no fold, no camera)
+  unless `opts` sets them.
 
       view = mount_screen(MyApp.HomeScreen, %{}, %{}, size_class: {:regular, :regular})
 
   ## Options
 
     * `:size_class` — the window's `{horizontal, vertical}` size class.
+    * `:reserved_regions` — the window's reserved regions, a list of
+      `Mob.ReservedRegions.region/0` maps; see `change_reserved_regions/2`.
   """
   @spec mount_screen(module(), map(), map(), keyword()) :: View.t()
   def mount_screen(module, params \\ %{}, session \\ %{}, opts \\ []) when is_atom(module) do
@@ -147,7 +150,13 @@ defmodule Mob.ScreenCase do
             ":size_class must be {h, v} with each :compact or :regular, got: #{inspect(size_class)}"
     end
 
-    socket = module |> Mob.Socket.new() |> Mob.Socket.assign(:size_class, size_class)
+    regions = opts |> Keyword.get(:reserved_regions, []) |> checked_regions!()
+
+    socket =
+      module
+      |> Mob.Socket.new()
+      |> Mob.Socket.assign(:size_class, size_class)
+      |> Mob.Socket.assign(:reserved_regions, regions)
 
     case module.mount(params, session, socket) do
       {:ok, %Mob.Socket{} = socket} ->
@@ -308,6 +317,48 @@ defmodule Mob.ScreenCase do
       :unchanged -> view
       {:noreply, socket} -> %{view | socket: socket}
     end
+  end
+
+  @doc """
+  Change the window's reserved regions the way folding, unfolding or rotating
+  an iPhone Duo does on device, and return the updated `View`:
+  `assigns.reserved_regions` becomes `regions` (in `Mob.ReservedRegions`'
+  order), then the screen's
+  `handle_info({:mob_reserved_regions_changed, regions}, socket)` runs.
+  Changing to the regions the screen already holds does nothing, as on
+  device. In-BEAM only; on a device, fold it.
+
+      half_open = [
+        %{kind: :division, frame: {455.5, 0.0, 40.0, 669.0},
+          margins: %{top: 0.0, right: 20.0, bottom: 0.0, left: 20.0}, active: true}
+      ]
+
+      view = MyApp.ReaderScreen |> mount_screen() |> change_reserved_regions(half_open)
+      assert find(view, :row, id: "two_pages")
+
+  The root's automatic fold honouring (`respect_fold`) happens natively, so
+  it is not visible here; the tree is what `render/1` returned.
+  """
+  @spec change_reserved_regions(View.t(), Mob.ReservedRegions.t()) :: View.t()
+  def change_reserved_regions(
+        %View{source: :beam, module: module, socket: socket} = view,
+        regions
+      ) do
+    case Mob.ReservedRegions.apply_change(module, socket, checked_regions!(regions)) do
+      :unchanged -> view
+      {:noreply, socket} -> %{view | socket: socket}
+    end
+  end
+
+  defp checked_regions!(regions) do
+    unless Mob.ReservedRegions.valid?(regions) do
+      raise ArgumentError,
+            "reserved regions must be a list of %{kind: :division | :occlusion, " <>
+              "frame: {x, y, w, h}, margins: %{top:, right:, bottom:, left:}, active: boolean}, " <>
+              "got: #{inspect(regions)}"
+    end
+
+    Mob.ReservedRegions.sort(regions)
   end
 
   @doc "The screen's current assigns. Mirrors `Mob.Test.assigns/1` (and uses it on device)."

@@ -1974,6 +1974,7 @@ typedef NS_ENUM(NSUInteger, MobPropKey) {
     MOB_PROP_id,
     MOB_PROP_italic,
     MOB_PROP_lazy,
+    MOB_PROP_respect_fold,
     MOB_PROP_keyboard,
     MOB_PROP_letter_spacing,
     MOB_PROP_line_height,
@@ -2122,6 +2123,7 @@ static NSDictionary<NSString *, NSNumber *> *mob_prop_slots(void) {
           [MOB_PROP_id] = @"id",
           [MOB_PROP_italic] = @"italic",
           [MOB_PROP_lazy] = @"lazy",
+          [MOB_PROP_respect_fold] = @"respect_fold",
           [MOB_PROP_keyboard] = @"keyboard",
           [MOB_PROP_letter_spacing] = @"letter_spacing",
           [MOB_PROP_line_height] = @"line_height",
@@ -2832,6 +2834,10 @@ static MobNode *mob_node_from_dict(NSDictionary *dict) {
         id lazyContent = pv[MOB_PROP_lazy];
         if ([lazyContent isKindOfClass:[NSNumber class]])
             node.lazyContent = [lazyContent boolValue];
+
+        id respectFold = pv[MOB_PROP_respect_fold];
+        if ([respectFold isKindOfClass:[NSNumber class]])
+            node.respectFold = [respectFold boolValue];
 
         id anchor = pv[MOB_PROP_anchor];
         if ([anchor isKindOfClass:[NSString class]])
@@ -3863,6 +3869,115 @@ void mob_notify_size_class(const char *scene_id, const char *horizontal, const c
     ERL_NIF_TERM msg =
         enif_make_tuple3(env, enif_make_atom(env, "mob_size_class"),
                          enif_make_atom(env, horizontal), enif_make_atom(env, vertical));
+    mob_send_window_message(scene_id ? [NSString stringWithUTF8String:scene_id] : nil, env, msg);
+    enif_free_env(env);
+}
+
+// ── reserved regions (MOB-202) ────────────────────────────────────────────────
+//
+// The window's reserved regions: iPhone Duo's fold (a division) and the
+// cameras and vertical status bar drawn over its displays (occlusions). Read
+// on the Swift side, where the iOS 27.1 API is (MobHostingController's
+// mobReadReservedRegions, gated on MOB_IOS_SDK_27_1 and iOS 27.1), on every
+// layout pass, and cached on the window's MobViewModel. ObjC never touches the
+// 27.1 API: it encodes what Swift hands it, so nothing here needs the gate.
+//
+// Each region is an NSDictionary: kind ("division" | "occlusion"), frame
+// (NSValue CGRect, window points), margins (NSValue UIEdgeInsets) and active
+// (NSNumber BOOL). Encoded as Mob.ReservedRegions' map.
+static ERL_NIF_TERM mob_reserved_regions_term(ErlNifEnv *env, NSArray *regions) {
+    NSUInteger count = regions.count;
+    ERL_NIF_TERM *items = enif_alloc(sizeof(ERL_NIF_TERM) * (count ? count : 1));
+    NSUInteger n = 0;
+    for (NSDictionary *region in regions) {
+        NSString *kind = region[@"kind"];
+        NSValue *frameValue = region[@"frame"];
+        NSValue *marginsValue = region[@"margins"];
+        NSNumber *active = region[@"active"];
+        if (![kind isKindOfClass:[NSString class]] || !frameValue || !marginsValue || !active)
+            continue;
+        CGRect frame = frameValue.CGRectValue;
+        UIEdgeInsets margins = marginsValue.UIEdgeInsetsValue;
+
+        ERL_NIF_TERM margin_keys[4] = {enif_make_atom(env, "top"), enif_make_atom(env, "right"),
+                                       enif_make_atom(env, "bottom"), enif_make_atom(env, "left")};
+        ERL_NIF_TERM margin_vals[4] = {
+            enif_make_double(env, margins.top), enif_make_double(env, margins.right),
+            enif_make_double(env, margins.bottom), enif_make_double(env, margins.left)};
+        ERL_NIF_TERM margins_term;
+        enif_make_map_from_arrays(env, margin_keys, margin_vals, 4, &margins_term);
+
+        ERL_NIF_TERM keys[4] = {enif_make_atom(env, "kind"), enif_make_atom(env, "frame"),
+                                enif_make_atom(env, "margins"), enif_make_atom(env, "active")};
+        ERL_NIF_TERM vals[4] = {enif_make_atom(env, kind.UTF8String),
+                                enif_make_tuple4(env, enif_make_double(env, frame.origin.x),
+                                                 enif_make_double(env, frame.origin.y),
+                                                 enif_make_double(env, frame.size.width),
+                                                 enif_make_double(env, frame.size.height)),
+                                margins_term,
+                                enif_make_atom(env, active.boolValue ? "true" : "false")};
+        enif_make_map_from_arrays(env, keys, vals, 4, &items[n]);
+        n++;
+    }
+    ERL_NIF_TERM list = enif_make_list_from_array(env, items, (unsigned)n);
+    enif_free(items);
+    return list;
+}
+
+// The view model shown in window scene `scene`: its registry entry's. Main
+// thread. Before the registry knows any scene, the shared model.
+static MobViewModel *mob_scene_model_for_scene(UIWindowScene *scene) {
+    @synchronized(mob_scene_lock()) {
+        for (MobSceneEntry *entry in g_scene_entries)
+            if (entry.scene == scene)
+                return entry.model;
+    }
+    return MobViewModel.shared;
+}
+
+// reserved_regions/0 reads the default scene's window, reserved_regions/1 the
+// scene `SceneId`'s, like size_class. `no_window` until that window has laid
+// out once (the BEAM can mount screens before it exists), for a scene native
+// doesn't know, and when the main thread doesn't answer within the bounded
+// wait nif_safe_area explains. Without the 27.1 SDK or before iOS 27.1 the
+// laid-out answer is always [].
+static ERL_NIF_TERM nif_reserved_regions(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    NSString *sceneId = argc == 1 ? mob_scene_id_from_term(env, argv[0]) : nil;
+    if (argc == 1 && !sceneId)
+        return enif_make_badarg(env);
+    __block NSArray *regions = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      // The same window size_class and safe_area read: a scene that is kept
+      // but detached, or no scene at all, has no window and so no answer,
+      // whatever its model still caches.
+      UIWindowScene *scene = mob_window_scene_for(sceneId);
+      if (scene.windows.firstObject)
+          regions = mob_scene_model_for_scene(scene).reservedRegionsReport;
+      dispatch_semaphore_signal(done);
+    });
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC));
+    // On a timeout `regions` is not read: the block may still write it later,
+    // which is harmless because __block storage outlives us.
+    if (dispatch_semaphore_wait(done, deadline) != 0 || !regions)
+        return enif_make_atom(env, "no_window");
+    return mob_reserved_regions_term(env, regions);
+}
+
+// Called from MobHostingController whenever a layout pass finds the window's
+// reserved regions changed, and once when it first reads them, with the id of
+// the scene the controller shows (NULL before it knows). Sends
+// {:mob_reserved_regions, Regions} to that window's router, which hands it to
+// every live screen.
+void mob_notify_reserved_regions(const char *scene_id, NSArray *regions) {
+    // Before the BEAM is up there is no screen to tell; screens mounted later
+    // read the cached value themselves (nif_reserved_regions). Calling into
+    // erts here would crash (MOB-199).
+    if (!mob_runtime_up())
+        return;
+    ErlNifEnv *env = enif_alloc_env();
+    ERL_NIF_TERM msg = enif_make_tuple2(env, enif_make_atom(env, "mob_reserved_regions"),
+                                        mob_reserved_regions_term(env, regions));
     mob_send_window_message(scene_id ? [NSString stringWithUTF8String:scene_id] : nil, env, msg);
     enif_free_env(env);
 }
@@ -10889,6 +11004,8 @@ static ErlNifFunc nif_funcs[] = {
     {"screen_info", 1, nif_screen_info, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"size_class", 0, nif_size_class, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"size_class", 1, nif_size_class, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"reserved_regions", 0, nif_reserved_regions, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"reserved_regions", 1, nif_reserved_regions, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"scenes", 0, nif_scenes, 0},
     {"scene_request", 0, nif_scene_request, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"scene_multiple_supported", 0, nif_scene_multiple_supported, ERL_NIF_DIRTY_JOB_IO_BOUND},

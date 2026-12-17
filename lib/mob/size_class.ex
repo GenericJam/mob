@@ -117,29 +117,11 @@ defmodule Mob.SizeClass do
   # custom `dump_state/1`, or a dump written before MOB-204).
   #
   # The framework sends this unprompted, to every live screen, on every
-  # rotation. `use Mob.Screen` injects a catch-all handle_info, but a screen
-  # that overrides handle_info/2 without one has no clause for it, and dying
-  # would cost every such screen its state each time the device turned. So "no
-  # clause for this message" is not a crash: the socket keeps the new assign.
-  # Only a head mismatch on exactly this message counts — the top frame is the
-  # screen's own handle_info/2 called with it. Anything raised from inside a
-  # clause's body still propagates.
+  # rotation, so a screen with no clause for it is not crashed by it
+  # (`Mob.Screen.FrameworkMessage`).
   @spec deliver(module(), Mob.Socket.t(), t()) :: {:noreply, Mob.Socket.t()}
   def deliver(screen, socket, new) do
     socket = Mob.Socket.assign(socket, :size_class, new)
-    message = {:mob_size_class_changed, new}
-
-    try do
-      screen.handle_info(message, socket)
-    catch
-      :error, :function_clause ->
-        case __STACKTRACE__ do
-          [{^screen, :handle_info, [^message, _socket], _location} | _] ->
-            {:noreply, socket}
-
-          stacktrace ->
-            :erlang.raise(:error, :function_clause, stacktrace)
-        end
-    end
+    Mob.Screen.FrameworkMessage.deliver(screen, {:mob_size_class_changed, new}, socket)
   end
 end
