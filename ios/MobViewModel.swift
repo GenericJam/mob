@@ -223,6 +223,14 @@ public class MobHostingController: UIHostingController<MobRootView> {
         mobObserveSystemBars()
     }
 
+    private static func mobSizeClassName(_ sizeClass: UIUserInterfaceSizeClass) -> String? {
+        switch sizeClass {
+        case .compact: return "compact"
+        case .regular: return "regular"
+        default: return nil
+        }
+    }
+
     // The status bar follows the shown screen's `system_bars` (MOB-604).
     // UIKit asks the window's root controller, which is this one; SwiftUI's
     // `preferredColorScheme` would recolour the whole window instead.
@@ -283,6 +291,26 @@ public class MobHostingController: UIHostingController<MobRootView> {
     override public func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         mobPublishSafeArea()
+        mobReportGeometryChange()
+    }
+
+    // MOB-629: a geometry change that keeps the size class (rotating iPhone
+    // Duo's inner display or an iPad, resizing a scene) still moves the safe
+    // area, and MobRootView reports the size class only when the pair
+    // changes. Report the current pair whenever the insets change: the BEAM
+    // treats a repeat as "geometry changed", drops the screens' confirmed
+    // insets and re-reads them (Mob.Screen.Server, `{:mob_size_class, h, v}`),
+    // the same message Android sends on every configuration change. By the
+    // time this runs the window's insets are already the new ones. Not before
+    // the controller shows its own scene's model, for the reason
+    // mobPublishSafeArea gives: the report would go to another window's
+    // router.
+    private func mobReportGeometryChange() {
+        guard mobSceneModelAdopted,
+            let h = Self.mobSizeClassName(traitCollection.horizontalSizeClass),
+            let v = Self.mobSizeClassName(traitCollection.verticalSizeClass)
+        else { return }
+        mobWithSceneId(rootView.model.sceneId) { mob_notify_size_class($0, h, v) }
     }
 
     private func mobPublishSafeArea() {

@@ -260,8 +260,8 @@ defmodule Mob.Device do
   def model, do: to_string(:mob_nif.device_model())
 
   @doc """
-  The screen's size, pixel ratio and the first visible window's safe-area
-  insets, in logical units (points on iOS, dp on Android):
+  The size and pixel ratio of the screen the app's window is on, and that
+  window's safe-area insets, in logical units (points on iOS, dp on Android):
 
       Mob.Device.screen_info()
       #=> %{width: 393.0, height: 852.0, scale: 3.0,
@@ -281,6 +281,29 @@ defmodule Mob.Device do
           }
           | :error
   def screen_info, do: :mob_nif.screen_info()
+
+  @doc """
+  `screen_info/0` for the window a screen is in (MOB-245): the screen that
+  window is on, and that window's safe-area insets. With several windows (an
+  iPad, or iPhone Duo's inner display) each can be on a different screen and
+  carry different insets. Without a scene (Android, or the app's only window)
+  this is `screen_info/0`. `:no_window` when the screen's window has gone.
+  """
+  @spec screen_info(Mob.Socket.t()) ::
+          %{
+            width: float(),
+            height: float(),
+            scale: float(),
+            safe_area: %{top: float(), bottom: float(), left: float(), right: float()}
+          }
+          | :no_window
+          | :error
+  def screen_info(%Mob.Socket{} = socket) do
+    case Mob.Scene.of(socket) do
+      nil -> screen_info()
+      scene -> :mob_nif.screen_info(scene)
+    end
+  end
 
   @typedoc "A concrete interface orientation."
   @type orientation ::

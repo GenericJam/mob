@@ -8,6 +8,30 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- **iOS: screen geometry comes from the app's own window scene, not
+  `UIScreen.mainScreen` (MOB-628).** On iPhone Duo `mainScreen` is always the
+  outer panel, so with the device open `Mob.Device.screen_info/0` and the
+  `ui_view_tree` root frame said 466×678 for a 951×669 window. They now read
+  the screen of the app's window scene: the default window for
+  `screen_info/0`, the foreground window for the `ui_view_tree` root. On a
+  device, `tap_xy` and the other injected touches normalise their point
+  over that screen too, and window snapshots use the window's display scale.
+  New: `Mob.Device.screen_info/1` takes a screen's socket and answers for the
+  window that screen is in (MOB-245 windows), or `:no_window` once it has
+  gone; `:mob_nif.screen_info/1` takes a scene id.
+- **iOS: `:safe_area` follows a rotation or resize that keeps the size class
+  (MOB-629).** The insets were re-read only after a size-class change, so
+  rotating iPhone Duo's open inner display (regular/regular either way) left
+  screens with the previous orientation's insets, e.g. a top inset of 82
+  where the window had a right inset of 84. The root controller now reports
+  `{:mob_size_class, h, v}` whenever its safe area changes, which re-reads
+  the insets as a size-class change does and as Android already does on every
+  configuration change. A screen whose class did not move still gets no
+  `{:mob_size_class_changed, _}`.
+
 ## [0.9.43] - 2026-12-17
 
 ### Fixed

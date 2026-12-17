@@ -102,6 +102,7 @@
     device_keep_awake/1,
     %% Screen geometry: public API (Mob.Device.screen_info/0), in every build.
     screen_info/0,
+    screen_info/1,
     %% Test harness — native UI inspection and interaction
     ui_tree/0,
     ui_view_tree/0,
@@ -256,6 +257,7 @@
     ui_paint_debug/0,
     ui_debug/0,
     screen_info/0,
+    screen_info/1,
     tap/1,
     ax_action/2,
     ax_action_at_xy/3,
@@ -446,6 +448,9 @@ capabilities() -> erlang:nif_error(not_loaded).
 ui_paint_debug() -> erlang:nif_error(not_loaded).
 ui_debug() -> erlang:nif_error(not_loaded).
 screen_info() -> erlang:nif_error(not_loaded).
+%% screen_info(SceneId) — as screen_info/0, for that scene's screen and window
+%% (iOS, MOB-245); no_window for a scene native doesn't hold.
+screen_info(_SceneId) -> erlang:nif_error(not_loaded).
 tap(_Label) -> erlang:nif_error(not_loaded).
 ax_action(_Match, _Action) -> erlang:nif_error(not_loaded).
 ax_action_at_xy(_X, _Y, _Action) -> erlang:nif_error(not_loaded).
