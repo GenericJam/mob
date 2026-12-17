@@ -74,9 +74,13 @@ defmodule Mob.HarnessNifsTest do
 
   test "screen_info ships in release builds (MOB-517)" do
     refute MapSet.member?(harness_nifs(), {:screen_info, 0})
+    refute MapSet.member?(harness_nifs(), {:screen_info, 1})
 
-    assert [{{:screen_info, 0}, []}] =
-             Enum.filter(ios_registrations(), &match?({{:screen_info, _}, _}, &1)),
+    # screen_info/1 is the per-window form (MOB-628), public like /0.
+    assert [{{:screen_info, 0}, []}, {{:screen_info, 1}, []}] =
+             ios_registrations()
+             |> Enum.filter(&match?({{:screen_info, _}, _}, &1))
+             |> Enum.sort(),
            "screen_info must be registered outside every #if"
 
     caps = block(@ios, "static ERL_NIF_TERM nif_capabilities(", "\n}\n")

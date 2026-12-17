@@ -18,7 +18,10 @@ underlying delivery failure.
 
 1. `dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent")`
 2. builds a **bare finger event** with normalized coords
-   (`pt / UIScreen.mainScreen.bounds.size`), `eventMask = Range|Touch|Position`,
+   (`pt / UIScreen.mainScreen.bounds.size`; *corrected 2026-12-17, MOB-628:
+   now the point in the window scene's screen coordinates over that screen's
+   bounds, because on iPhone Duo `mainScreen` is the outer panel*),
+   `eventMask = Range|Touch|Position`,
    `tipPressure` 1.0/0.0, `range`/`touch` booleans keyed to the phase
 3. `((HandleFn)objc_msgSend)(app, @selector(_handleHIDEvent:), hidEvent)`
 4. reads back `[app _touchesEvent]` and, *if* `allTouches.count > 0`, calls

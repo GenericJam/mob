@@ -3120,7 +3120,10 @@ public struct MobRootView: View {
         // Report the size class when the root first appears and on every
         // change. The first report is what corrects a screen that mounted
         // before the window existed (prewarmed launch) and so holds the
-        // placeholder; the BEAM drops a value a screen already holds.
+        // placeholder. A pair a screen already holds skips its
+        // `{:mob_size_class_changed, _}` callback but still re-reads the
+        // insets; MobHostingController sends such repeats on every safe-area
+        // change (MOB-629).
         .onChange(of: MobSizeClassPair(horizontalSizeClass, verticalSizeClass), initial: true) {
             _, pair in
             pair.notify(sceneId: model.sceneId)

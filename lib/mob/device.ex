@@ -260,8 +260,8 @@ defmodule Mob.Device do
   def model, do: to_string(:mob_nif.device_model())
 
   @doc """
-  The screen's size, pixel ratio and the first visible window's safe-area
-  insets, in logical units (points on iOS, dp on Android):
+  The size and pixel ratio of the screen the app's window is on, and that
+  window's safe-area insets, in logical units (points on iOS, dp on Android):
 
       Mob.Device.screen_info()
       #=> %{width: 393.0, height: 852.0, scale: 3.0,
@@ -281,6 +281,39 @@ defmodule Mob.Device do
           }
           | :error
   def screen_info, do: :mob_nif.screen_info()
+
+  @doc """
+  `screen_info/0` for the window a screen is in (MOB-245): the screen that
+  window is on, and that window's safe-area insets. With several windows (an
+  iPad, or iPhone Duo's inner display) each can be on a different screen and
+  carry different insets.
+
+  A screen with no scene of its own (`Mob.Scene.of/1` is nil: every screen on
+  Android, and on iOS the screens of the app's starting window) gets
+  `screen_info/0`, which reads the starting window and always answers. A
+  screen bound to a window scene reads that window, and gets `:no_window`
+  once the window has gone or iOS doesn't answer within 2 s.
+  """
+  @spec screen_info(Mob.Socket.t()) ::
+          %{
+            width: float(),
+            height: float(),
+            scale: float(),
+            safe_area: %{top: float(), bottom: float(), left: float(), right: float()}
+          }
+          | :no_window
+          | :error
+  def screen_info(%Mob.Socket{} = socket), do: __screen_info__(socket, :mob_nif)
+
+  @doc false
+  # The NIF module is a parameter so a test can stand in for :mob_nif.
+  @spec __screen_info__(Mob.Socket.t(), module()) :: map() | :no_window | :error
+  def __screen_info__(%Mob.Socket{} = socket, nif) do
+    case Mob.Scene.of(socket) do
+      nil -> nif.screen_info()
+      scene -> nif.screen_info(scene)
+    end
+  end
 
   @typedoc "A concrete interface orientation."
   @type orientation ::

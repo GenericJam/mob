@@ -41,9 +41,11 @@ void mob_notify_color_scheme(const char *scheme);
 
 // Called from MobRootView.swift when its horizontal/vertical size class pair
 // first appears and whenever it changes (rotation, Split View, Slide Over,
-// Stage Manager). Each is "compact" or "regular"; `scene_id` is the root
-// view's window scene (NULL before it knows). Sends {:mob_size_class, H, V}
-// to that window's router. Implemented in mob_nif.m.
+// Stage Manager), and from MobHostingController with the unchanged pair
+// whenever the window's safe area changes (MOB-629); the BEAM re-reads the
+// insets on a repeated pair. Each is "compact" or "regular"; `scene_id` is
+// the root view's window scene (NULL before it knows). Sends
+// {:mob_size_class, H, V} to that window's router. Implemented in mob_nif.m.
 void mob_notify_size_class(const char *scene_id, const char *horizontal, const char *vertical);
 
 // Called from MobFrameTracker (SwiftUI) as a tagged element lays out, recording

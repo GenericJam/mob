@@ -3843,10 +3843,14 @@ static ERL_NIF_TERM nif_size_class(ErlNifEnv *env, int argc, const ERL_NIF_TERM 
 }
 
 // Called from MobRootView.swift when its horizontal/vertical size class pair
-// changes, and once when it first appears, with the id of the scene the root
-// view is in (NULL before it knows). Sends {:mob_size_class, H, V} to that
-// window's router, which hands it to every live screen. Screens drop a value
-// they already hold, so reporting the same pair twice is harmless.
+// changes, and once when it first appears, and from MobHostingController
+// whenever the window's safe area changes (MOB-629), with the id of the scene
+// the root view is in (NULL before it knows). Sends {:mob_size_class, H, V} to
+// that window's router, which hands it to every live screen. A pair a screen
+// already holds is not a no-op: the screen skips its
+// {:mob_size_class_changed, _} callback but drops its confirmed insets and
+// re-reads them on a skippable repaint, which is how a rotation that keeps
+// the class reaches :safe_area.
 void mob_notify_size_class(const char *scene_id, const char *horizontal, const char *vertical) {
     if (!horizontal || !vertical)
         return;
@@ -6199,6 +6203,15 @@ static ERL_NIF_TERM nif_dismiss_keyboard(ErlNifEnv *env, int argc, const ERL_NIF
     return enif_make_atom(env, "ok");
 }
 
+// The screen of the app's window scene, not UIScreen.mainScreen (MOB-628): on
+// iPhone Duo mainScreen is always the outer panel, so an app on the inner
+// display read 466×678 for a 951×669 window. Main thread. Before any window
+// scene exists (an early boot read) there is no scene to ask, and mainScreen
+// is the only answer.
+static UIScreen *mob_scene_screen(UIWindowScene *scene) {
+    return scene ? scene.screen : [UIScreen mainScreen];
+}
+
 // ── screen_info/0 — unified screen/safe-area shape ───────────────────────────
 //
 // Returns: %{width, height, scale, safe_area: %{top, bottom, left, right}}
@@ -6208,27 +6221,51 @@ static ERL_NIF_TERM nif_dismiss_keyboard(ErlNifEnv *env, int argc, const ERL_NIF
 // Public API (Mob.Device.screen_info/0), so it ships in release builds: it
 // reads only public UIKit. It sat inside the harness gate below until
 // MOB-517, where a release app that read the screen size quit on launch.
+//
+// screen_info/0 reads the default scene, as safe_area/0 does; screen_info/1
+// takes a scene id (MOB-245) and answers `no_window` for a scene native
+// doesn't hold.
+//
+// The insets come from the scene's first window, the one safe_area/0 and
+// safe_area/1 read, so screen_info's `safe_area` and the `:safe_area` assign
+// agree for the same scene.
+//
+// screen_info/1 is called from screen processes (Mob.Device.screen_info/1),
+// so it waits for the main thread the bounded way nif_safe_area does, and a
+// timeout answers `no_window` like a missing scene. screen_info/0 keeps its
+// plain dispatch_sync: it is public API documented to always answer a map.
 static ERL_NIF_TERM nif_screen_info(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    NSString *sceneId = argc == 1 ? mob_scene_id_from_term(env, argv[0]) : nil;
+    if (argc == 1 && !sceneId)
+        return enif_make_badarg(env);
     __block CGRect bounds = CGRectZero;
     __block CGFloat scale = 1.0;
     __block UIEdgeInsets insets = UIEdgeInsetsZero;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      UIScreen *screen = [UIScreen mainScreen];
-      bounds = screen.bounds;
-      scale = screen.scale;
-      // Pull safe-area from the first visible window we find.
-      for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-          if (![s isKindOfClass:[UIWindowScene class]])
-              continue;
-          for (UIWindow *w in [(UIWindowScene *)s windows]) {
-              if (!w.isHidden) {
-                  insets = w.safeAreaInsets;
-                  goto done;
-              }
-          }
+    __block BOOL known = NO;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    void (^read)(void) = ^{
+      UIWindowScene *scene = mob_window_scene_for(sceneId);
+      if (!(sceneId && !scene)) {
+          UIScreen *screen = mob_scene_screen(scene);
+          bounds = screen.bounds;
+          scale = screen.scale;
+          UIWindow *window = scene.windows.firstObject;
+          if (window)
+              insets = window.safeAreaInsets;
+          known = YES;
       }
-  done:;
-    });
+      dispatch_semaphore_signal(done);
+    };
+    if (argc == 1) {
+        dispatch_async(dispatch_get_main_queue(), read);
+        dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC));
+        if (dispatch_semaphore_wait(done, deadline) != 0)
+            return enif_make_atom(env, "no_window");
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), read);
+    }
+    if (!known)
+        return enif_make_atom(env, "no_window");
 
     ERL_NIF_TERM sa_keys[4] = {enif_make_atom(env, "top"), enif_make_atom(env, "bottom"),
                                enif_make_atom(env, "left"), enif_make_atom(env, "right")};
@@ -6732,7 +6769,19 @@ static ERL_NIF_TERM nif_ui_view_tree(ErlNifEnv *env, int argc, const ERL_NIF_TER
     __block ERL_NIF_TERM windows_list = enif_make_list(env, 0);
     __block CGSize screen_size = CGSizeZero;
     dispatch_sync(dispatch_get_main_queue(), ^{
-      screen_size = [UIScreen mainScreen].bounds.size;
+      // The screen the user is looking at: the foreground-active window
+      // scene's, else the default scene's (MOB-628). With iPhone Duo closed
+      // and two windows, the one on the outer display is foreground while
+      // the other is still attached at its inner-display size.
+      UIWindowScene *rootScene = nil;
+      for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+          if ([s isKindOfClass:[UIWindowScene class]] &&
+              s.activationState == UISceneActivationStateForegroundActive) {
+              rootScene = (UIWindowScene *)s;
+              break;
+          }
+      }
+      screen_size = mob_scene_screen(rootScene ?: mob_default_window_scene()).bounds.size;
       NSMutableArray<UIWindow *> *wins = [NSMutableArray array];
       for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
           if (![s isKindOfClass:[UIWindowScene class]])
@@ -7501,7 +7550,7 @@ static ERL_NIF_TERM nif_ax_action_at_xy(ErlNifEnv *env, int argc, const ERL_NIF_
 //     Fall back to the IOHIDEvent path (works on real device, not simulator):
 //     dlopen IOKit → IOHIDEventCreateDigitizerFingerEvent →
 //     [UIApplication.sharedApplication _handleHIDEvent:event] via objc_msgSend.
-//     Coordinates may need scaling by [UIScreen mainScreen].scale on device.
+//     Coordinates are normalised by the window's own screen (MOB-628).
 //
 // COORDINATES: UIKit screen points, same space as ui_tree() frames.
 //   Centre of a frame: tap_xy(x + w/2, y + h/2).
@@ -7598,9 +7647,14 @@ static BOOL mob_send_touch_phase(UIWindow *window, UIView *hitView, CGPoint pt,
             return NO;
         }
 
-        CGSize screen = [UIScreen mainScreen].bounds.size;
-        double normX = pt.x / screen.width;
-        double normY = pt.y / screen.height;
+        // Normalised over the screen the window is on, in that screen's
+        // coordinates: not UIScreen.mainScreen, which on iPhone Duo is the
+        // outer panel even while the app is on the inner display (MOB-628).
+        UIScreen *uiScreen = mob_scene_screen(window.windowScene);
+        CGPoint spt = [window convertPoint:pt toCoordinateSpace:uiScreen.coordinateSpace];
+        CGSize screen = uiScreen.bounds.size;
+        double normX = spt.x / screen.width;
+        double normY = spt.y / screen.height;
         uint64_t ts = mach_absolute_time();
 
         // fingerDown=YES for Began/Moved, NO for Ended/Cancelled
@@ -8808,7 +8862,7 @@ static UIWindow *mob_capture_window(void) {
 // the returned image exactly that region. Main-thread only.
 static UIImage *mob_capture_image(UIWindow *window, CGRect crop, CGFloat scale) {
     UIGraphicsImageRendererFormat *rf = [UIGraphicsImageRendererFormat preferredFormat];
-    rf.scale = [UIScreen mainScreen].scale * scale;
+    rf.scale = window.traitCollection.displayScale * scale;
     rf.opaque = YES;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:crop.size
                                                                                format:rf];
@@ -10832,6 +10886,7 @@ static ErlNifFunc nif_funcs[] = {
     {"safe_area", 0, nif_safe_area, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"safe_area", 1, nif_safe_area, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"screen_info", 0, nif_screen_info, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"screen_info", 1, nif_screen_info, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"size_class", 0, nif_size_class, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"size_class", 1, nif_size_class, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"scenes", 0, nif_scenes, 0},
