@@ -8,6 +8,23 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
+## [0.9.43] - 2026-12-17
+
+### Fixed
+- **Navigation: a legacy activation no longer leaves a pending gate behind.**
+  `Mob.Sender`'s legacy `activate` message (two arguments, or with a scene)
+  and `Mob.Sender.set_active/1` changed the active screen but left any
+  pending `activation_gate` in place, so a gate stranded mid-navigation (for
+  example by a hot-code downgrade) dropped that screen's later untokened
+  renders until the next `activate_frame`. Both now clear it. (#112, #309,
+  thanks @victorhobdev)
+
+### Changed
+- **`switch_tab/3` accepts `transition: :none`.** `Mob.Socket.switch_tab/3`
+  and `Mob.Test.switch_tab/3` take an explicit `:none`, the unanimated swap
+  that `switch_tab/2` already used; their errors list all four values.
+  `reset_to/4` still rejects `:none`. (#309)
+
 ## [0.9.42] - 2026-12-12
 
 ### Changed
