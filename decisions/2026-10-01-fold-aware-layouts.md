@@ -487,9 +487,12 @@ Why only direct children, and nothing more ambitious:
   that the stack keeps one width, and spreading its children over both
   halves is `<Arrangement>`'s job (MOB-203).*
 - *3, a child larger than the region: nothing is ever scaled, clipped or
-  made smaller than the region offers. Across the main axis, a child
-  longer than the region after the band doesn't move, and nor does
-  anything else; it straddles the band. Along it, a child that keeps a
+  made smaller than the region offers. Across the main axis, when the
+  straddling child and everything after it, laid out as a stack, don't fit
+  in the region after the band, nothing moves and the child straddles the
+  band: moving them would push the last children off the screen.
+  (Corrected 2026-12-17, MOB-202 review: the first version checked only
+  the straddling child, and pushed a footer below the screen.) Along it, a child that keeps a
   fixed size wider (or taller) than the region keeps it and straddles the
   band; its siblings still move into the region. In a `Box`, a child that
   doesn't fit beside the band stays where it was.*
@@ -509,9 +512,15 @@ Why only direct children, and nothing more ambitious:
   tent pose is the laptop orientation rotated (`landscape-right` against
   `landscape-left`), and it behaves the same. The PR (MOB-202) has the
   readback.*
-- *Right-to-left layout is not specially handled: the band is placed in
-  the root's left-to-right coordinates. Duo's fold is centred, so mirroring
-  would put it in the same place; that is an inference, not checked.)*
+- *Right-to-left layout: "before" and "after" follow the layout
+  direction, so under a vertical fold a right-to-left Row's children that
+  move go to the left of the fold. (Corrected 2026-12-17, MOB-202 review:
+  this note said right-to-left needed no handling because Duo's fold is
+  centred. That was wrong: a root stack that hugs its content sits at the
+  right edge right to left, so a band taken in left-to-right coordinates
+  pointed at the wrong children and could move content off the screen. The
+  band is now mirrored within the container; `fold_layout_test.swift` has a
+  right-to-left Row. Not checked on the simulator.)*
 
 **Triggers for revisiting this:**
 

@@ -154,15 +154,28 @@ enum FoldLayoutTest {
     expect("column spacer", frames["spacer"]?.minY, 100, "spacer y")
     expect("column spacer", frames["footer"]?.minY, 500, "footer y")
 
-    // The same Column with a block where the Spacer was: the block straddles,
-    // moves past the band, and the footer follows it.
+    // The same Column with a block where the Spacer was: the body straddles,
+    // but it and the footer (350) don't fit in the 280 after the band, so
+    // moving them would push the footer off the screen. Nothing moves.
     layOut(Column {
         block(100).probe("header")
         block(250).probe("body")
         block(100).probe("footer")
     }.inSlot(horizontalFold))
-    expect("column body", frames["body"]?.minY, 320, "body y")
-    expect("column body", frames["footer"]?.minY, 570, "footer y")
+    expect("column body", frames["body"]?.minY, 100, "body y")
+    expect("column body", frames["footer"]?.minY, 350, "footer y")
+
+    // With a Spacer above the body, the body (250..500) straddles and the
+    // group after it (body and button, 350) still doesn't fit: nothing moves,
+    // the button stays on screen.
+    layOut(Column {
+        block(100).probe("title")
+        Spacer().exempt()
+        block(250).probe("body")
+        block(100).probe("button")
+    }.inSlot(horizontalFold))
+    expect("column group too long", frames["body"]?.minY, 250, "body y")
+    expect("column group too long", frames["button"]?.minY, 500, "button y")
 
     // A child longer than the region after the band (600 - 320 = 280) can't
     // clear it: nothing moves.
@@ -225,13 +238,28 @@ enum FoldLayoutTest {
     // ── A band across a Row ──────────────────────────────────────────────────
 
     layOut(Row {
-        Color.gray.frame(width: 120, height: 50).probe("a")
-        Color.gray.frame(width: 120, height: 50).probe("b")
-        Color.gray.frame(width: 120, height: 50).probe("c")
+        Color.gray.frame(width: 80, height: 50).probe("a")
+        Color.gray.frame(width: 80, height: 50).probe("b")
+        Color.gray.frame(width: 80, height: 50).probe("c")
     }.inSlot(verticalFold))
     expect("row across", frames["a"]?.minX, 0, "a x")
-    expect("row across", frames["b"]?.minX, 220, "b x (120..240 straddled; moved past the band)")
-    expect("row across", frames["c"]?.minX, 340, "c x (follows b)")
+    expect("row across", frames["b"]?.minX, 80, "b x")
+    expect("row across", frames["c"]?.minX, 220, "c x (160..240 straddled; moved past the band)")
+
+    // Right to left the slot puts the Row at its leading (right) edge, where
+    // it hugs its content and flows leftwards:
+    // a 320..400, b 240..320, c 160..240. A fold at 220..260 is straddled by
+    // b, which moves (with c) past it towards the left edge.
+    layOut(Row {
+        Color.gray.frame(width: 80, height: 50).probe("a")
+        Color.gray.frame(width: 80, height: 50).probe("b")
+        Color.gray.frame(width: 80, height: 50).probe("c")
+    }.frame(maxWidth: .infinity, alignment: .leading)
+        .inSlot(CGRect(x: 220, y: 0, width: 40, height: 600))
+        .environment(\.layoutDirection, .rightToLeft))
+    expect("row across rtl", frames["a"]?.minX, 320, "a x")
+    expect("row across rtl", frames["b"]?.minX, 140, "b x (moved to end at the band)")
+    expect("row across rtl", frames["c"]?.minX, 60, "c x (follows b)")
 
     // ── A Box ────────────────────────────────────────────────────────────────
 

@@ -8,6 +8,7 @@ code_versions_test
 code_versions_release_test
 erts_dir_test
 weighted_stack_test
+fold_layout_test
 log_cap_test
 webview_lifecycle_test
 touch_throttle_test

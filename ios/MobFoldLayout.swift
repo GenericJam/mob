@@ -78,35 +78,58 @@ struct MobFoldBand: Equatable {
     let upper: CGFloat
     let end: CGFloat
 
-    /// The band of `fold` for a container whose top-leading corner is at
-    /// `origin` in the slot. A fold runs across the whole window, so its
-    /// short side is the one it divides.
-    init?(_ fold: MobScreenFold, origin: CGPoint) {
+    /// The band of `fold` for a container at `frame` in the slot. A fold runs
+    /// across the whole window, so its short side is the one it divides.
+    ///
+    /// Right to left, a vertical band is kept in flow coordinates: x runs
+    /// from the container's right edge leftwards, and "after the band" is
+    /// towards the slot's left edge. The slot's coordinates (and so `frame`
+    /// and the division) stay left to right, so the band is mirrored within
+    /// the container. SwiftUI mirrors a Layout's own `place` calls within its
+    /// bounds the same way, but not the rect it hands another layout, which
+    /// lays out right to left inside that rect: `flowRect(_:in:)` converts.
+    init?(_ fold: MobScreenFold, frame: CGRect, rightToLeft: Bool) {
         let division = fold.division
         guard division.width > 0, division.height > 0 else { return nil }
-        if division.width <= division.height {
+        if division.width > division.height {
             self.init(
-                axis: .horizontal, lower: division.minX - origin.x, upper: division.maxX - origin.x,
-                end: fold.slot.width - origin.x)
+                axis: .vertical, lower: division.minY - frame.minY, upper: division.maxY - frame.minY,
+                end: fold.slot.height - frame.minY)
+        } else if rightToLeft {
+            self.init(
+                axis: .horizontal, lower: frame.maxX - division.maxX, upper: frame.maxX - division.minX,
+                end: frame.maxX, rightToLeft: true)
         } else {
             self.init(
-                axis: .vertical, lower: division.minY - origin.y, upper: division.maxY - origin.y,
-                end: fold.slot.height - origin.y)
+                axis: .horizontal, lower: division.minX - frame.minX, upper: division.maxX - frame.minX,
+                end: fold.slot.width - frame.minX)
         }
     }
 
-    init(axis: Axis, lower: CGFloat, upper: CGFloat, end: CGFloat) {
+    /// True when a horizontal band is in right-to-left flow coordinates.
+    let rightToLeft: Bool
+
+    init(axis: Axis, lower: CGFloat, upper: CGFloat, end: CGFloat, rightToLeft: Bool = false) {
         self.axis = axis
         self.lower = lower
         self.upper = upper
         self.end = end
+        self.rightToLeft = rightToLeft
+    }
+
+    /// `rect`, in flow coordinates within `bounds`, as the left-to-right rect
+    /// to hand another layout.
+    func flowRect(_ rect: CGRect, in bounds: CGRect) -> CGRect {
+        guard rightToLeft else { return rect }
+        return CGRect(x: bounds.minX + bounds.maxX - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)
     }
 
     /// The band in the coordinates a Layout places in: its `bounds` are in
     /// its parent's space, with the container's own origin at `bounds.origin`.
     func placed(in bounds: CGRect) -> MobFoldBand {
         let shift = axis == .horizontal ? bounds.minX : bounds.minY
-        return MobFoldBand(axis: axis, lower: lower + shift, upper: upper + shift, end: end + shift)
+        return MobFoldBand(
+            axis: axis, lower: lower + shift, upper: upper + shift, end: end + shift, rightToLeft: rightToLeft)
     }
 
     /// Whether `start..<end` along `axis` overlaps the band.
@@ -134,7 +157,8 @@ struct MobFoldHost<Content: View>: View {
     let layout: (MobFoldBand?) -> AnyLayout
     let content: Content
     @Environment(\.mobScreenFold) private var fold
-    @State private var origin: CGPoint?
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var frame: CGRect?
 
     init(layout: @escaping (MobFoldBand?) -> AnyLayout, @ViewBuilder content: () -> Content) {
         self.layout = layout
@@ -144,14 +168,14 @@ struct MobFoldHost<Content: View>: View {
     var body: some View {
         let layout = self.layout(band)
         layout { content }
-            .onGeometryChange(for: CGPoint.self) {
-                $0.frame(in: .named(mobScreenSlotSpace)).origin
-            } action: { origin = $0 }
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named(mobScreenSlotSpace))
+            } action: { frame = $0 }
     }
 
     private var band: MobFoldBand? {
-        guard let fold, let origin else { return nil }
-        return MobFoldBand(fold, origin: origin)
+        guard let fold, let frame else { return nil }
+        return MobFoldBand(fold, frame: frame, rightToLeft: layoutDirection == .rightToLeft)
     }
 }
 
@@ -167,6 +191,10 @@ private struct MobFoldStack {
     let spacing: CGFloat
     let inner: AnyLayout
     let band: MobFoldBand?
+    /// The sizes `inner` hands out along the main axis when it is the
+    /// weighted layout (MOB-569), whose arithmetic is not a VStack's; nil for
+    /// a VStack / HStack.
+    let weightedSizes: ((ProposedViewSize, LayoutSubviews) -> [CGFloat])?
     /// The child's cross-axis alignment guide, as in MobWeightedStack.
     let crossGuide: (ViewDimensions) -> CGFloat
 
@@ -204,25 +232,37 @@ private struct MobFoldStack {
             }
             position += size + spacing
         }
-        guard let split, sizes[split] <= end - band.upper else { return false }
+        guard let split else { return false }
+
+        // An explicit Range: slicing LayoutSubviews with a partial or closed
+        // range traps in SwiftUI (macOS 27), a half-open one works.
+        let after = subviews[split..<subviews.endIndex]
+        let afterRoom = end - band.upper
+        let afterOffer = propose(main: afterRoom, cross: crossOf(proposal))
+        let afterSize = mobLayoutSize(inner, afterOffer, after)
+        // Everything from the straddling child on has to fit after the band,
+        // or moving it would push content off the screen: then nothing moves
+        // and the child straddles the band (decision 4, case 3).
+        guard mainLength(afterSize) <= afterRoom + 0.5 else { return false }
 
         let cross = crossLength(bounds.size)
         if split > 0 {
-            // An explicit Range: slicing LayoutSubviews with a partial or
-            // closed range traps in SwiftUI (macOS 27), a half-open one works.
             let before = subviews[subviews.startIndex..<split]
-            let room = max(0, band.lower - start)
-            let size = mobLayoutSize(inner, propose(main: room, cross: crossOf(proposal)), before)
+            let offer = propose(main: max(0, band.lower - start), cross: crossOf(proposal))
+            let size = mobLayoutSize(inner, offer, before)
             mobLayoutPlace(
-                inner, rect(main: start, mainLength: mainLength(size), crossIn: bounds, crossLength: cross),
-                propose(main: room, cross: crossOf(proposal)), before)
+                inner,
+                band.flowRect(
+                    rect(main: start, mainLength: mainLength(size), crossIn: bounds, crossLength: cross),
+                    in: bounds),
+                offer, before)
         }
-        let after = subviews[split..<subviews.endIndex]
-        let room = end - band.upper
-        let size = mobLayoutSize(inner, propose(main: room, cross: crossOf(proposal)), after)
         mobLayoutPlace(
-            inner, rect(main: band.upper, mainLength: mainLength(size), crossIn: bounds, crossLength: cross),
-            propose(main: room, cross: crossOf(proposal)), after)
+            inner,
+            band.flowRect(
+                rect(main: band.upper, mainLength: mainLength(afterSize), crossIn: bounds, crossLength: cross),
+                in: bounds),
+            afterOffer, after)
         return true
     }
 
@@ -254,7 +294,8 @@ private struct MobFoldStack {
         let region = axis == .vertical
             ? CGRect(x: beside.lower, y: bounds.minY, width: room, height: bounds.height)
             : CGRect(x: bounds.minX, y: beside.lower, width: bounds.width, height: room)
-        mobLayoutPlace(inner, region, propose(main: mainOf(proposal), cross: room), subviews)
+        mobLayoutPlace(
+            inner, band.flowRect(region, in: bounds), propose(main: mainOf(proposal), cross: room), subviews)
         return true
     }
 
@@ -264,6 +305,7 @@ private struct MobFoldStack {
     /// which is SwiftUI's documented stack behaviour. Used only to find the
     /// child that would straddle the band; placement is always `inner`'s.
     private func naturalMainSizes(_ proposal: ProposedViewSize, _ subviews: LayoutSubviews) -> [CGFloat] {
+        if let weightedSizes { return weightedSizes(proposal, subviews) }
         let cross = crossOf(proposal)
         guard let available = finite(mainOf(proposal)) else {
             return subviews.map { mainLength($0.sizeThatFits(propose(main: mainOf(proposal), cross: cross))) }
@@ -329,6 +371,8 @@ struct MobFoldColumnLayout: Layout {
     let alignment: HorizontalAlignment
     let spacing: CGFloat
     let band: MobFoldBand?
+    /// `inner`'s main-axis sizes when it is the weighted layout.
+    var weightedSizes: ((ProposedViewSize, LayoutSubviews) -> [CGFloat])?
 
     static var layoutProperties: LayoutProperties {
         var properties = LayoutProperties()
@@ -337,7 +381,9 @@ struct MobFoldColumnLayout: Layout {
     }
 
     private var stack: MobFoldStack {
-        MobFoldStack(axis: .vertical, spacing: spacing, inner: inner, band: band) { [alignment] in $0[alignment] }
+        MobFoldStack(
+            axis: .vertical, spacing: spacing, inner: inner, band: band, weightedSizes: weightedSizes
+        ) { [alignment] in $0[alignment] }
     }
 
     // The inner stack's cache, so the undisplaced path is exactly `inner`.
@@ -372,6 +418,8 @@ struct MobFoldRowLayout: Layout {
     let alignment: VerticalAlignment
     let spacing: CGFloat
     let band: MobFoldBand?
+    /// `inner`'s main-axis sizes when it is the weighted layout.
+    var weightedSizes: ((ProposedViewSize, LayoutSubviews) -> [CGFloat])?
 
     static var layoutProperties: LayoutProperties {
         var properties = LayoutProperties()
@@ -380,7 +428,9 @@ struct MobFoldRowLayout: Layout {
     }
 
     private var stack: MobFoldStack {
-        MobFoldStack(axis: .horizontal, spacing: spacing, inner: inner, band: band) { [alignment] in $0[alignment] }
+        MobFoldStack(
+            axis: .horizontal, spacing: spacing, inner: inner, band: band, weightedSizes: weightedSizes
+        ) { [alignment] in $0[alignment] }
     }
 
     // See MobFoldColumnLayout.
@@ -417,26 +467,30 @@ struct MobFoldRow<Content: View>: View {
     let spacing: CGFloat
     let foldRoot: Bool
     let respectsFold: Bool
+    /// `layout`'s main-axis sizes when it is the weighted row layout.
+    let weightedSizes: ((ProposedViewSize, LayoutSubviews) -> [CGFloat])?
     let content: Content
 
     init(
         layout: AnyLayout, alignment: VerticalAlignment, spacing: CGFloat, foldRoot: Bool,
-        respectsFold: Bool, @ViewBuilder content: () -> Content
+        respectsFold: Bool, weightedSizes: ((ProposedViewSize, LayoutSubviews) -> [CGFloat])?,
+        @ViewBuilder content: () -> Content
     ) {
         self.layout = layout
         self.alignment = alignment
         self.spacing = spacing
         self.foldRoot = foldRoot
         self.respectsFold = respectsFold
+        self.weightedSizes = weightedSizes
         self.content = content()
     }
 
     var body: some View {
         if foldRoot {
-            MobFoldHost(layout: { [layout, alignment, spacing, respectsFold] band in
+            MobFoldHost(layout: { [layout, alignment, spacing, respectsFold, weightedSizes] band in
                 AnyLayout(MobFoldRowLayout(
                     inner: layout, alignment: alignment, spacing: spacing,
-                    band: respectsFold ? band : nil))
+                    band: respectsFold ? band : nil, weightedSizes: weightedSizes))
             }) { content }
         } else {
             layout { content }

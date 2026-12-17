@@ -3947,7 +3947,11 @@ static ERL_NIF_TERM nif_reserved_regions(ErlNifEnv *env, int argc, const ERL_NIF
     __block NSArray *regions = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_main_queue(), ^{
-      regions = mob_scene_model_for_id(sceneId).reservedRegionsReport;
+      // The same window size_class and safe_area read: a scene that is kept
+      // but detached, or no scene at all, has no window and so no answer,
+      // whatever its model still caches.
+      if (mob_window_scene_for(sceneId).windows.firstObject)
+          regions = mob_scene_model_for_id(sceneId).reservedRegionsReport;
       dispatch_semaphore_signal(done);
     });
     dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC));

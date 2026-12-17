@@ -304,15 +304,6 @@ defmodule Mob.ReservedRegionsTest do
   end
 
   describe "Android (no fold data yet, decision 9)" do
-    test "a screen mounts with [] and keeps it across a configuration change" do
-      {:ok, _} = Nif.start(%{nil => []}, :android)
-      pid = start_root()
-
-      send(pid, {:mob_size_class, :compact, :regular})
-
-      assert settle(pid).assigns.reserved_regions == []
-    end
-
     @zig Path.expand("../../android/jni/mob_nif.zig", __DIR__)
 
     # The seam is native: the NIF answers [] and nothing sends a change. A

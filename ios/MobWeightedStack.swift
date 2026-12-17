@@ -38,6 +38,15 @@ func mobHasStackWeights(_ children: [MobNode], axis: MobLayoutWeightAxis) -> Boo
     }
 }
 
+/// The main-axis sizes a weighted Row / Column hands its children, for the
+/// screen root's fold layout to find the child that would straddle the fold
+/// (MOB-202) by the same arithmetic the stack places with.
+func mobWeightedMainSizes(axis: Axis, spacing: CGFloat) -> (ProposedViewSize, LayoutSubviews) -> [CGFloat] {
+    { proposal, subviews in
+        MobWeightedStack(axis: axis, spacing: spacing) { _ in 0 }.mainSizes(proposal, subviews)
+    }
+}
+
 /// The arithmetic shared by the row and column layouts. Given a finite
 /// main-axis size it does what Compose's Row and Column do: unweighted children
 /// first, then what is left after them and the gaps is divided between the
@@ -61,6 +70,11 @@ private struct MobWeightedStack {
         var guides: [CGFloat]
         var crossLead: CGFloat
         var crossExtent: CGFloat
+    }
+
+    /// Each child's size along the main axis, as `place` hands them out.
+    func mainSizes(_ proposal: ProposedViewSize, _ subviews: LayoutSubviews) -> [CGFloat] {
+        arrange(proposal, subviews).main
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, _ subviews: LayoutSubviews) -> CGSize {
@@ -266,10 +280,11 @@ struct MobEitherStack<Content: View>: View {
                 ? AnyLayout(MobWeightedColumnLayout(alignment: alignment, spacing: spacing))
                 : AnyLayout(VStackLayout(alignment: alignment, spacing: spacing))
             if foldRoot {
+                let sizes = weighted ? mobWeightedMainSizes(axis: .vertical, spacing: spacing) : nil
                 MobFoldHost(layout: { [alignment, spacing, respectsFold] band in
                     AnyLayout(MobFoldColumnLayout(
                         inner: layout, alignment: alignment, spacing: spacing,
-                        band: respectsFold ? band : nil))
+                        band: respectsFold ? band : nil, weightedSizes: sizes))
                 }) { content }
             } else {
                 layout { content }

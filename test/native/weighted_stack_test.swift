@@ -32,9 +32,16 @@ final class MobNode {
 
 // ── Harness ─────────────────────────────────────────────────────────────────
 @MainActor var frames: [String: CGRect] = [:]
+@MainActor var foldFrames: [String: CGRect] = [:]
 @MainActor var failures = 0
 
 extension View {
+    // Follows every frame, for the screen-root fold case, which settles on
+    // its second layout.
+    func tracked(_ name: String) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { foldFrames[name] = $0 }
+    }
+
     func probe(_ name: String) -> some View {
         background(GeometryReader { geometry in
             Color.clear.onAppear { frames[name] = geometry.frame(in: .global) }
@@ -181,6 +188,33 @@ enum WeightedStackTest {
     expectTrue("weights", !mobHasStackWeights([MobNode(.spacer), MobNode()], axis: .horizontal), "spacer alone")
     expectTrue("weights", mobHasStackWeights([MobNode(.spacer), MobNode(weight: 2)], axis: .horizontal), "explicit weight")
     expectTrue("weights", !mobHasStackWeights([MobNode(weight: 1, height: 30)], axis: .vertical), "pinned height")
+
+    // MOB-202: a weighted screen root under a horizontal fold at 200..240.
+    // The weights put A at 50..175 and B at 175..550, so B is the child that
+    // straddles the fold, not A (a VStack's even split would put A across
+    // it). B and the footer move past the fold; A stays.
+    foldFrames = [:]
+    let fold = MobScreenFold(division: CGRect(x: 0, y: 200, width: 300, height: 40), slot: CGSize(width: 300, height: 600))
+    let root = MobEitherStack(lazy: false, alignment: .leading, spacing: 0, weighted: true, foldRoot: true) {
+        Color.gray.frame(height: 50).tracked("header")
+        Color.red.tracked("a").columnWeight(1)
+        Color.blue.tracked("b").columnWeight(3)
+        Color.gray.frame(height: 50).tracked("footer")
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .coordinateSpace(.named(mobScreenSlotSpace))
+    .environment(\.mobScreenFold, fold)
+    let host = NSHostingView(rootView: root.frame(width: 300, height: 600, alignment: .topLeading))
+    host.frame = CGRect(x: 0, y: 0, width: 300, height: 600)
+    let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = host
+    for _ in 0..<2 {
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    }
+    expect("weighted root fold", foldFrames["a"]?.minY, 50, "A y (clear of the fold)")
+    expect("weighted root fold", foldFrames["b"]?.minY, 240, "B y (moved past the fold)")
+    expect("weighted root fold", foldFrames["footer"]?.minY, 550, "footer y")
 
     if failures > 0 {
         print("weighted_stack_test: \(failures) failure(s)")

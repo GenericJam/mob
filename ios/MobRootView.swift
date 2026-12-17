@@ -386,7 +386,9 @@ struct MobNodeView: View {
                     : AnyLayout(HStackLayout(alignment: alignment, spacing: CGFloat(node.gap)))
                 MobFoldRow(
                     layout: rowLayout, alignment: alignment, spacing: CGFloat(node.gap),
-                    foldRoot: screenRoot, respectsFold: node.respectFold
+                    foldRoot: screenRoot, respectsFold: node.respectFold,
+                    weightedSizes: mobHasStackWeights(node.childNodes, axis: .horizontal)
+                        ? mobWeightedMainSizes(axis: .horizontal, spacing: CGFloat(node.gap)) : nil
                 ) {
                     ForEach(mobIdentifiedChildren(node.childNodes)) { item in
                         MobNodeView(
@@ -3034,9 +3036,7 @@ public struct MobRootView: View {
     /// outside any animation mid-slide.
     @State private var navToken: Int = 0
     @State private var availableSheetHeight: CGFloat = 1
-    /// Where the screen slots sit in the window and how big they are: the
-    /// active fold arrives in window points and the screen root needs it in
-    /// its slot's (MOB-202).
+    /// The slots' frame in the window, to move the fold into slot space (MOB-202).
     @State private var slotFrame: CGRect = .zero
 
     /// Share of the root's height a content-detent sheet may occupy at most.
