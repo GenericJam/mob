@@ -137,7 +137,14 @@ defmodule Mob.ReservedRegionsNativeSourceTest do
              "reservedRegions.first { $0.kind == .division && $0.active }?.frame"
 
     assert root =~ ".environment(\\.mobScreenFold, model.activeDivision.map { division in"
-    assert root =~ ".coordinateSpace(.named(mobScreenSlotSpace))"
+    # The space sits on the slot's filling frame, not on the root itself: a
+    # root that hugs the trailing edge in RTL must be measured where it sits.
+    assert root =~
+             Regex.compile!(
+               "\\.frame\\(maxWidth: \\.infinity, maxHeight: \\.infinity, alignment: \\.topLeading\\)\\s*" <>
+                 "\\.coordinateSpace\\(\\.named\\(mobScreenSlotSpace\\)\\)"
+             )
+
     assert root =~ "MobBox(node: node, clipRadius: clipRadius, foldRoot: screenRoot)"
 
     assert Map.fetch!(sources, "MobFoldRoot.swift") =~
