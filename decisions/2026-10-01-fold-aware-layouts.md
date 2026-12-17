@@ -77,10 +77,11 @@ sources. Each correction is noted where it matters.
    screen-and-orientation APIs: `-[UIScreen displayLinkWithTarget:selector:]`
    ("Use the equivalent display link API on UIWindowScene") and
    `supportedInterfaceOrientationsForWindow:` on `UIApplication` and its
-   delegate ("Use UIWindowSceneDelegate.supportedInterfaceOrientations(for:)").
-   Which of these the talk means is still not stated. Duo simulator —
-   `UIScreen.mainScreen` is always the outer panel, 466×678, even while the
-   app runs on the inner display (MOB-628). See the addendum.)*
+   delegate ("Use UIWindowSceneDelegate.supportedInterfaceOrientations(for:)
+   instead"). Which of these the talk means is still not stated. Duo
+   simulator — `UIScreen.mainScreen` is always the outer panel, 466×678, even
+   while the app runs on the inner display (MOB-628). Hardware unverified
+   (MOB-209). See the addendum.)*
 2. **Size classes on Duo.** 111461: on the outer display, compact horizontal
    with regular vertical in portrait, and compact in both in landscape, like
    other iPhones. The inner display is regular in both. Duo is "still an
@@ -732,7 +733,7 @@ are the two device orientations set through XCUIDevice. Safe area is
 |---|---|---|---|---|---|
 | Closed, A | 466×678 | compact/regular | 0, 84, 34, 0 | none | camera 37×37 at (400, 29); bar 84×174 at the right edge; both active |
 | Closed, B | 678×466 | compact/compact | 0, 0, 34, 84 | none | camera; bar 84×82 at the left edge; both active |
-| Open, A | 951×669 | regular/regular | 0, 84, 34, 0 | 40×669 at x 455.5, inactive, margins 20 | inner camera 58×37, inactive (no capture session); bar 84×124 top right, active |
+| Open, A | 951×669 | regular/regular | 0, 84, 34, 0 | 40×669 at x 455.5, inactive, margins 20 | inner camera 58×37, inactive (no capture session, inferred); bar 84×124 top right, active |
 | Open, B | 669×951 | regular/regular | 82, 0, 34, 0 | 669×40 at y 455.5, inactive, margins 20 | inner camera, inactive; bar 144×82 top right, active |
 | Half-open (≈129°), A and B | as open | regular/regular | as open | the same band, **active** | as open |
 
@@ -778,8 +779,9 @@ are the two device orientations set through XCUIDevice. Safe area is
   report 466×678 on the inner display, because they read
   `UIScreen.mainScreen` (observed). `tap_xy` normalises by the same screen on
   device; that part comes from reading the code, not from a run.
-- **MOB-629.** `:safe_area` goes stale after a rotation on the inner display,
-  because insets are re-read only after a size-class report (observed).
+- **MOB-629.** `:safe_area` goes stale after a rotation on the inner display
+  (observed). The cause, read from the code rather than a run: insets are
+  re-read only after a size-class report.
   - Every rotation in this session went through a backgrounding test runner,
     so a foreground rotation is inferred from the code (`MobRootView` reports
     only on a pair change), not observed.
