@@ -29,8 +29,11 @@ extension View {
 
     /// A screen slot (the whole 400×600 window) holding this view as its
     /// root, with `division` (in slot coordinates) the window's active fold.
+    /// Built as MobRootView builds a slot: the root in a top-leading frame
+    /// that fills it, the coordinate space on that frame.
     func inSlot(_ division: CGRect?) -> some View {
-        coordinateSpace(.named(mobScreenSlotSpace))
+        frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .coordinateSpace(.named(mobScreenSlotSpace))
             .environment(\.mobScreenFold, division.map { MobScreenFold(division: $0, slot: CGSize(width: 400, height: 600)) })
     }
 }
@@ -246,16 +249,15 @@ enum FoldLayoutTest {
     expect("row across", frames["b"]?.minX, 80, "b x")
     expect("row across", frames["c"]?.minX, 220, "c x (160..240 straddled; moved past the band)")
 
-    // Right to left the slot puts the Row at its leading (right) edge, where
-    // it hugs its content and flows leftwards:
-    // a 320..400, b 240..320, c 160..240. A fold at 220..260 is straddled by
-    // b, which moves (with c) past it towards the left edge.
+    // Right to left the slot puts the hugging Row at its leading (right)
+    // edge, flowing leftwards: a 320..400, b 240..320, c 160..240. A fold at
+    // 220..260 is straddled by b, which moves (with c) past it towards the
+    // left edge.
     layOut(Row {
         Color.gray.frame(width: 80, height: 50).probe("a")
         Color.gray.frame(width: 80, height: 50).probe("b")
         Color.gray.frame(width: 80, height: 50).probe("c")
-    }.frame(maxWidth: .infinity, alignment: .leading)
-        .inSlot(CGRect(x: 220, y: 0, width: 40, height: 600))
+    }.inSlot(CGRect(x: 220, y: 0, width: 40, height: 600))
         .environment(\.layoutDirection, .rightToLeft))
     expect("row across rtl", frames["a"]?.minX, 320, "a x")
     expect("row across rtl", frames["b"]?.minX, 140, "b x (moved to end at the band)")

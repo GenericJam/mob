@@ -519,8 +519,12 @@ Why only direct children, and nothing more ambitious:
   centred. That was wrong: a root stack that hugs its content sits at the
   right edge right to left, so a band taken in left-to-right coordinates
   pointed at the wrong children and could move content off the screen. The
-  band is now mirrored within the container; `fold_layout_test.swift` has a
-  right-to-left Row. Not checked on the simulator.)*
+  band is now mirrored within the container, and the container is measured
+  in the slot's coordinate space, which sits on the slot's filling frame so
+  a root hugging the right edge is measured where it is (a second review
+  found it on the root's own frame, which put every hugging root at 0).
+  `fold_layout_test.swift` builds the slot the same way and has a
+  right-to-left hugging Row. Not checked on the simulator.)*
 
 **Triggers for revisiting this:**
 

@@ -91,8 +91,9 @@ defmodule Mob.ReservedRegionsNativeSourceTest do
     refute nif =~ "UIViewReservedRegion"
     # A detached (kept) scene has no window, so no answer, as size_class/1.
     assert nif =~
-             "if (mob_window_scene_for(sceneId).windows.firstObject)\n" <>
-               "          regions = mob_scene_model_for_id(sceneId).reservedRegionsReport;"
+             "UIWindowScene *scene = mob_window_scene_for(sceneId);\n" <>
+               "      if (scene.windows.firstObject)\n" <>
+               "          regions = mob_scene_model_for_scene(scene).reservedRegionsReport;"
 
     assert nif =~ ~s({"reserved_regions", 0, nif_reserved_regions, ERL_NIF_DIRTY_JOB_IO_BOUND},)
     assert nif =~ ~s({"reserved_regions", 1, nif_reserved_regions, ERL_NIF_DIRTY_JOB_IO_BOUND},)

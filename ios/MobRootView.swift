@@ -3169,10 +3169,10 @@ public struct MobRootView: View {
         if let root = slots[index] {
             MobNodeView(node: root, screenRoot: true)
                 .equatable()
-                // The root's own frame, before the slide offset: the space the
-                // fold honouring measures the root container in (MOB-202).
-                .coordinateSpace(.named(mobScreenSlotSpace))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // The slot, before the slide offset: where the fold honouring
+                // measures a root that hugs either edge (MOB-202).
+                .coordinateSpace(.named(mobScreenSlotSpace))
                 .offset(x: slotOffset[index])
                 .opacity(slotOpacity[index])
                 // Explicit, not inherited from opacity. SwiftUI hit-tests over

@@ -3924,14 +3924,15 @@ static ERL_NIF_TERM mob_reserved_regions_term(ErlNifEnv *env, NSArray *regions) 
     return list;
 }
 
-// The view model of scene `sceneId`'s window, or the default window's for
-// nil. Nil for a scene native doesn't know.
-static MobViewModel *mob_scene_model_for_id(NSString *sceneId) {
-    if (!sceneId)
-        return MobViewModel.shared;
+// The view model shown in window scene `scene`: its registry entry's. Main
+// thread. Before the registry knows any scene, the shared model.
+static MobViewModel *mob_scene_model_for_scene(UIWindowScene *scene) {
     @synchronized(mob_scene_lock()) {
-        return mob_scene_entry_locked(sceneId).model;
+        for (MobSceneEntry *entry in g_scene_entries)
+            if (entry.scene == scene)
+                return entry.model;
     }
+    return MobViewModel.shared;
 }
 
 // reserved_regions/0 reads the default scene's window, reserved_regions/1 the
@@ -3950,8 +3951,9 @@ static ERL_NIF_TERM nif_reserved_regions(ErlNifEnv *env, int argc, const ERL_NIF
       // The same window size_class and safe_area read: a scene that is kept
       // but detached, or no scene at all, has no window and so no answer,
       // whatever its model still caches.
-      if (mob_window_scene_for(sceneId).windows.firstObject)
-          regions = mob_scene_model_for_id(sceneId).reservedRegionsReport;
+      UIWindowScene *scene = mob_window_scene_for(sceneId);
+      if (scene.windows.firstObject)
+          regions = mob_scene_model_for_scene(scene).reservedRegionsReport;
       dispatch_semaphore_signal(done);
     });
     dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC));
