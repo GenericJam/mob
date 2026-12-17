@@ -8,7 +8,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
-## [Unreleased]
+## [0.9.44] - 2026-12-17
 
 ### Fixed
 - **iOS: screen geometry comes from the app's own window scene, not
