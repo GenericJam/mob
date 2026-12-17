@@ -159,7 +159,9 @@ struct MobFoldHost<Content: View>: View {
 
 /// Lays a root Row or Column out with `inner` (the stack mob would use
 /// anyway: an HStack / VStack, or the weighted layout) and keeps its children
-/// off `band`. With no band, or nothing that would straddle it, it is `inner`.
+/// off `band`. With no band, or nothing that would straddle it, it is `inner`,
+/// with `inner`'s own cache: every screen root goes through here, on every
+/// device, so the undisplaced path must cost what the stack alone costs.
 private struct MobFoldStack {
     let axis: Axis
     let spacing: CGFloat
@@ -168,27 +170,24 @@ private struct MobFoldStack {
     /// The child's cross-axis alignment guide, as in MobWeightedStack.
     let crossGuide: (ViewDimensions) -> CGFloat
 
-    func sizeThatFits(_ proposal: ProposedViewSize, _ subviews: LayoutSubviews) -> CGSize {
-        mobLayoutSize(inner, proposal, subviews)
-    }
-
-    func place(in bounds: CGRect, _ proposal: ProposedViewSize, _ subviews: LayoutSubviews) {
-        guard let band = band?.placed(in: bounds), !subviews.isEmpty else {
-            mobLayoutPlace(inner, bounds, proposal, subviews)
-            return
+    func place(
+        in bounds: CGRect, _ proposal: ProposedViewSize, _ subviews: LayoutSubviews,
+        _ cache: inout AnyLayout.Cache
+    ) {
+        if let band = band?.placed(in: bounds), !subviews.isEmpty {
+            let displaced = band.axis == axis
+                ? placeAcross(band, bounds, proposal, subviews)
+                : placeAlong(band, bounds, proposal, subviews)
+            if displaced { return }
         }
-        if band.axis == axis {
-            placeAcross(band, bounds, proposal, subviews)
-        } else {
-            placeAlong(band, bounds, proposal, subviews)
-        }
+        inner.placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
     }
 
     // A band across the main axis: split at the first child that would
-    // straddle it.
+    // straddle it. False, having placed nothing, when nothing needs to move.
     private func placeAcross(
         _ band: MobFoldBand, _ bounds: CGRect, _ proposal: ProposedViewSize, _ subviews: LayoutSubviews
-    ) {
+    ) -> Bool {
         let sizes = naturalMainSizes(proposal, subviews)
         let start = main(bounds.origin)
         // A root stack hugs its content along its main axis, from the slot's
@@ -205,10 +204,7 @@ private struct MobFoldStack {
             }
             position += size + spacing
         }
-        guard let split, sizes[split] <= end - band.upper else {
-            mobLayoutPlace(inner, bounds, proposal, subviews)
-            return
-        }
+        guard let split, sizes[split] <= end - band.upper else { return false }
 
         let cross = crossLength(bounds.size)
         if split > 0 {
@@ -227,15 +223,17 @@ private struct MobFoldStack {
         mobLayoutPlace(
             inner, rect(main: band.upper, mainLength: mainLength(size), crossIn: bounds, crossLength: cross),
             propose(main: room, cross: crossOf(proposal)), after)
+        return true
     }
 
     // A band along the main axis: the whole stack goes into the larger
     // region beside it, when any child would straddle it. The regions are
     // the stack's own across its cross axis (a root Column fills the width),
-    // so they keep the stack's padding.
+    // so they keep the stack's padding. False, having placed nothing, when
+    // nothing needs to move.
     private func placeAlong(
         _ band: MobFoldBand, _ bounds: CGRect, _ proposal: ProposedViewSize, _ subviews: LayoutSubviews
-    ) {
+    ) -> Bool {
         let start = cross(bounds.origin)
         let end = start + max(crossLength(bounds.size), finite(crossOf(proposal)) ?? 0)
         let sizes = naturalMainSizes(proposal, subviews)
@@ -251,15 +249,13 @@ private struct MobFoldStack {
                     from,
                     from + crossLength(CGSize(width: dimensions[index].width, height: dimensions[index].height)))
         }
-        guard straddles, let beside = band.largerRegion(start, end) else {
-            mobLayoutPlace(inner, bounds, proposal, subviews)
-            return
-        }
+        guard straddles, let beside = band.largerRegion(start, end) else { return false }
         let room = beside.upper - beside.lower
         let region = axis == .vertical
             ? CGRect(x: beside.lower, y: bounds.minY, width: room, height: bounds.height)
             : CGRect(x: bounds.minX, y: beside.lower, width: bounds.width, height: room)
         mobLayoutPlace(inner, region, propose(main: mainOf(proposal), cross: room), subviews)
+        return true
     }
 
     /// Where the stack would put each child along its main axis: the sizes a
@@ -344,17 +340,29 @@ struct MobFoldColumnLayout: Layout {
         MobFoldStack(axis: .vertical, spacing: spacing, inner: inner, band: band) { [alignment] in $0[alignment] }
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        stack.sizeThatFits(proposal, subviews)
+    // The inner stack's cache, so the undisplaced path is exactly `inner`.
+    // Rebuilt rather than updated: `inner` can change type (a weight coming
+    // or going) under the same cache.
+    func makeCache(subviews: Subviews) -> AnyLayout.Cache {
+        inner.makeCache(subviews: subviews)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        stack.place(in: bounds, proposal, subviews)
+    func updateCache(_ cache: inout AnyLayout.Cache, subviews: Subviews) {
+        cache = inner.makeCache(subviews: subviews)
     }
 
-    func spacing(subviews: Subviews, cache: inout ()) -> ViewSpacing {
-        var innerCache = inner.makeCache(subviews: subviews)
-        return inner.spacing(subviews: subviews, cache: &innerCache)
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout AnyLayout.Cache) -> CGSize {
+        inner.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout AnyLayout.Cache
+    ) {
+        stack.place(in: bounds, proposal, subviews, &cache)
+    }
+
+    func spacing(subviews: Subviews, cache: inout AnyLayout.Cache) -> ViewSpacing {
+        inner.spacing(subviews: subviews, cache: &cache)
     }
 }
 
@@ -375,17 +383,27 @@ struct MobFoldRowLayout: Layout {
         MobFoldStack(axis: .horizontal, spacing: spacing, inner: inner, band: band) { [alignment] in $0[alignment] }
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        stack.sizeThatFits(proposal, subviews)
+    // See MobFoldColumnLayout.
+    func makeCache(subviews: Subviews) -> AnyLayout.Cache {
+        inner.makeCache(subviews: subviews)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        stack.place(in: bounds, proposal, subviews)
+    func updateCache(_ cache: inout AnyLayout.Cache, subviews: Subviews) {
+        cache = inner.makeCache(subviews: subviews)
     }
 
-    func spacing(subviews: Subviews, cache: inout ()) -> ViewSpacing {
-        var innerCache = inner.makeCache(subviews: subviews)
-        return inner.spacing(subviews: subviews, cache: &innerCache)
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout AnyLayout.Cache) -> CGSize {
+        inner.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout AnyLayout.Cache
+    ) {
+        stack.place(in: bounds, proposal, subviews, &cache)
+    }
+
+    func spacing(subviews: Subviews, cache: inout AnyLayout.Cache) -> ViewSpacing {
+        inner.spacing(subviews: subviews, cache: &cache)
     }
 }
 
