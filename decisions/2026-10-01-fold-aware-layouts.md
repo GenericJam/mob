@@ -72,6 +72,10 @@ sources. Each correction is noted where it matters.
    as of iOS 26.0 (`UIScreen.h`), so which API the talk means is
    unverified; either way it isn't orientation. MOB-208's ticket text says
    Apple "deprecates orientation-keyed layout"; that overstates it.
+   *(Checked 2026-12-17 against the iOS 27.3 SDK: no further screen API is
+   deprecated; `mainScreen` keeps its iOS 26.0 deprecation. On the Duo
+   simulator `UIScreen.mainScreen` is always the outer panel, 466×678, even
+   while the app runs on the inner display. See the addendum.)*
 2. **Size classes on Duo.** 111461: on the outer display, compact horizontal
    with regular vertical in portrait, and compact in both in landscape, like
    other iPhones. The inner display is regular in both. Duo is "still an
@@ -79,6 +83,10 @@ sources. Each correction is noted where it matters.
    `.phone` is an inference. Likewise no source states a `UIDeviceFamily`
    value for Duo, and plain iPhone family 1 is an inference. Both stay
    unverified until a 27.1 SDK or a built Duo app can be checked.
+   *(Checked 2026-12-17: the 27.3 SDK adds no idiom, and the Duo simulator
+   reports `UIDevice.userInterfaceIdiom == .phone` and model "iPhone" on both
+   displays. An app with `UIDeviceFamily` `[1, 2]` installs and runs. See the
+   addendum.)*
    The HIG says: "A compact width layout for the outer display and a regular
    width layout for the inner display give you the fundamentals for every
    pose."
@@ -145,7 +153,10 @@ sources. Each correction is noted where it matters.
    header's own description: "the app must
    remain fully functional without them." `CameraCaptureAccessory` is
    **absent** from the 27.0 SDK. It is expected to be 27.1 API, but its
-   availability annotation has not been seen.
+   availability annotation has not been seen. *(Checked 2026-12-17: it is
+   `@available(iOS 27.1, *)`, and UIKit gains
+   `cameraCaptureSceneAccessoryWithConfiguration:` at `ios(27.1)`. See the
+   addendum.)*
 8. **Multiple scenes reuse iPad's API.** 111464: "iPhone Duo is the first
    iPhone to support multiple instances of your app's UI. If your app
    supports this on iPad, it will on iPhone Duo as well." Apple's advice is
@@ -163,7 +174,11 @@ sources. Each correction is noted where it matters.
    with the iOS 27.1 SDK reaches the screen edge, and its standard navigation
    bars and toolbars lay out vertically on the side. Apple attributes this
    to SDK linkage and names no plist opt-in for it. Whether 27.1 adds any
-   plist metadata is unverified. "iPhone Duo will continue to honor the
+   plist metadata is unverified. *(Checked 2026-12-17: the 27.3 SDK headers
+   document no plist key for it; the opt-out is
+   `UIViewController.preferredVerticalBarBehavior`, iOS 27.1. A mob app
+   linked against 27.3 runs edge to edge with a vertical status bar. See the
+   addendum.)* "iPhone Duo will continue to honor the
    UIRequiresFullScreen key, but your app will still resize when someone
    opens or closes their iPhone Duo." 111464: "All apps participate in
    multitasking on iPhone Duo" (sentence truncated).
@@ -186,7 +201,9 @@ supported interface orientations, but your app will scale on the inner
 display". The second is probably about the outer display, or about scaling
 instead of rotating. Because of this, decision 1 leaves
 `lock_orientation/1` on the inner display as unverified rather than
-concluding anything.
+concluding anything. *(Checked 2026-12-17 on the Duo simulator: on the inner
+display the lock changes the scene's orientation preferences and nothing
+else; on the outer display it rotates the app. See the addendum.)*
 
 ### What mob has today
 
@@ -226,7 +243,9 @@ size class. On the inner display it is simply wrong: the system ignores
 supported orientations there (source item 1). Orientation remains available
 for what it is actually for, such as camera rotation and sensor fusion.
 `Mob.Device.lock_orientation/1` keeps working on other devices. **What it
-does on Duo's inner display is unverified.** Item 1 says the inner display
+does on Duo's inner display is unverified.** *(Checked 2026-12-17: nothing.
+It returns `:ok` and the window keeps its orientation. See the addendum.)*
+Item 1 says the inner display
 ignores an app's *supported* orientations. But the HIG says a game "can
 choose to lock to either portrait or landscape orientation" on Duo, and
 mob's lock also issues a geometry request (`nif_device_lock_orientation` in
@@ -328,7 +347,9 @@ Scope:
   that no direct child of that root straddles the division.
 - An inactive division (the device fully open) changes nothing. What the
   closed device's outer display reports, an inactive division or none at
-  all, is unverified; either way nothing changes.
+  all, is unverified; either way nothing changes. *(Checked 2026-12-17:
+  none at all. The outer display reports no division, only occlusions. See
+  the addendum.)*
 - A root `Scroll` or `List` is **not** fold-honoured.
 - Occlusions are **not** auto-honoured; they reach screens through
   `:reserved_regions`, the same way safe-area insets do.
@@ -471,10 +492,15 @@ whose screens each render one tree into one window today.
   27.0's only UIKit accessory is `externalNonInteractive`, and the
   teleprompter demo shows no touch input. MOB-244's "taps in the accessory
   reach the same screen pid" may describe a capability that doesn't exist.
+  *(Checked 2026-12-17: the 27.3 UIKit header says of the camera-capture
+  accessory "The content can be interactive." Not exercised on the
+  simulator. See the addendum.)*
 - **Gating.** The generic `sceneAccessory`/`SceneAccessoryContent` API is
   iOS 27.0 (item 7). `CameraCaptureAccessory` is expected to be 27.1. Each
   is gated at its use site with its own `@available` (see 8), and the 27.1
   annotation is confirmed against the 27.1 SDK when it is installed.
+  *(Confirmed 2026-12-17 against the 27.3 SDK: `CameraCaptureAccessory` is
+  `@available(iOS 27.1, *)`.)*
 
 ### 7. Multi-instance is one model, shared with iPad, landed on iPad first
 
@@ -565,6 +591,7 @@ source APIs.
   - The ticket asks whether Apple added a `UIDeviceFamily` value 5 for Duo.
     Nothing published says so: Apple calls a Duo app "still an iPhone app"
     and names no new family. Keep `[1, 2]`, and confirm on the 27.1 SDK.
+    *(Confirmed 2026-12-17: no new family or idiom; see the addendum.)*
   - Apple ties the full-screen and vertical-bar behaviour to building with
     the 27.1 SDK and names no plist opt-in for it (item 9).
   - A portrait lock in the plist won't keep the inner display in portrait:
@@ -603,3 +630,89 @@ source APIs.
   can't run a Duo simulator. That report wasn't checked here.
 - **Docs.** `AGENTS.md` points to this record under "Device shapes".
   `common_fixes.md` has the "content painted into the crease" entry.
+
+## Addendum (2026-12-17): what the iOS 27.3 SDK and the Duo simulator show
+
+Recorded for MOB-201 and MOB-205. Checked against Xcode 27.3 (27C47), the
+iOS 27.3 SDK and the `iPhone Duo` simulator (iOS 27.3, `iPhone19,4`), with a
+mob_new 0.6.30 app (mob 0.9.42, mob_dev 0.7.43) linked at `minos 17.0 sdk
+27.3`. Values were read over dist; reserved regions and the hinge came from
+a throwaway C NIF calling the UIKit API through the ObjC runtime. Nothing here
+is from hardware (MOB-209).
+
+### SDK declarations
+
+| API | Declaration | Availability |
+|---|---|---|
+| Reserved regions, UIKit | `-[UIView reservedRegionsOfKind:]`, `reservedRegionsOfKind:options:`; `UIViewReservedRegion` (`identifier`, `kind`, `frame`, `margins`, `isActive`); `UIViewReservedRegionKind` `occlusionRegionKind` / `divisionRegionKind`; `UIViewReservedRegionQueryOptionsIncludeInactive` | `ios(27.1)`, `NS_REFINED_FOR_SWIFT` |
+| Reserved regions, SwiftUI | `GeometryProxy.reservedRegions(kind:options:layoutDirectionBehavior:)`; `ReservedRegion` (`id`, `kind`, `frame`, `margins: EdgeInsets`, `isActive`), `.Kind.occlusion` / `.division`, `.QueryOptions.includeInactive` | `anyAppleOS 27.1` |
+| Arrangement, UIKit | `UIArrangementViewController` (`updateArrangement:animated:`, `setViewController:forPlacement:`, `stateForPlacement:`), placements `none/primary/secondary`; `UISplitArrangement` (`axes`, view properties with `UISplitArrangementDimension` automatic/intrinsic/fractional/absolute), `UIOverlayArrangement` (`axes`, `edge`) | `ios(27.1)` |
+| Arrangement, SwiftUI | `ArrangementView(primary:secondary:)`, `.arrangementViewStyle(_:)` with `.automatic`, `.split`, `.overlay`, each `.axes(_:)` | `anyAppleOS 27.1` |
+| Hinge, UIKit | `UIHingeInteraction(updateHandler:)` (a `UIInteraction`, `enabled`), `UIHingeInteractionUpdate.hinge` (nil without a hinge), `UIHinge.status` (`unknown`, `closed`, `partiallyOpen`, `fullyOpen`), `UIHinge.angle` (radians) | `ios(27.1)` |
+| Hinge, SwiftUI | `View.onHingeChange(isEnabled:_:)` with `(DeviceHingeContext, DeviceHingeContext)`; `DeviceHingeContext.hinge: DeviceHinge?`; `DeviceHinge.status`, `angle: Angle` | `anyAppleOS 27.1` |
+| Camera-capture accessory | SwiftUI `CameraCaptureAccessory(content:)`, `(isEnabled:content:)`, a `SceneAccessoryContent`; UIKit `UISceneAccessory.cameraCaptureSceneAccessoryWithConfiguration:` (`userInfo:` variant), "The content can be interactive."; session role `UIWindowSceneSessionRoleCameraCaptureAccessory` | `iOS 27.1` (SwiftUI and UIKit factory), role `ios(27.1)` |
+| Vertical bar | `UIViewController.preferredVerticalBarBehavior` (`automatic`/`disabled`), `childViewControllerForPreferredVerticalBarBehavior`, `setNeedsUpdateOfVerticalBarConfiguration`; `UINavigationItem.verticalBarCompressionBehavior`; `UIBarButtonItem.axisBehavior` | `ios(27.1)` |
+| Scene orientation | `UIWindowSceneDelegate supportedInterfaceOrientationsForWindowScene:` | `ios(27.0)` |
+| Test hinge | `XCUIDevice.hinge` → `XCUIHinge.angle` (radians, settable; opening a closed device fails on hardware) | XCUIAutomation, 27.3 |
+
+- **Idiom and family:** `UIUserInterfaceIdiom` has no new case. The simulator
+  reports `.phone` and model "iPhone" on both displays. `UIDeviceFamily`
+  `[1, 2]` installs and runs.
+- **`UIScreen.mainScreen`:** still `API_DEPRECATED(ios(2.0, 26.0))`; nothing
+  else is deprecated. On Duo it is the **outer** panel (466×678) whatever
+  display the app is on. The scene's `screen` is the right one.
+- **Plist:** no Duo key in the SDK headers. The 27.3 runtime's UIKitCore
+  contains the strings `UISupportsVerticalBar`,
+  `UISupportsVerticalBarLayoutMargins` and
+  `UIRequiresFullScreenIgnoredStartingWithVersion`; they are undocumented and
+  mob doesn't use them. `UIRequiresFullScreen` was not exercised.
+- **Compile-time guard (decision 8):** ObjC can use
+  `__IPHONE_OS_VERSION_MAX_ALLOWED >= 270100` (`__IPHONE_27_1` is defined).
+  Swift `#if canImport(UIKit.UIHinge)` is false even on 27.3, so it cannot be
+  the guard; the build has to pass a flag. Still open (MOB-201).
+
+### Simulator, per posture
+
+Window sizes are points; the outer panel is 466×678, the inner 669×951.
+"A"/"B" are the two device orientations. Safe area is `{top, right, bottom,
+left}` as read from the window.
+
+| Posture | Window | Size class | Safe area | Division | Occlusions |
+|---|---|---|---|---|---|
+| Closed, A | 466×678 | compact/regular | 0, 84, 34, 0 | none | camera 37×37 at (400,29), bar 84×174 at the right edge, both active |
+| Closed, B | 678×466 | compact/compact | 0, 0, 34, 84 | none | camera, bar 84×82 at the left edge, active |
+| Open, A | 951×669 | regular/regular | 0, 84, 34, 0 | 40×669 at x 455.5, inactive, margins 20 | inner camera (inactive), bar 84×124 top right (active) |
+| Open, B | 669×951 | regular/regular | 82, 0, 34, 0 | 669×40 at y 455.5, inactive | inner camera (inactive), bar 144×82 top right (active) |
+| Half-open (≈129°), A / B | as open | regular/regular | as open | same band, **active** | as open |
+
+- **Edge to edge, never letterboxed or scaled:** every window is the full
+  panel, with a vertical status bar on the side (item 9's 27.1 behaviour).
+- **The hinge:** `closed` 0, `partiallyOpen` 2.245 rad, `fullyOpen` π.
+- **Events:** `{:mob_size_class, h, v}` reaches every screen on each fold and
+  unfold (so `{:mob_size_class_changed, _}` runs). Rotating the open device
+  sends nothing (regular stays regular), as decision 1 expects.
+- **SwiftUI does not displace mob's stacks:** open and half-open screenshots
+  are pixel-identical apart from the clock; content sits in the active
+  division (decision 4's first revisit trigger: it does not, so mob's layer
+  is needed).
+- **The BEAM survives** fold, unfold, half-open and rotation (same OS pid,
+  uptime continuous); `Mob.Test.tap/2` by tag works in both postures.
+- **`lock_orientation/1`:** on the inner display it logs "Scene updated
+  orientation preferences" and nothing rotates, yet returns `:ok`. On the
+  outer display it rotates the app and the size class follows.
+- **Multi-window:** with `multi_window: true`, `Mob.Scene.request_new/0` on
+  the inner display opens a second full-size scene, both drivable with
+  `scene:`. Closed, `Mob.Scene.supported?/0` still says `true` but the request
+  is denied ("Target does not support multitasking"). Side-by-side Split View
+  was not driven.
+
+### Mob bugs this found (filed separately)
+
+- `Mob.Device.screen_info/0`, the `ui_view_tree` root frame and `tap_xy`'s
+  normalisation use `UIScreen.mainScreen`, so on the inner display they report
+  466×678.
+- `:safe_area` goes stale on the inner display after a rotation: insets are
+  re-read only after a size-class report, and the inner display stays
+  regular/regular (the same holds on iPad).
+- The template's theme bar ignores the side insets and sits under the
+  vertical status bar or the outer camera.
