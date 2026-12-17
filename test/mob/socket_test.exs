@@ -238,15 +238,16 @@ defmodule Mob.SocketTest do
     end
 
     test "rejects an invalid transition" do
-      assert_raise ArgumentError, ~r/Mob.Socket.switch_tab\/3: invalid transition :puhs/, fn ->
-        Socket.new(MyScreen) |> Socket.switch_tab(:settings, transition: :puhs)
-      end
+      assert_raise ArgumentError,
+                   ~r/invalid transition :puhs.*\[:none, :push, :pop, :reset\]/,
+                   fn ->
+                     Socket.new(MyScreen) |> Socket.switch_tab(:settings, transition: :puhs)
+                   end
     end
 
-    test "rejects an explicit :none transition" do
-      assert_raise ArgumentError, ~r/invalid transition :none/, fn ->
-        Socket.new(MyScreen) |> Socket.switch_tab(:settings, transition: :none)
-      end
+    test "an explicit :none uses the unanimated tab action" do
+      socket = Socket.new(MyScreen) |> Socket.switch_tab(:settings, transition: :none)
+      assert socket.__mob__.nav_action == {:switch_tab, :settings}
     end
   end
 end

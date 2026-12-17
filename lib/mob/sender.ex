@@ -293,7 +293,13 @@ defmodule Mob.Sender do
     # frame of the newly active screen; the router requests a fresh paint next.
     pending = discard_pending(state.pending, ref)
 
-    slot = %{slot(state, scene) | active: ref, reserved_transition: reserved_transition}
+    slot = %{
+      slot(state, scene)
+      | active: ref,
+        reserved_transition: reserved_transition,
+        activation_gate: nil
+    }
+
     {:reply, :ok, state |> Map.put(:pending, pending) |> put_slot(scene, slot)}
   end
 
@@ -328,7 +334,7 @@ defmodule Mob.Sender do
 
   @impl GenServer
   def handle_cast({:set_active, ref}, state) do
-    {:noreply, %{state | active: ref, reserved_transition: nil}}
+    {:noreply, %{state | active: ref, reserved_transition: nil, activation_gate: nil}}
   end
 
   def handle_cast({:active_screen, ref, module}, state),

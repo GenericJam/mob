@@ -14,6 +14,7 @@ defmodule Mob.Socket do
 
   @type platform :: :android | :ios
   @type transition :: :push | :pop | :reset
+  @type tab_transition :: transition() | :none
 
   @type t :: %__MODULE__{
           assigns: map(),
@@ -263,6 +264,7 @@ defmodule Mob.Socket do
   end
 
   @valid_transitions [:push, :pop, :reset]
+  @valid_tab_transitions [:none | @valid_transitions]
 
   # Checked here rather than left to the native layer, for two different
   # reasons.
@@ -271,7 +273,7 @@ defmodule Mob.Socket do
   # atom and the platform falls back to no animation, so a typo would silently
   # produce the wrong motion with nothing to point at.
   #
-  # `:none` is worse, and is rejected rather than allowed. It is the one value
+  # Only a tab switch accepts `:none`. A reset rejects it because it is the one value
   # that suppresses the navigation-version bump (`ios/mob_nif.m`'s
   # `mob_bump_frame_generation`, `MobViewModel.navVersion`, and the `.id()` on
   # the root view). A reset stops every screen process and replaces the stack,
@@ -279,13 +281,16 @@ defmodule Mob.Socket do
   # tree into the outgoing screen's view identities — a `TextField` at the same
   # position inherits the old screen's text and focus, and scroll offsets
   # survive a stack that no longer exists.
-  defp validate_transition!(transition, _function) when transition in @valid_transitions,
-    do: transition
+  defp validate_transition!(transition, function) do
+    allowed = if function == "switch_tab/3", do: @valid_tab_transitions, else: @valid_transitions
 
-  defp validate_transition!(other, function) do
-    raise ArgumentError,
-          "Mob.Socket.#{function}: invalid transition #{inspect(other)}. " <>
-            "Expected one of #{inspect(@valid_transitions)}."
+    unless transition in allowed do
+      raise ArgumentError,
+            "Mob.Socket.#{function}: invalid transition #{inspect(transition)}. " <>
+              "Expected one of #{inspect(allowed)}."
+    end
+
+    transition
   end
 
   defp validate_reset_scope!(scope) when scope in [:stack, :all], do: scope
@@ -299,8 +304,8 @@ defmodule Mob.Socket do
   @doc """
   Switch to the named tab in a tab_bar or drawer layout.
 
-  By default, switching tabs has no animation. Pass `transition: :push`,
-  `transition: :pop`, or `transition: :reset` when the tab order implies
+  By default, switching tabs has no animation. Pass `transition: :none`
+  explicitly, or use `:push`, `:pop`, or `:reset` when the tab order implies
   directional movement or a cross-fade. `mount_params: %{...}` supplies the
   params for the target root's first mount. A previously mounted stack ignores
   later mount params and restores its existing screen state.
@@ -311,7 +316,7 @@ defmodule Mob.Socket do
   end
 
   @spec switch_tab(t(), atom(), [
-          {:transition, transition()} | {:mount_params, map()}
+          {:transition, tab_transition()} | {:mount_params, map()}
         ]) :: t()
   def switch_tab(socket, tab, opts) when is_atom(tab) and is_list(opts) do
     transition =
