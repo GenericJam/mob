@@ -264,6 +264,7 @@ defmodule Mob.Socket do
   end
 
   @valid_transitions [:push, :pop, :reset]
+  @valid_tab_transitions [:none | @valid_transitions]
 
   # Checked here rather than left to the native layer, for two different
   # reasons.
@@ -272,7 +273,7 @@ defmodule Mob.Socket do
   # atom and the platform falls back to no animation, so a typo would silently
   # produce the wrong motion with nothing to point at.
   #
-  # `:none` is worse, and is rejected rather than allowed. It is the one value
+  # Only a tab switch accepts `:none`. A reset rejects it because it is the one value
   # that suppresses the navigation-version bump (`ios/mob_nif.m`'s
   # `mob_bump_frame_generation`, `MobViewModel.navVersion`, and the `.id()` on
   # the root view). A reset stops every screen process and replaces the stack,
@@ -280,15 +281,16 @@ defmodule Mob.Socket do
   # tree into the outgoing screen's view identities — a `TextField` at the same
   # position inherits the old screen's text and focus, and scroll offsets
   # survive a stack that no longer exists.
-  defp validate_transition!(transition, _function) when transition in @valid_transitions,
-    do: transition
+  defp validate_transition!(transition, function) do
+    allowed = if function == "switch_tab/3", do: @valid_tab_transitions, else: @valid_transitions
 
-  defp validate_transition!(:none, "switch_tab/3"), do: :none
+    unless transition in allowed do
+      raise ArgumentError,
+            "Mob.Socket.#{function}: invalid transition #{inspect(transition)}. " <>
+              "Expected one of #{inspect(allowed)}."
+    end
 
-  defp validate_transition!(other, function) do
-    raise ArgumentError,
-          "Mob.Socket.#{function}: invalid transition #{inspect(other)}. " <>
-            "Expected one of #{inspect(@valid_transitions)}."
+    transition
   end
 
   defp validate_reset_scope!(scope) when scope in [:stack, :all], do: scope

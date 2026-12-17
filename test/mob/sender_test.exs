@@ -13,6 +13,7 @@ defmodule Mob.SenderTest do
     def reset, do: Agent.update(__MODULE__, fn _ -> [] end)
 
     def clear_taps, do: record({:clear_taps, []})
+    def clear_taps(scene), do: record({:clear_taps, scene})
     def set_transition(t), do: record({:set_transition, t})
     def set_root(json), do: record({:set_root, json})
     def register_tap(_term), do: 0
@@ -377,6 +378,27 @@ defmodule Mob.SenderTest do
       assert {:set_transition, :push} in RecordingNif.calls()
     end
 
+    test "activate replaces a gated frame with the new transition" do
+      {:reply, _, state} = Sender.handle_call({:activate_frame, :home, :push}, self(), %Sender{})
+      {:reply, :ok, state} = Sender.handle_call({:activate, :home, :pop}, self(), state)
+      assert_untokened_commit(state, :pop)
+    end
+
+    test "set_active clears a gated frame without keeping its transition" do
+      {:reply, _, state} = Sender.handle_call({:activate_frame, :home, :push}, self(), %Sender{})
+      {:noreply, state} = Sender.handle_cast({:set_active, :home}, state)
+      assert_untokened_commit(state, :none)
+    end
+
+    test "activate replaces a gated frame in the same scene" do
+      {:reply, _, state} =
+        Sender.handle_call({:activate_frame, :home, :push, "B"}, self(), %Sender{})
+
+      {:reply, :ok, state} = Sender.handle_call({:activate, :home, :pop, "B"}, self(), state)
+      assert_untokened_commit(state, :pop)
+      assert {:clear_taps, "B"} in RecordingNif.calls()
+    end
+
     test "activation upgrades sender state loaded before the gate field existed" do
       old_state = Map.delete(%Sender{active: :home}, :activation_gate)
 
@@ -538,5 +560,15 @@ defmodule Mob.SenderTest do
       start_sender(:home)
       assert Sender.running?()
     end
+  end
+
+  defp assert_untokened_commit(state, transition) do
+    {:noreply, state} =
+      Sender.handle_cast({:render, :home, tree("fresh"), :ios, RecordingNif, :none}, state)
+
+    {:noreply, _state} = Sender.handle_info(:flush, state)
+    assert [json] = committed_texts()
+    assert json =~ "fresh"
+    assert {:set_transition, transition} in RecordingNif.calls()
   end
 end

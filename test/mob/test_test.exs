@@ -21,10 +21,6 @@ defmodule Mob.TestTest do
         M.switch_tab(:unused_node, :settings, transition: :puhs)
       end
 
-      assert_raise ArgumentError, ~r/invalid transition :none/, fn ->
-        M.switch_tab(:unused_node, :settings, transition: :none)
-      end
-
       assert_raise ArgumentError, ~r/invalid transition nil/, fn ->
         M.switch_tab(:unused_node, :settings, transition: nil)
       end
@@ -543,5 +539,30 @@ defmodule Mob.TestTest do
     test "an unreachable node surfaces the dist failure" do
       assert {:error, {:badrpc, _}} = M.press_down_xy(:"nonexistent_mob_node@127.0.0.1", 1, 2)
     end
+  end
+end
+
+defmodule Mob.TestTabNavigationTest do
+  use ExUnit.Case, async: false
+
+  defmodule Router do
+    use GenServer
+
+    def start_link(parent), do: GenServer.start_link(__MODULE__, parent, name: :mob_screen)
+
+    @impl true
+    def init(parent), do: {:ok, parent}
+
+    @impl true
+    def handle_call({:navigate, action}, _from, parent) do
+      send(parent, {:navigated, action})
+      {:reply, :ok, parent}
+    end
+  end
+
+  test "switch_tab with explicit :none sends the unanimated tab action" do
+    start_supervised!({Router, self()})
+    assert :ok = Mob.Test.switch_tab(node(), :settings, transition: :none)
+    assert_received {:navigated, {:switch_tab, :settings}}
   end
 end
