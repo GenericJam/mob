@@ -21,7 +21,9 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   over that screen too, and window snapshots use the window's display scale.
   New: `Mob.Device.screen_info/1` takes a screen's socket and answers for the
   window that screen is in (MOB-245 windows), or `:no_window` once it has
-  gone; `:mob_nif.screen_info/1` takes a scene id.
+  gone or when the main thread does not answer within 2 s (as
+  `safe_area/1`); `:mob_nif.screen_info/1` takes a scene id. A screen with
+  no window of its own gets `screen_info/0`.
 - **iOS: `:safe_area` follows a rotation or resize that keeps the size class
   (MOB-629).** The insets were re-read only after a size-class change, so
   rotating iPhone Duo's open inner display (regular/regular either way) left
