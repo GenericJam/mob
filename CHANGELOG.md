@@ -8,7 +8,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
-## [Unreleased]
+## [0.9.45] - 2026-12-18
 
 ### Added
 - **`:reserved_regions`: iPhone Duo's fold and the camera areas, on every
@@ -39,9 +39,19 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   for an arrangement inside a `Scroll` or list (sheet content and anchored
   panels, which are presented outside it, excepted), a wrong number of
   children, or an unknown `style`/`axes`. As a screen root or a root's child
-  it is left
-  out of the root's fold handling. Android needs the matching mob_new
-  template (`MobArrangement.kt`). See `:arrangement` in the components guide.
+  it is left out of the root's fold handling. See `:arrangement` in the
+  components guide.
+
+**Existing apps.** New apps from mob_new 0.6.32 have everything below.
+- **iOS:** reserved regions and Apple's `ArrangementView` need mob_dev
+  0.7.44 or later and the `ios_sdk_defines` edits to `ios/build.zig` and
+  `ios/build_device.zig` listed in mob_new 0.6.31's CHANGELOG. Without them
+  the 27.1 code is compiled out: `:reserved_regions` stays `[]`, the root
+  does not keep off the fold, and `<Arrangement>` uses mob's fallback
+  layout.
+- **Android:** `<Arrangement>` needs `MobArrangement.kt` and one line in
+  `MobBridge.kt`, as listed in mob_new 0.6.32's CHANGELOG; without them an
+  arrangement draws nothing on Android.
 
 ### Changed
 - **iOS: a screen root keeps its children off iPhone Duo's fold while the
