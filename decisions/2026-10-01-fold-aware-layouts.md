@@ -343,7 +343,9 @@ host needs it.
   `ArgumentError` for an arrangement inside a `:scroll`, `:lazy_list` or
   `:list` at any depth, not only as a direct child, since Apple's rule is
   about scrolling content and a Column inside a Scroll is still scrolling.
-  A Scroll inside a pane is fine. Like every renderer error, the frame is
+  A Scroll inside a pane is fine, and so is a sheet's content or an
+  anchored panel inside a Scroll: both are presented in their own host,
+  outside the scroll's layout. Like every renderer error, the frame is
   not committed and the sender logs it.)*
 - *(Decided 2026-12-18, MOB-203.)* **Backing view: SwiftUI's
   `ArrangementView`, not `UIArrangementViewController`.** Mob renders each

@@ -2329,6 +2329,44 @@ defmodule Mob.RendererTest do
       assert [_, %{"type" => "arrangement"}] = render_json(tree)["children"]
     end
 
+    test "style and axes in a platform block are checked, and the active one wins" do
+      assert render_json(arrangement(%{style: :split, ios: %{style: "overlay"}}))["props"][
+               "style"
+             ] ==
+               "overlay"
+
+      for props <- [
+            %{ios: %{style: :bogus}},
+            %{android: %{style: :bogus}},
+            %{ios: %{axes: :horizontal}},
+            %{style: :split, android: %{axes: :diagonal}}
+          ] do
+        assert_raise ArgumentError, ~r/Arrangement (style|axes)/, fn ->
+          render_json(arrangement(props))
+        end
+      end
+    end
+
+    test "a sheet or an anchored panel inside a Scroll is presented outside it" do
+      inner = arrangement(%{})
+      button = %{type: :button, props: %{text: "open"}, children: []}
+
+      for presented <- [
+            %{type: :sheet, props: %{}, children: [inner]},
+            %{type: :anchored, props: %{}, children: [button, inner]}
+          ] do
+        assert render_json(%{type: :scroll, props: %{}, children: [presented]})["type"] ==
+                 "scroll"
+      end
+
+      # The anchor itself stays in the scroll's layout.
+      anchored = %{type: :anchored, props: %{}, children: [inner, button]}
+
+      assert_raise ArgumentError, ~r/can't sit inside a :scroll/, fn ->
+        render_json(%{type: :scroll, props: %{}, children: [anchored]})
+      end
+    end
+
     test "taps in either view are registered for the screen that rendered them" do
       screen = self()
 

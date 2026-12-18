@@ -461,7 +461,8 @@ A screen that needs both views in those cases should not rely on an
 
 An arrangement can't sit inside a `:scroll`, `:list` or `:lazy_list`, at any
 depth: Apple says not to put one in scrolling content, and rendering raises.
-Scroll inside a pane instead. As a screen's root, or a direct child of a root
+Scroll inside a pane instead. A `:sheet`'s content or an `:anchored` panel
+is presented outside the scroll, so an arrangement may sit there. As a screen's root, or a direct child of a root
 `:column`, `:row` or `:box`, it is left out of the root's fold handling
 (`respect_fold`), because it handles the fold itself. `Mob.UI.arrangement/3`
 builds the same node; its docs and
