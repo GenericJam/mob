@@ -2213,4 +2213,137 @@ defmodule Mob.RendererTest do
       end
     end
   end
+
+  describe "arrangement (MOB-203)" do
+    defp leaf(text), do: %{type: :text, props: %{text: text}, children: []}
+
+    defp arrangement(props, children \\ [leaf("primary"), leaf("secondary")]),
+      do: %{type: :arrangement, props: props, children: children}
+
+    defp render_json(tree) do
+      MockNIF.reset()
+      Renderer.render(tree, :ios, MockNIF)
+      set_root_json()
+    end
+
+    test "encodes the two views in order, the style defaulting to automatic and no axes" do
+      json = render_json(arrangement(%{}))
+
+      assert json["type"] == "arrangement"
+      assert json["props"]["style"] == "automatic"
+      refute Map.has_key?(json["props"], "axes")
+
+      assert [%{"props" => %{"text" => "primary"}}, %{"props" => %{"text" => "secondary"}}] =
+               json["children"]
+    end
+
+    test "style and axes reach native as strings, from atoms or sigil strings" do
+      for {style, axes} <- [{:split, :horizontal}, {"overlay", "both"}, {:split, "vertical"}] do
+        props = render_json(arrangement(%{style: style, axes: axes}))["props"]
+        assert props["style"] == to_string(style)
+        assert props["axes"] == to_string(axes)
+      end
+
+      tree = ~MOB"""
+      <Arrangement style="split" axes="vertical">
+        <Text text="a" />
+        <Text text="b" />
+      </Arrangement>
+      """
+
+      assert %{"style" => "split", "axes" => "vertical"} = render_json(tree)["props"]
+    end
+
+    test "a %Mob.Style{} is not taken for the arrangement style" do
+      assert_raise ArgumentError, ~r/Arrangement style must be one of/, fn ->
+        render_json(arrangement(%{style: %Mob.Style{props: %{padding: 4}}}))
+      end
+    end
+
+    test "an unknown style or axes raises" do
+      assert_raise ArgumentError,
+                   ~r/style must be one of \[:automatic, :split, :overlay\], got: :row/,
+                   fn ->
+                     render_json(arrangement(%{style: :row}))
+                   end
+
+      assert_raise ArgumentError,
+                   ~r/axes must be one of \[:horizontal, :vertical, :both\], got: "diagonal"/,
+                   fn ->
+                     render_json(arrangement(%{style: :split, axes: "diagonal"}))
+                   end
+    end
+
+    test "axes need an explicit split or overlay style: Apple's automatic takes none" do
+      for props <- [%{axes: :horizontal}, %{style: :automatic, axes: :both}] do
+        assert_raise ArgumentError, ~r/axes: needs style: :split or :overlay/, fn ->
+          render_json(arrangement(props))
+        end
+      end
+    end
+
+    test "anything but exactly two children raises" do
+      for children <- [[], [leaf("only")], [leaf("a"), leaf("b"), leaf("c")]] do
+        assert_raise ArgumentError, ~r/exactly two children.*got #{length(children)}/, fn ->
+          render_json(arrangement(%{}, children))
+        end
+      end
+    end
+
+    test "an arrangement inside a Scroll or a list, at any depth, raises" do
+      inner = arrangement(%{style: :split})
+      column = %{type: :column, props: %{}, children: [leaf("header"), inner]}
+
+      for {container, type} <- [
+            {%{type: :scroll, props: %{}, children: [inner]}, ":scroll"},
+            {%{type: :scroll, props: %{}, children: [column]}, ":scroll"},
+            {%{type: :lazy_list, props: %{}, children: [column]}, ":lazy_list"},
+            {%{type: :list, props: %{id: :items}, children: [inner]}, ":list"}
+          ] do
+        assert_raise ArgumentError, ~r/can't sit inside a #{type}/, fn ->
+          render_json(container)
+        end
+      end
+    end
+
+    test "outside scrolling content it renders anywhere, and may hold a Scroll in a pane" do
+      pane = %{type: :scroll, props: %{}, children: [leaf("rows")]}
+      inner = arrangement(%{}, [pane, leaf("detail")])
+
+      for tree <- [
+            inner,
+            %{type: :column, props: %{}, children: [leaf("header"), inner]},
+            %{type: :box, props: %{}, children: [inner]},
+            arrangement(%{}, [inner, leaf("side")])
+          ] do
+        assert render_json(tree)["type"] in ["arrangement", "column", "box"]
+      end
+
+      # A sibling Scroll earlier in the same Column doesn't count.
+      tree = %{
+        type: :column,
+        props: %{},
+        children: [%{type: :scroll, props: %{}, children: [leaf("x")]}, inner]
+      }
+
+      assert [_, %{"type" => "arrangement"}] = render_json(tree)["children"]
+    end
+
+    test "taps in either view are registered for the screen that rendered them" do
+      screen = self()
+
+      tree =
+        arrangement(%{style: :split}, [
+          %{type: :button, props: %{text: "list", on_tap: {screen, :pick}}, children: []},
+          %{type: :button, props: %{text: "detail", on_tap: {screen, :save}}, children: []}
+        ])
+
+      json = render_json(tree)
+
+      assert [{:register_tap, [{^screen, :pick}]}, {:register_tap, [{^screen, :save}]}] =
+               MockNIF.calls() |> Enum.reverse() |> Enum.filter(&(elem(&1, 0) == :register_tap))
+
+      assert [%{"props" => %{"on_tap" => 0}}, %{"props" => %{"on_tap" => 1}}] = json["children"]
+    end
+  end
 end

@@ -1208,3 +1208,26 @@ MOB-202, on by default; `<Arrangement>` is still MOB-203. Two more causes:
    a fixed width wider than half the inner display under a vertical fold,
    or a child taller than the space below a horizontal one. Make it
    flexible, or place it with `:reserved_regions`.
+
+**Status (2026-12-18)**: `<Arrangement>` shipped with MOB-203. One more
+cause: **an arrangement's primary view is taller than the space before the
+fold.** Apple's view keeps the content's height, so it runs into the fold.
+Let the pane's content shrink or scroll inside the pane.
+
+## `<Arrangement>` shows only the primary view
+
+**Symptom**: a list/detail `<Arrangement>` shows the list and no detail on
+an iPhone in landscape, a closed iPhone Duo in landscape, or everywhere
+after `axes:` was added.
+
+**Cause**: not a bug. Apple's `ArrangementView` (iOS 27.1+) and mob's
+fallback (older iOS, Android) pick the split direction from the window's
+size class, and show the primary view only when the window is compact in
+both directions or when `axes:` rules out the direction picked
+(`axes: :horizontal` on a portrait phone, `axes: :vertical` on a wide
+regular/regular window). See `:arrangement` in `guides/components.md` and
+decision 2 of `decisions/2026-10-01-fold-aware-layouts.md`.
+
+**Fix**: drop `axes:` unless a direction really is wrong for the content. A
+screen that must show both views on a phone in landscape lays them out with
+a `Row` or `Column` keyed on `assigns.size_class` instead of an arrangement.

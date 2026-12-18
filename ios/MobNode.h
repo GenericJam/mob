@@ -41,6 +41,7 @@ typedef NS_ENUM(NSInteger, MobNodeType) {
     MobNodeTypeGpuView,
     MobNodeTypeSheet,
     MobNodeTypeAnchored,
+    MobNodeTypeArrangement,
 };
 
 NS_ASSUME_NONNULL_BEGIN
@@ -324,6 +325,12 @@ typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, C
 @property(nonatomic) BOOL anchoredClamp;             // keep the panel in the window; YES
 @property(nonatomic) CGFloat anchoredPanelMaxWidth;  // 0 = window - 2 * edge
 @property(nonatomic) CGFloat anchoredPanelMaxHeight; // 0 = window - 2 * edge
+
+// arrangement (MOB-203) — read off THIS node; children[0] is the primary view,
+// children[1] the secondary.
+@property(nonatomic, copy, nonnull) NSString *arrangementStyle; // automatic|split|overlay
+@property(nonatomic, copy, nullable)
+    NSString *arrangementAxes; // horizontal|vertical|both; nil = both
 
 // Accessibility — identifiers support test addressing; labels and disabled
 // state describe composite controls such as tappable boxes.

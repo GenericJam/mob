@@ -24,32 +24,6 @@ defmodule Mob.ReservedRegionsNativeSourceTest do
     |> Map.new(&{Path.basename(&1), &1 |> File.read!() |> NativeSource.code_only()})
   end
 
-  # The lines from the innermost `#if` enclosing `line_no` down to it, or nil
-  # when no `#if` encloses it.
-  defp enclosing_if(lines, line_no) do
-    lines
-    |> Enum.take(line_no)
-    |> Enum.with_index()
-    |> Enum.reverse()
-    |> Enum.reduce_while(0, fn {line, index}, depth ->
-      trimmed = String.trim(line)
-
-      cond do
-        String.starts_with?(trimmed, "#endif") -> {:cont, depth + 1}
-        String.starts_with?(trimmed, "#if") and depth == 0 -> {:halt, {index, trimmed}}
-        String.starts_with?(trimmed, "#if") -> {:cont, depth - 1}
-        true -> {:cont, depth}
-      end
-    end)
-    |> case do
-      {index, directive} ->
-        {directive, lines |> Enum.slice(index..(line_no - 1)) |> Enum.join("\n")}
-
-      _depth ->
-        nil
-    end
-  end
-
   test "every iOS 27.1 reserved-region call is behind the SDK define and an availability check" do
     uses =
       for {file, source} <- swift_sources(),
@@ -62,7 +36,7 @@ defmodule Mob.ReservedRegionsNativeSourceTest do
     assert uses != [], "no reserved-region use found: the reading moved or was renamed"
 
     for {file, line_no, lines} <- uses do
-      assert {"#if MOB_IOS_SDK_27_1", block} = enclosing_if(lines, line_no),
+      assert {"#if MOB_IOS_SDK_27_1", block} = NativeSource.enclosing_if(lines, line_no),
              "#{file}:#{line_no} uses 27.1 API outside `#if MOB_IOS_SDK_27_1`"
 
       assert block =~ "#available(iOS 27.1, *)" or block =~ "@available(iOS 27.1, *)",
@@ -148,7 +122,7 @@ defmodule Mob.ReservedRegionsNativeSourceTest do
     assert root =~ "MobBox(node: node, clipRadius: clipRadius, foldRoot: screenRoot)"
 
     assert Map.fetch!(sources, "MobFoldRoot.swift") =~
-             "case .spacer, .scroll, .lazyList: return true"
+             "case .spacer, .scroll, .lazyList, .arrangement: return true"
   end
 
   test "respect_fold reaches the node" do

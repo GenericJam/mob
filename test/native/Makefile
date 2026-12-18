@@ -11,7 +11,7 @@ CC      ?= clang
 CFLAGS  ?= -fobjc-arc -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?= -framework Foundation
 
-BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test code_versions_release_test erts_dir_test touch_throttle_test event_drops_test log_cap_test weighted_stack_test fold_layout_test webview_lifecycle_test corner_clip_test
+BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test code_versions_release_test erts_dir_test touch_throttle_test event_drops_test log_cap_test weighted_stack_test fold_layout_test webview_lifecycle_test corner_clip_test arrangement_layout_test
 
 .PHONY: run ios-nif clean
 run: $(BINS)
@@ -67,6 +67,11 @@ weighted_stack_test: weighted_stack_test.swift ../../ios/MobWeightedStack.swift 
 # ios/MobFoldLayout.swift (MOB-202): children kept off an active fold.
 fold_layout_test: fold_layout_test.swift ../../ios/MobFoldLayout.swift
 	xcrun swiftc -parse-as-library -O ../../ios/MobFoldLayout.swift $< -o $@
+
+# Lays out the `<Arrangement>` fallback (ios/MobArrangementLayout.swift,
+# MOB-203) on macOS: each size-class combination, axes, overlay order.
+arrangement_layout_test: arrangement_layout_test.swift ../../ios/MobArrangementLayout.swift
+	xcrun swiftc -parse-as-library -O ../../ios/MobArrangementLayout.swift $< -o $@
 
 webview_lifecycle_test: webview_lifecycle_test.swift ../../ios/MobWebViewLifecycle.swift
 	xcrun swiftc -parse-as-library -O ../../ios/MobWebViewLifecycle.swift $< -o $@

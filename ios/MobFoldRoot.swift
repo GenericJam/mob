@@ -5,11 +5,12 @@ import SwiftUI
 // MobFoldBoxLayout. The layouts themselves are in MobFoldLayout.swift.
 
 /// Whether a screen root's child may straddle an active fold: a Spacer
-/// paints nothing, and scrolling content (a Scroll, a list) is not displaced,
-/// as Apple's guidance has it (Tech Talk 111463).
+/// paints nothing, scrolling content (a Scroll, a list) is not displaced, as
+/// Apple's guidance has it (Tech Talk 111463), and an arrangement places its
+/// own views around the fold (MOB-203).
 func mobFoldExempt(_ node: MobNode) -> Bool {
     switch node.nodeType {
-    case .spacer, .scroll, .lazyList: return true
+    case .spacer, .scroll, .lazyList, .arrangement: return true
     default: return false
     }
 }

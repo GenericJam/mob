@@ -322,6 +322,138 @@ defmodule Mob.UI do
     }
   end
 
+  @arrangement_styles [:automatic, :split, :overlay]
+  @arrangement_axes [:horizontal, :vertical, :both]
+
+  @doc """
+  Returns an `:arrangement` node: two views, a primary and a secondary, that
+  adapt to the space they get and to the fold on iPhone Duo. The sigil form is
+
+      ~MOB\"""
+      <Arrangement style={:split} axes={:both}>
+        <Column id="list">...</Column>
+        <Column id="detail">...</Column>
+      </Arrangement>
+      \"""
+
+  It takes exactly two children, the primary and then the secondary, and
+  fills the space its parent offers. Taps in either child reach the screen
+  that rendered it, like taps anywhere else.
+
+  On iOS 27.1 and later it is Apple's `ArrangementView`, and Apple decides
+  where each view goes. Everywhere else (iOS before 27.1, Android) mob lays
+  it out by the rule Apple's view follows when there is no fold, as observed
+  on the iOS 27.3 simulator. See
+  `decisions/2026-10-01-fold-aware-layouts.md`, decision 2.
+
+  ## Props
+
+    * `:style` — `:automatic` (the default, Apple's default), `:split` or
+      `:overlay`. Atoms or the same names as strings.
+      * `:split` puts the two views side by side or stacks them.
+      * `:overlay` layers the primary over the secondary, both filling the
+        arrangement; on a half-open Duo Apple puts them on either side of
+        the fold instead.
+      * `:automatic` lets Apple pick. On the iOS 27.3 simulator it behaves
+        as `:split`, and the fallback treats it as `:split`.
+    * `:axes` — `:horizontal`, `:vertical` or `:both`, the directions a
+      split may use. Only with `style: :split` or `:overlay`: Apple's
+      automatic style takes no axes, so `:axes` without one of those raises.
+      Without `:axes` the arrangement uses both.
+
+  ## Where the views go (split)
+
+  The window's size class (`assigns.size_class`) picks the direction:
+
+  | Size class `{h, v}` | Split |
+  |---|---|
+  | `{:regular, :regular}` | side by side when the arrangement is wider than it is tall, stacked otherwise (a square stacks) |
+  | `{:regular, :compact}` | side by side |
+  | `{:compact, :regular}` | stacked, however wide the arrangement is |
+  | `{:compact, :compact}` | **the primary view only** |
+
+  Each view gets an equal half, its content placed at the half's top
+  leading corner. If `:axes` rules out the direction the table picks, the
+  arrangement shows **the primary view only**; it doesn't fall back to the
+  other direction. A half-open Duo puts the halves on either side of the
+  fold.
+
+  Two cases surprise people:
+
+    * An iPhone in landscape is `{:compact, :compact}`, so it shows the
+      primary view only, and so does a closed Duo in landscape.
+    * `axes: :horizontal` on a portrait phone, or `axes: :vertical` on a
+      wide `{:regular, :regular}` window, shows the primary view only.
+
+  A screen that must show both views in those cases should not rely on an
+  arrangement; lay them out with a `Row` or `Column` keyed on
+  `assigns.size_class` instead.
+
+  ## Where it may sit
+
+  Not inside a `Scroll`, a `List` or a `LazyList`, at any depth: Apple says
+  not to put an arrangement in scrolling content, and `Mob.Renderer` raises
+  when one is. Scroll inside a pane instead. An arrangement that is a
+  screen's root, or a direct child of the root, is left alone by the root's
+  fold handling (`respect_fold`): it handles the fold itself.
+
+  ## Example
+
+      Mob.UI.arrangement(
+        %{type: :column, props: %{id: "list"}, children: rows},
+        %{type: :column, props: %{id: "detail"}, children: detail},
+        style: :split
+      )
+  """
+  @spec arrangement(map(), map(), keyword() | map()) :: map()
+  def arrangement(primary, secondary, opts \\ [])
+
+  def arrangement(primary, secondary, opts) when is_list(opts),
+    do: arrangement(primary, secondary, Map.new(opts))
+
+  def arrangement(primary, secondary, %{} = opts) do
+    %{
+      type: :arrangement,
+      props: normalize_arrangement_props!(opts),
+      children: [primary, secondary]
+    }
+  end
+
+  @doc false
+  # `:style` and `:axes` as atoms, checked; the renderer calls this for every
+  # arrangement, so a sigil or hand-built node gets the same checks.
+  @spec normalize_arrangement_props!(map()) :: map()
+  def normalize_arrangement_props!(props) do
+    style = arrangement_value!(:style, Map.get(props, :style, :automatic), @arrangement_styles)
+
+    case Map.fetch(props, :axes) do
+      :error ->
+        Map.put(props, :style, style)
+
+      {:ok, axes} when style == :automatic ->
+        raise ArgumentError,
+              "Arrangement axes: needs style: :split or :overlay (Apple's automatic style " <>
+                "takes no axes), got axes: #{inspect(axes)} with style: :automatic"
+
+      {:ok, axes} ->
+        %{props | axes: arrangement_value!(:axes, axes, @arrangement_axes)}
+        |> Map.put(:style, style)
+    end
+  end
+
+  defp arrangement_value!(key, value, allowed) do
+    found =
+      cond do
+        value in allowed -> value
+        is_binary(value) -> Enum.find(allowed, &(Atom.to_string(&1) == value))
+        true -> nil
+      end
+
+    found ||
+      raise ArgumentError,
+            "Arrangement #{key} must be one of #{inspect(allowed)}, got: #{inspect(value)}"
+  end
+
   @sheet_detents [:medium, :large]
   @sheet_color_props [:background, :scrim, :drag_indicator_color]
   @sheet_dimension_props [

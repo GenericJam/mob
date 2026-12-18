@@ -2062,6 +2062,9 @@ typedef NS_ENUM(NSUInteger, MobPropKey) {
     MOB_PROP_panel_offset_y,
     MOB_PROP_side,
     MOB_PROP_side_offset,
+    // arrangement (MOB-203)
+    MOB_PROP_axes,
+    MOB_PROP_style,
     // zoomable image
     MOB_PROP_double_tap_zoom,
     MOB_PROP_max_zoom,
@@ -2210,6 +2213,8 @@ static NSDictionary<NSString *, NSNumber *> *mob_prop_slots(void) {
           [MOB_PROP_value] = @"value",
           [MOB_PROP_weight] = @"weight",
           [MOB_PROP_width] = @"width",
+          [MOB_PROP_axes] = @"axes",
+          [MOB_PROP_style] = @"style",
           [MOB_PROP_double_tap_zoom] = @"double_tap_zoom",
           [MOB_PROP_max_zoom] = @"max_zoom",
           [MOB_PROP_zoomable] = @"zoomable",
@@ -2284,6 +2289,8 @@ static MobNode *mob_node_from_dict(NSDictionary *dict) {
         node.nodeType = MobNodeTypeSheet;
     else if ([type isEqualToString:@"anchored"])
         node.nodeType = MobNodeTypeAnchored;
+    else if ([type isEqualToString:@"arrangement"])
+        node.nodeType = MobNodeTypeArrangement;
 
     NSDictionary *props = dict[@"props"];
 
@@ -2472,6 +2479,14 @@ static MobNode *mob_node_from_dict(NSDictionary *dict) {
         id panelMaxHeight = pv[MOB_PROP_panel_max_height];
         if (panelMaxHeight)
             node.anchoredPanelMaxHeight = [panelMaxHeight doubleValue];
+
+        // arrangement (MOB-203); Mob.Renderer has checked both values.
+        id arrangementStyle = pv[MOB_PROP_style];
+        if ([arrangementStyle isKindOfClass:[NSString class]])
+            node.arrangementStyle = arrangementStyle;
+        id arrangementAxes = pv[MOB_PROP_axes];
+        if ([arrangementAxes isKindOfClass:[NSString class]])
+            node.arrangementAxes = arrangementAxes;
 
         id showIndicator = pv[MOB_PROP_show_indicator];
         if (showIndicator)
