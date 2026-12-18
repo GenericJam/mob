@@ -350,6 +350,37 @@ defmodule Mob.ScreenCase do
     end
   end
 
+  @doc """
+  Move iPhone Duo's hinge the way folding the device does, and return the
+  updated `View`. A screen that subscribed (`Mob.Hinge.subscribe/2`) gets
+  `handle_info({:mob_hinge_change, hinge}, socket)`, one call per change as
+  native delivers them after the subscription's throttle; a screen that
+  didn't gets nothing and the view comes back unchanged, as on device.
+  `hinge` is `%{status: :closed | :partially_open | :fully_open, angle:
+  degrees}` with a float angle. In-BEAM only; on the simulator, fold it.
+
+      view = mount_screen(MyApp.ShutterScreen)
+      assert Mob.Hinge.subscribed?(view.socket)
+
+      view = change_hinge(view, %{status: :partially_open, angle: 90.0})
+      assert assigns(view).aperture == 0.5
+  """
+  @spec change_hinge(View.t(), Mob.Hinge.t()) :: View.t()
+  def change_hinge(%View{source: :beam, module: module, socket: socket} = view, hinge) do
+    unless Mob.Hinge.valid?(hinge) do
+      raise ArgumentError,
+            "hinge must be %{status: :closed | :partially_open | :fully_open, " <>
+              "angle: float (degrees)}, got: #{inspect(hinge)}"
+    end
+
+    if Mob.Hinge.subscribed?(socket) do
+      {:noreply, socket} = module.handle_info({:mob_hinge_change, hinge}, socket)
+      %{view | socket: socket}
+    else
+      view
+    end
+  end
+
   defp checked_regions!(regions) do
     unless Mob.ReservedRegions.valid?(regions) do
       raise ArgumentError,

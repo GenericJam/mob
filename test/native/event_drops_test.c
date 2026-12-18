@@ -36,9 +36,9 @@ int main(void) {
     CHECK(mob_drop_count(MOB_DROP_DRAG, MOB_DROP_THROTTLED) == 1, "drag/throttled counted");
     CHECK(mob_drop_count(MOB_DROP_DRAG, MOB_DROP_STALE_HANDLE) == 0,
           "other drag reasons untouched");
-    CHECK(mob_drop_count(MOB_DROP_COMPONENT, MOB_DROP_NO_SLOT) == 0, "last cell untouched");
+    CHECK(mob_drop_count(MOB_DROP_HINGE, MOB_DROP_NO_SLOT) == 0, "last cell untouched");
 
-    mob_drop_record(MOB_DROP_COMPONENT, MOB_DROP_NO_SLOT);
+    mob_drop_record(MOB_DROP_HINGE, MOB_DROP_NO_SLOT);
     mob_drop_reset();
     for (int k = 0; k < MOB_DROP_KIND_COUNT; k++)
         for (int r = 0; r < MOB_DROP_REASON_COUNT; r++)

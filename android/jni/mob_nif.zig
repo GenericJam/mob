@@ -4554,6 +4554,34 @@ export fn nif_reserved_regions(
     return erts.makeList(env, &.{});
 }
 
+/// hinge/0 — always nil: no hinge reading (MOB-243). Android's hinge
+/// (Jetpack WindowManager's FoldingFeature.State, Sensor.TYPE_HINGE_ANGLE) is
+/// MOB-625; until then this is decision 9's no-op seam in
+/// decisions/2026-10-01-fold-aware-layouts.md, and Mob.Hinge.current/1 answers
+/// nil as on an iPhone without a hinge.
+export fn nif_hinge(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    _ = argv;
+    return erts.atom(env, "nil");
+}
+
+/// hinge_subscribe/2 and hinge_unsubscribe/0 — accepted and ignored (MOB-243):
+/// nothing here ever sends {:mob_hinge, _, _}, so a subscribed screen gets no
+/// {:mob_hinge_change, _}, as on an iPhone without a hinge.
+export fn nif_hinge_subscription(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    _ = argv;
+    return erts.atom(env, "ok");
+}
+
 /// Send {:mob_size_class, H, V} to the :mob_screen router, which hands it to
 /// every live screen. Sent on every configuration change and on every activity
 /// (re)creation; screens drop a value they already hold, so a change that did
@@ -6099,6 +6127,9 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "safe_area", .arity = 0, .fptr = nif_safe_area, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
     .{ .name = "size_class", .arity = 0, .fptr = nif_size_class, .flags = 0 },
     .{ .name = "reserved_regions", .arity = 0, .fptr = nif_reserved_regions, .flags = 0 },
+    .{ .name = "hinge", .arity = 0, .fptr = nif_hinge, .flags = 0 },
+    .{ .name = "hinge_subscribe", .arity = 2, .fptr = nif_hinge_subscription, .flags = 0 },
+    .{ .name = "hinge_unsubscribe", .arity = 0, .fptr = nif_hinge_subscription, .flags = 0 },
     .{ .name = "haptic", .arity = 1, .fptr = nif_haptic, .flags = 0 },
     .{ .name = "dismiss_keyboard", .arity = 0, .fptr = nif_dismiss_keyboard, .flags = 0 },
     .{ .name = "torch", .arity = 1, .fptr = nif_torch, .flags = 0 },

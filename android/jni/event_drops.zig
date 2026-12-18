@@ -31,6 +31,9 @@ pub const Kind = enum(u8) {
     pointer_move,
     touch,
     component,
+    /// A hinge reading a screen's throttle dropped (MOB-243). Android sends
+    /// no hinge readings yet, so it never counts one.
+    hinge,
 };
 
 /// Why it was dropped.
@@ -89,11 +92,11 @@ test "drops are counted per kind and reason, independently" {
     try std.testing.expectEqual(@as(usize, 1), count(.tap, .no_handler));
     try std.testing.expectEqual(@as(usize, 1), count(.drag, .throttled));
     try std.testing.expectEqual(@as(usize, 0), count(.drag, .stale_handle));
-    try std.testing.expectEqual(@as(usize, 0), count(.component, .no_slot));
+    try std.testing.expectEqual(@as(usize, 0), count(.hinge, .no_slot));
 }
 
 test "reset zeroes every counter, including the last kind and reason" {
-    record(.component, .no_slot);
+    record(.hinge, .no_slot);
     record(.tap, .stale_handle);
     reset();
     for (0..kind_count) |k| {

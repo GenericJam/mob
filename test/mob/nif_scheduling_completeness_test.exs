@@ -27,7 +27,7 @@ defmodule Mob.NifSchedulingCompletenessTest do
   @blocks_ui_thread ~w(
     audio_output_level ax_action ax_action_at_xy battery_level clear_text
     clipboard_get color_scheme delete_backward device_battery_state dismiss_keyboard
-    device_foreground device_orientation key_press long_press_xy resolve_ipv4
+    device_foreground device_orientation hinge key_press long_press_xy resolve_ipv4
     reserved_regions safe_area scene_multiple_supported scene_request screen_info scroll_info scroll_to
     set_theme size_class swipe_xy tap tap_xy
     type_text webview_can_go_back
@@ -51,7 +51,8 @@ defmodule Mob.NifSchedulingCompletenessTest do
     deregister_component device_app_version device_keep_awake dropped_events
     device_lock_orientation device_low_power_mode device_model
     device_network_state device_os_version
-    device_set_dispatcher device_thermal_state exit_app files_pick haptic log
+    device_set_dispatcher device_thermal_state exit_app files_pick haptic
+    hinge_subscribe hinge_unsubscribe log
     motion_start motion_stop native_stats_enable open_settings open_url
     press_down_xy press_move_xy press_up_xy
     platform post_mortem_android_drain post_mortem_ios_drain register_component register_tap

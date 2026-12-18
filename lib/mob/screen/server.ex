@@ -64,6 +64,9 @@ defmodule Mob.Screen.Server do
     :owner,
     :nif,
     :scene,
+    # The hinge subscription native holds for this process (MOB-243):
+    # `{scene, throttle_ms}`, or nil. See sync_hinge/1.
+    hinge: nil,
     persist_on_terminate: true
   ]
 
@@ -165,28 +168,28 @@ defmodule Mob.Screen.Server do
   # which proc_lib's crash report reads directly.
   @impl GenServer
   def init(opts) do
-    opts |> do_init() |> Mob.CrashReport.result()
+    opts |> do_init() |> with_hinge() |> Mob.CrashReport.result()
   catch
     kind, reason -> Mob.CrashReport.reraise_init(kind, reason, __STACKTRACE__)
   end
 
   @impl GenServer
   def handle_call(request, from, state) do
-    request |> do_handle_call(from, state) |> Mob.CrashReport.result()
+    request |> do_handle_call(from, state) |> with_hinge() |> Mob.CrashReport.result()
   catch
     kind, reason -> Mob.CrashReport.reraise(kind, reason, __STACKTRACE__)
   end
 
   @impl GenServer
   def handle_cast(request, state) do
-    request |> do_handle_cast(state) |> Mob.CrashReport.result()
+    request |> do_handle_cast(state) |> with_hinge() |> Mob.CrashReport.result()
   catch
     kind, reason -> Mob.CrashReport.reraise(kind, reason, __STACKTRACE__)
   end
 
   @impl GenServer
   def handle_info(message, state) do
-    message |> route_info(state) |> Mob.CrashReport.result()
+    message |> route_info(state) |> with_hinge() |> Mob.CrashReport.result()
   catch
     kind, reason -> Mob.CrashReport.reraise(kind, reason, __STACKTRACE__)
   end
@@ -600,6 +603,27 @@ defmodule Mob.Screen.Server do
     end
   end
 
+  # A hinge reading from native (MOB-243), the angle in radians, sent only to a
+  # subscribed screen and already through its throttle. The screen gets it as
+  # `{:mob_hinge_change, %{status:, angle: degrees}}`. One that arrives after
+  # the screen unsubscribed was on its way before native heard, and is
+  # dropped: an unsubscribed screen gets nothing. A malformed one is a native
+  # bug, and a screen must not die of it.
+  defp do_handle_info({:mob_hinge, status, radians}, %{hinge: nil} = state)
+       when is_atom(status) and is_number(radians),
+       do: {:noreply, state}
+
+  defp do_handle_info({:mob_hinge, status, radians}, state) do
+    case Mob.Hinge.from_native(status, radians) do
+      {:ok, hinge} ->
+        forward({:mob_hinge_change, hinge}, state)
+
+      :error ->
+        Logger.warning("[mob] malformed hinge reading from native: #{inspect({status, radians})}")
+        {:noreply, state}
+    end
+  end
+
   # Periodic state sync — intercepted before the user's handle_info so the
   # screen module never sees this internal message.
   defp do_handle_info(:__mob_sync_state__, state) do
@@ -690,6 +714,9 @@ defmodule Mob.Screen.Server do
     # once it has stopped, so it closes with the screen. First, so a raising
     # state dump or terminate/2 can't leave it up.
     Mob.Alert.__close_all__(state.socket, state.nif)
+    # MOB-243. Native would drop a dead subscriber at its next send anyway;
+    # this stops the throttle holding a reading for nobody.
+    if state.hinge, do: Mob.Hinge.observe(state.nif, nil)
 
     if Map.get(state, :persist_on_terminate, true) and state.module.__mob_persist__() do
       Mob.ScreenState.dump(state.module, state.socket)
@@ -712,6 +739,32 @@ defmodule Mob.Screen.Server do
   end
 
   # ── Internals ─────────────────────────────────────────────────────────────
+
+  # MOB-243. `Mob.Hinge.subscribe/2` and `unsubscribe/1` only mark the socket,
+  # so they can be called from any callback (and under Mob.ScreenCase, where
+  # no native layer exists). After every callback the subscription native
+  # holds for this process is brought in line with the socket: subscribed,
+  # unsubscribed, a new throttle, or a router moved to another window scene
+  # (`{:mob_scene, :bound, _}`). Native sends straight to this pid.
+  defp with_hinge({:ok, state}), do: {:ok, sync_hinge(state)}
+  defp with_hinge({:noreply, state}), do: {:noreply, sync_hinge(state)}
+  defp with_hinge({:reply, reply, state}), do: {:reply, reply, sync_hinge(state)}
+  defp with_hinge(other), do: other
+
+  defp sync_hinge(state) do
+    wanted =
+      case Map.get(state.socket.__mob__, :hinge) do
+        %{throttle_ms: throttle_ms} -> {state.scene, throttle_ms}
+        nil -> nil
+      end
+
+    if wanted == state.hinge do
+      state
+    else
+      Mob.Hinge.observe(state.nif, wanted)
+      %{state | hinge: wanted}
+    end
+  end
 
   defp forward(message, state) do
     {:noreply, socket} = state.module.handle_info(message, state.socket)

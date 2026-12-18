@@ -11,6 +11,21 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 ## [0.9.45] - 2026-12-18
 
 ### Added
+- **iPhone Duo's hinge, for effects (MOB-243).** A screen that calls
+  `Mob.Hinge.subscribe(socket)` gets `{:mob_hinge_change, %{status:
+  :closed | :partially_open | :fully_open, angle: degrees}}`: the hinge as
+  it is at once, then each change, from the window it is in. Only subscribed
+  screens are sent anything. A status change is sent at once; angle changes
+  at most every 16 ms (60 Hz) by default, `throttle: ms` for fewer, with the
+  last angle always delivered. `Mob.Hinge.current/1` reads it now, and is
+  `nil` with no hinge. There is no hinge assign: the hinge is not for
+  layout. iOS reads it with the iOS 27.1 `UIHingeInteraction`, which needs an
+  app built with the 27.1 SDK or later and mob_dev's SDK defines; elsewhere,
+  and on Android, nothing is sent and `current/1` is `nil`. Readings the
+  throttle drops count as `:hinge` in `Mob.Test.dropped_events/1`, and
+  `Mob.ScreenCase.change_hinge/2` drives it in tests. See `Mob.Hinge` and
+  "The hinge" in the screen lifecycle guide. **Needs a native rebuild**
+  (`mix mob.deploy --native`).
 - **`:reserved_regions`: iPhone Duo's fold and the camera areas, on every
   screen (MOB-202).** The socket carries `assigns.reserved_regions`, a list
   of `%{kind: :division | :occlusion, frame: {x, y, w, h}, margins:

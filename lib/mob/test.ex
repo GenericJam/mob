@@ -687,7 +687,8 @@ defmodule Mob.Test do
   `:swipe`, `:change`, `:focus`, `:blur`, `:submit`, `:select`, `:dismiss`,
   `:compose`, `:scroll` (including `scroll_began`/`scroll_ended`/... and
   `top_reached`/`scrolled_past`), `:drag`, `:pinch`, `:rotate`,
-  `:pointer_move`, `:touch`, `:component`.
+  `:pointer_move`, `:touch`, `:component`, `:hinge` (iPhone Duo hinge readings
+  a subscribed screen's throttle held back and replaced, `Mob.Hinge`).
 
   Reasons:
 
@@ -698,7 +699,8 @@ defmodule Mob.Test do
     * `:no_handler` — the node got the "no handler" sentinel because the
       screen has more interactive elements than the handle table holds.
     * `:throttled` — a high-frequency sample (scroll, drag, pinch, rotate,
-      pointer_move, touch move) the node's throttle discarded by design.
+      pointer_move, touch move, hinge) the node's or subscription's throttle
+      discarded by design.
     * `:no_slot` — every press/touch slot was taken (too many fingers down;
       Android only, iOS has no slot cap).
 

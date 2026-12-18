@@ -57,6 +57,23 @@ void mob_notify_size_class(const char *scene_id, const char *horizontal, const c
 // Implemented in mob_nif.m.
 void mob_notify_reserved_regions(const char *scene_id, NSArray *regions);
 
+// iPhone Duo's hinge (MOB-243) as MobHostingController hands it to mob_nif.m.
+// None means the window has no hinge (UIKit's nil `hinge`). UIKit's `unknown`
+// status has no case here: MobHostingController drops such a reading.
+typedef NS_ENUM(NSInteger, MobHingeStatus) {
+    MobHingeStatusNone = 0,
+    MobHingeStatusClosed = 1,
+    MobHingeStatusPartiallyOpen = 2,
+    MobHingeStatusFullyOpen = 3,
+};
+
+// Called from MobHostingController's UIHingeInteraction handler with every
+// reading UIKit delivers for window scene `scene`, `angle` in radians. Caches
+// it as the window's current reading (hinge/0,1) and offers it to each screen
+// subscribed to that window through its throttle (ios/mob_hinge_gate.h).
+// Main thread. Implemented in mob_nif.m.
+void mob_notify_hinge(UIWindowScene *scene, MobHingeStatus status, double angle);
+
 // Called from MobFrameTracker (SwiftUI) as a tagged element lays out, recording
 // its on-screen frame (logical points) keyed by the element's :id. Read back via
 // the element_frames NIF so an agent can locate/drive elements without a

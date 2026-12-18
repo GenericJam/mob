@@ -646,6 +646,74 @@ The layout split is:
 On devices with no hinge the message never arrives; this mirrors SwiftUI's
 nil hinge.
 
+*(Decided 2026-12-18, MOB-243.)* The contract above stands; these are the
+parts it left open.
+
+- **Delivery is by subscription, per screen, per window.** A screen calls
+  `Mob.Hinge.subscribe(socket, opts)` (usually in `mount/3`) and
+  `Mob.Hinge.unsubscribe/1`. Only subscribed screens get anything, and only
+  from the window scene they are in; native sends straight to the screen's
+  pid, never through the router. Unlike size class and reserved regions,
+  which every live screen holds as an assign and so must all hear about, the
+  hinge is a stream that only effects want: broadcasting it would wake every
+  screen in every stack and tab on every reading of every fold. Not a
+  `Mob.Device` category either: those fan out device-wide with no window
+  and no rate control. Subscribing only marks the socket; `Mob.Screen.Server`
+  registers the change with native after the callback (so it works from any
+  callback and under `Mob.ScreenCase`), re-registers when its router moves to
+  another window scene, and unsubscribes in `terminate/2`. A reading that
+  reaches a screen after it unsubscribed is dropped. The first message
+  arrives at once with the window's current reading, so a screen never waits
+  for the hinge to move.
+- **One stream, throttled natively per subscription.** Status and angle
+  travel in the same message. Each subscription has its own throttle
+  (`ios/mob_hinge_gate.h`, host-tested by `test/native/hinge_gate_test.c`),
+  applied before anything reaches the BEAM: a status change is sent at once
+  and never held or merged; angle readings are sent at most once per
+  `throttle:` milliseconds (default and minimum 16, which is 60 Hz in
+  `Mob.Event.Throttle`'s terms, as for `:drag`), with the newest held reading
+  sent when the interval is up, so the last message is where the hinge
+  stopped; a repeat of the last reading is not sent. A screen can ask for a
+  slower rate (`throttle: 100`); nothing faster than 16 ms is accepted. Held
+  readings that a newer one replaces are counted as `:hinge`/`:throttled`
+  in `Mob.Test.dropped_events/1`. The throttle is not `Mob.Event.Throttle`
+  itself: that configures render-tree props, and its `debounce`/`delta`
+  options mean nothing for a stream whose last value must always arrive.
+- **Shape.** `%{status: :closed | :partially_open | :fully_open, angle:
+  float}`, the angle in degrees only (UIKit's radians × 180/π): `0.0`
+  closed, `180.0` fully open. Degrees match the ticket and the `:rotate`
+  event. `Mob.Hinge.current/1` reads the socket's window now: the same map,
+  or `nil` when there is no reading (no hinge, Android, iOS before 27.1, an
+  app built without the 27.1 SDK or mob_dev's SDK defines, or no window yet).
+- **UIKit, not SwiftUI.** `MobHostingController` adds a `UIHingeInteraction`
+  to its view for the controller's life, as Apple's sample does, under
+  `MOB_IOS_SDK_27_1` and `#available(iOS 27.1, *)`. Its handler gets the
+  window's reading when the interaction joins a window, which is what makes
+  `current/1` and the first message possible without the hinge moving;
+  SwiftUI's `onHingeChange` reports changes only. With nobody subscribed a
+  reading costs one cached value and sends nothing.
+- **`unknown`.** UIKit's `UIHingeStatusUnknown` has no SwiftUI counterpart
+  and no meaning a screen can use, so such a reading is dropped: nothing is
+  sent, and the window keeps its last known reading. Mob never derives a
+  status from the angle: on the simulator the status is hysteretic (opening,
+  it read `closed` at 19.2° and `partially_open` from 20.2°; closing,
+  `partially_open` at 86.8° and `closed` from 84.8°), so thresholds of mob's
+  own would contradict UIKit. `fully_open` was read only at 180°. A nil
+  hinge clears the window's reading and sends nothing.
+- **Measured on the Duo simulator** (iOS 27.3; nothing from hardware, which
+  MOB-209 repeats): UIKit delivered about 29 readings a second during a
+  sweep, never faster than one per 17 ms, whatever the sweep's speed (a 5 s,
+  a 1 s and a 0.25 s sweep). So the default 16 ms throttle dropped nothing
+  there and a subscribed screen got every reading (139 in a 5 s sweep);
+  `throttle: 100` gave 10.3 messages a second (50 sent, 84 dropped) and
+  `throttle: 50` 18.6 (97 sent, 41 dropped). The 60 Hz cap is exercised at
+  120 Hz input by the host test. A screen that hadn't subscribed got nothing
+  while one below it in the stack got 69 messages, and an iPhone 17 reported
+  no reading and sent nothing.
+- **Testing.** `Mob.ScreenCase.change_hinge/2` delivers one reading to a
+  subscribed screen, as native would after its throttle, and nothing to a
+  screen that didn't subscribe.
+
 ### 6. Scene accessories are a companion tree, optional by contract
 
 MOB-244 adds a companion tree: a subtree that belongs to the same screen
@@ -763,7 +831,7 @@ will be:
 |---|---|---|
 | `:reserved_regions` | always `[]` | `FoldingFeature.bounds` (window pixels) divided by display density → `frame` in dp; `isSeparating` → `active` |
 | `<Arrangement>` | Apple's split/overlay rule, no division *(Corrected 2026-12-18, MOB-203: the rule Apple's view follows on the simulator, keyed on mob's Android size class; see decision 2)* | same rule, with a separating `FoldingFeature` band as the division |
-| `{:mob_hinge_change, _}` | never sent | `FoldingFeature.State` gives only `FLAT`/`HALF_OPENED` (→ `:fully_open`/`:partially_open`); the angle would need `Sensor.TYPE_HINGE_ANGLE` |
+| `{:mob_hinge_change, _}` | never sent *(Decided 2026-12-18, MOB-243: `hinge/0` answers nil, so `Mob.Hinge.current/1` is `nil`; `hinge_subscribe/2` and `hinge_unsubscribe/0` are accepted and do nothing)* | `FoldingFeature.State` gives only `FLAT`/`HALF_OPENED` (→ `:fully_open`/`:partially_open`); the angle would need `Sensor.TYPE_HINGE_ANGLE` |
 | `<SceneAccessory>` | renders nothing; availability never sent | no counterpart identified |
 | `:size_class` | per MOB-204 (Compose `WindowSizeClass`) | per MOB-204 |
 
@@ -814,7 +882,8 @@ source APIs.
   - MOB-203: two children, `style`/`axes`, and the aspect-ratio fallback.
     *(Corrected 2026-12-18, MOB-203: the size-class and aspect-ratio
     fallback, as decision 2's correction says.)*
-  - MOB-243: no hinge assign.
+  - MOB-243: no hinge assign. *(Decided 2026-12-18, MOB-243: and a
+    per-screen subscription with a native throttle; see decision 5.)*
   - MOB-244: a `kind:`, attached to the camera UI container, and optional.
   - MOB-245: the activation API is iOS 15.
 
@@ -890,6 +959,7 @@ repeats the simulator rows on a device.
 - **Hinge status.** UIKit has `unknown` and SwiftUI doesn't. MOB-243's
   `status` set (`:closed | :partially_open | :fully_open`) follows SwiftUI,
   so a UIKit-backed implementation must decide what `unknown` maps to.
+  *(Decided 2026-12-18, MOB-243: dropped, nothing sent; see decision 5.)*
 - **Compile-time guard (decision 8).** ObjC can test
   `__IPHONE_OS_VERSION_MAX_ALLOWED >= 270100`, since `__IPHONE_27_1` is
   defined. Swift's `#if canImport(UIKit.UIHinge)` is false even against

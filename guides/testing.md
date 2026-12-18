@@ -84,6 +84,29 @@ tree these helpers return is what `render/1` produced. On a device, read
 `Mob.Test.element_frames(node)`. See
 [Reserved regions and the fold](screen_lifecycle.md#reserved-regions-and-the-fold).
 
+### Testing hinge effects
+
+`change_hinge/2` moves iPhone Duo's hinge for a screen that subscribed with
+`Mob.Hinge.subscribe/2`: it calls
+`handle_info({:mob_hinge_change, hinge}, socket)` once, as native does after
+the subscription's throttle. A screen that didn't subscribe gets nothing, as
+on a device:
+
+```elixir
+test "the shutter opens with the fold" do
+  view = mount_screen(MyApp.ShutterScreen)
+  assert Mob.Hinge.subscribed?(view.socket)
+
+  view = change_hinge(view, %{status: :partially_open, angle: 90.0})
+  assert assigns(view).aperture == 0.5
+end
+```
+
+On the iPhone Duo simulator, fold the device and read the screen's assigns
+with `Mob.Test.assigns/1`; `Mob.Test.dropped_events/1` counts the readings
+the throttle dropped under `:hinge`. See
+[The hinge](screen_lifecycle.md#the-hinge).
+
 ### Testing async loading
 
 A screen that loads with `Mob.Socket.start_async/3` mounts in its loading
