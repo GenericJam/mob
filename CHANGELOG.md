@@ -8,7 +8,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
-## [0.9.45] - 2026-12-18
+## [Unreleased]
 
 ### Added
 - **iPhone Duo's hinge, for effects (MOB-243).** A screen that calls
@@ -26,6 +26,10 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   `Mob.ScreenCase.change_hinge/2` drives it in tests. See `Mob.Hinge` and
   "The hinge" in the screen lifecycle guide. **Needs a native rebuild**
   (`mix mob.deploy --native`).
+
+## [0.9.45] - 2026-12-18
+
+### Added
 - **`:reserved_regions`: iPhone Duo's fold and the camera areas, on every
   screen (MOB-202).** The socket carries `assigns.reserved_regions`, a list
   of `%{kind: :division | :occlusion, frame: {x, y, w, h}, margins:
