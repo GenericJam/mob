@@ -484,22 +484,100 @@ defmodule Mob.Renderer do
   # ── Tree preparation ──────────────────────────────────────────────────────
 
   defp prepare(%{type: type, props: props, children: children}, nif, platform, ctx) do
+    props =
+      if type == :arrangement, do: arrangement_props!(props, children, platform, ctx), else: props
+
     defaults = Map.get(@component_defaults, type, %{})
-    with_defaults = Map.merge(defaults, merge_style(props))
+    with_defaults = Map.merge(defaults, merge_style(type, props))
     with_theme_flags = inject_theme_flags(type, with_defaults, ctx)
     with_font_default = inject_font_default(with_theme_flags, ctx)
 
     %{
       "type" => Atom.to_string(type),
       "props" => prepare_props(type, with_font_default, nif, platform, ctx),
-      "children" => Enum.map(children, &prepare(&1, nif, platform, ctx))
+      "children" => prepare_children(type, children, nif, platform, ctx)
     }
+  end
+
+  # A sheet's content and an anchored panel (children[1]) are presented in
+  # their own host (a sheet controller, the root overlay, a Popup), not in the
+  # layout of a scroll around them, so they leave its scrolling context.
+  defp prepare_children(:anchored, [anchor, panel | rest], nif, platform, ctx) do
+    [
+      prepare(anchor, nif, platform, ctx),
+      prepare(panel, nif, platform, Map.delete(ctx, :scrolling))
+      | Enum.map(rest, &prepare(&1, nif, platform, ctx))
+    ]
+  end
+
+  defp prepare_children(type, children, nif, platform, ctx) do
+    child_ctx = child_ctx(type, ctx)
+    Enum.map(children, &prepare(&1, nif, platform, child_ctx))
+  end
+
+  # Scrolling containers an `:arrangement` may not sit in, at any depth. A
+  # `:list` is expanded to a `:lazy_list` before rendering; it is here for a
+  # tree handed to the renderer directly.
+  @scrolling_types [:scroll, :lazy_list, :list]
+
+  defp child_ctx(type, ctx) when type in @scrolling_types, do: Map.put(ctx, :scrolling, type)
+  defp child_ctx(:sheet, ctx), do: Map.delete(ctx, :scrolling)
+  defp child_ctx(_type, ctx), do: ctx
+
+  # MOB-203. Apple says not to put an arrangement inside a list or a scroll
+  # view, and its views must be exactly a primary and a secondary.
+  defp arrangement_props!(props, children, platform, ctx) do
+    case ctx do
+      %{scrolling: scroller} ->
+        raise ArgumentError,
+              "an Arrangement can't sit inside a #{inspect(scroller)} (at any depth): " <>
+                "Apple's arrangement must not be placed in scrolling content. " <>
+                "Put the Arrangement outside it and scroll inside a pane"
+
+      _ ->
+        :ok
+    end
+
+    case length(children) do
+      2 ->
+        # `style`/`axes` in an `:ios`/`:android` block are checked as that
+        # platform sees them, and the active platform's win here, so nothing
+        # unchecked reaches native.
+        for block <- [:ios, :android],
+            do: UI.normalize_arrangement_props!(with_block(props, block))
+
+        props
+        |> with_block(if(platform == :ios, do: :ios, else: :android))
+        |> UI.normalize_arrangement_props!()
+
+      n ->
+        raise ArgumentError,
+              "an Arrangement takes exactly two children, the primary and then the " <>
+                "secondary, got #{n}"
+    end
+  end
+
+  @arrangement_keys [:style, :axes]
+
+  defp with_block(props, block) do
+    case Map.get(props, block) do
+      %{} = overrides ->
+        props
+        |> Map.merge(Map.take(overrides, @arrangement_keys))
+        |> Map.put(block, Map.drop(overrides, @arrangement_keys))
+
+      _ ->
+        props
+    end
   end
 
   # A `%Mob.Style{}` under `:style` merges under the node's inline props, and
   # both over the component defaults: merged after the defaults, a default
-  # (`text_color: :on_surface`) would beat the style's own value.
-  defp merge_style(props) do
+  # (`text_color: :on_surface`) would beat the style's own value. An
+  # Arrangement's `:style` is its arrangement style, an atom.
+  defp merge_style(:arrangement, props), do: props
+
+  defp merge_style(_type, props) do
     case Map.pop(props, :style) do
       {%Style{props: style_props}, inline} -> Map.merge(style_props, inline)
       {nil, inline} -> inline
@@ -802,6 +880,9 @@ defmodule Mob.Renderer do
 
       {:allow, allow} when type == :web_view ->
         [{"allow", normalize_webview_allow!(allow)}]
+
+      {key, value} when type == :arrangement and key in [:style, :axes] ->
+        [{Atom.to_string(key), Atom.to_string(value)}]
 
       {:max_lines, nil} when type == :text ->
         []

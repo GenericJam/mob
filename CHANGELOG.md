@@ -25,6 +25,23 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   option on `mount_screen/4` and `change_reserved_regions/2`. See
   `Mob.ReservedRegions` and "Reserved regions and the fold" in the screen
   lifecycle guide.
+- **`<Arrangement>`: a primary and a secondary view that adapt to the window
+  and to iPhone Duo's fold (MOB-203).** Exactly two children, primary then
+  secondary; `style: :automatic | :split | :overlay` (default `:automatic`)
+  and, with `:split` or `:overlay`, `axes: :horizontal | :vertical | :both`.
+  Also `Mob.UI.arrangement/3`. On iOS 27.1 and later (an app built with the
+  27.1 SDK or later and mob_dev's SDK defines) it is Apple's
+  `ArrangementView`. Elsewhere, and on Android, mob lays it out by the rule
+  Apple's view follows with no fold: the window's size class picks side by
+  side or stacked, and the arrangement's own shape decides only in a
+  regular/regular window. **An iPhone in landscape, or an `axes` that rules
+  out the direction picked, shows the primary view only.** Rendering raises
+  for an arrangement inside a `Scroll` or list (sheet content and anchored
+  panels, which are presented outside it, excepted), a wrong number of
+  children, or an unknown `style`/`axes`. As a screen root or a root's child
+  it is left
+  out of the root's fold handling. Android needs the matching mob_new
+  template (`MobArrangement.kt`). See `:arrangement` in the components guide.
 
 ### Changed
 - **iOS: a screen root keeps its children off iPhone Duo's fold while the

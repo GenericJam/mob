@@ -39,6 +39,7 @@
         _anchoredEdgePadding = 8.0;
         _anchoredFlip = YES;
         _anchoredClamp = YES;
+        _arrangementStyle = @"automatic";
         _offsetY = 0.0;
         _clipWidth = 1.0;
         _clipHeight = 1.0;

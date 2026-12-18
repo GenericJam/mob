@@ -124,7 +124,16 @@ sources. Each correction is noted where it matters.
    can be restricted, and when it cannot split along its primary axis it
    shows only the primary view. Overlay layers primary over secondary when
    there is no active division, and puts them on either side of the fold
-   when there is one. Where an arrangement may sit is stated three
+   when there is one. *(Corrected 2026-12-18, MOB-203: what Apple wrote is
+   above; what Apple's view does on the iOS 27.3 simulator differs. The
+   window's size class, not only the container's aspect ratio, picks the
+   split direction: regular in both, the aspect ratio (a square stacks);
+   regular width only, side by side; regular height only, stacked whatever
+   the aspect ratio; compact in both, the primary view only. Restricted
+   `axes` that rule out the direction picked show the primary view only;
+   the view never falls back to the other direction. Overlay behaves as
+   written. Simulator only, hardware unverified (MOB-209). See the MOB-203
+   addendum.)* Where an arrangement may sit is stated three
    slightly different ways. The documentation article says to avoid placing
    one "inside a navigation split view, list, scroll view". 111463 says not
    to put navigation containers such as `NavigationSplitView`s *inside* an
@@ -210,7 +219,13 @@ tall outer display stacks its two views unless its axes are restricted. Both
 claims stay unverified until the 27.1 simulator is available. *(Corrected
 2026-12-17, MOB-205: the Duo simulator is now available, but neither claim
 was checked: no `ArrangementView` was built, so the closed-device
-arrangement behaviour stays open for MOB-203.)*
+arrangement behaviour stays open for MOB-203.)* *(Corrected 2026-12-18,
+MOB-203: on the Duo simulator a closed device does not simply collapse to
+the primary pane, and the published aspect-ratio rule doesn't predict it
+either. Closed in orientation A (compact width, regular height) a split
+arrangement stacks both views; closed in orientation B (compact in both) it
+shows the primary view only. Both follow from the size-class rule in the
+MOB-203 addendum. Hardware unverified (MOB-209).)*
 
 **Internal tension in 111461.** It says both "The inner display doesn't honor
 your supported interface orientations" and "iPhone Duo respects your
@@ -303,7 +318,16 @@ host needs it.
   `.axes(_:)`. Inference, from SwiftUI's `.automatic` convention: the default
   is `.automatic`, not `.split`. An `axes:` prop then has nothing to map to
   under the default style; MOB-203 must decide whether `style:` defaults to
-  `:automatic` and whether `axes:` requires an explicit style.)* Taps in either child go to the
+  `:automatic` and whether `axes:` requires an explicit style.)* *(Decided
+  2026-12-18, MOB-203: `style:` is `:automatic | :split | :overlay` and
+  defaults to `:automatic`, Apple's default, so mob passes Apple's model
+  through. `axes:` requires `style: :split` or `:overlay`; with no style or
+  `:automatic` it raises at render time, because Apple's automatic style
+  has nothing to take it, and silently dropping it would hide a mistake.
+  Without `axes:` a split or overlay uses Apple's default axes. On the iOS
+  27.3 simulator `.automatic` laid out exactly as `.split` in every case
+  tried (iPhone 17 portrait, Duo open, half-open and closed, fixed frames),
+  so the fallback treats it as split.)* Taps in either child go to the
   owning screen's pid, like taps anywhere else. MOB-203's draft API
   (`primary=`/`secondary=` props, `mode=`) is replaced by this.
 - **Placement rules are checked, not just documented.** MOB-203 should
@@ -315,7 +339,31 @@ host needs it.
   is the arrangement 111463's sample uses with `NavigationStack`. Apple's
   sources disagree about an arrangement inside a *navigation split view*,
   but mob has no split-view navigation container, so the question doesn't
-  arise.
+  arise. *(Decided 2026-12-18, MOB-203: `Mob.Renderer` raises an
+  `ArgumentError` for an arrangement inside a `:scroll`, `:lazy_list` or
+  `:list` at any depth, not only as a direct child, since Apple's rule is
+  about scrolling content and a Column inside a Scroll is still scrolling.
+  A Scroll inside a pane is fine, and so is a sheet's content or an
+  anchored panel inside a Scroll: both are presented in their own host,
+  outside the scroll's layout. Like every renderer error, the frame is
+  not committed and the sender logs it.)*
+- *(Decided 2026-12-18, MOB-203.)* **Backing view: SwiftUI's
+  `ArrangementView`, not `UIArrangementViewController`.** Mob renders each
+  screen as one SwiftUI tree. The SwiftUI view keeps both panes in that
+  tree, with their identity, environment and the screen's tap routing
+  unchanged; the controller would need a hosting controller per pane and
+  would split the panes' state out of the screen's tree. The UIKit twin
+  stays available should a host ever need it. It is compiled under
+  `#if MOB_IOS_SDK_27_1` and used under `if #available(iOS 27.1, *)`
+  (`ios/MobArrangement.swift`).
+- *(Decided 2026-12-18, MOB-203.)* **No double handling with the root's
+  fold layer (decision 4).** An arrangement places its own views around an
+  active division, so as a direct child of a fold-honoured root it is
+  exempt like a Spacer or a Scroll (`mobFoldExempt`) and may straddle the
+  fold, and an arrangement that is itself the screen root never gets the
+  fold host (`MobNodeView` hands it neither `screenRoot` nor `foldRoot`).
+  On the half-open Duo simulator both placements put the two views on
+  either side of the fold.
 - **Fallback where Apple's view doesn't exist**, which means iOS before 27.1
   and Android. On any iOS 27.1 device, folding or not, Apple's view is used
   and decides for itself. The fallback is **Apple's published split rule
@@ -328,7 +376,27 @@ host needs it.
   tablets in landscape" instead, which is a device-class rule that would
   make the same screen behave differently on an Android tablet and an iPad.
   The aspect-ratio rule is what Apple ships, so a screen written for Duo
-  gets the same layout everywhere a fold isn't present.
+  gets the same layout everywhere a fold isn't present. *(Corrected
+  2026-12-18, MOB-203: the aspect-only rule is what Apple published, not
+  what Apple's view does on the iOS 27.3 simulator (item 4's correction).
+  The reasoning above still holds, so the fallback follows what the view
+  does, and a screen behaves the same on 27.1+ and in the fallback:*
+  - *The direction comes from the window's size class, read from the same
+    source as `assigns.size_class`: SwiftUI's size-class environment on
+    iOS (the pair `MobRootView` reports), and on Android the activity
+    configuration against 600dp / 480dp, the breakpoints of mob's
+    `nif_size_class`. Only regular/regular looks at the arrangement's own
+    frame.*
+  - *Square tie-break: stacked, which is what Apple's view does (a 300×300
+    frame on the open Duo stacked; 300.5×300 went side by side).*
+  - *`axes` that rule out the picked direction show the primary only.*
+  - *Each view gets an equal half with its content at the top leading
+    corner, and overlay puts the primary over the secondary, both filling
+    the arrangement; both as Apple's view does with no active division.*
+  - *Consequence: an iPhone in landscape (compact/compact) shows the primary
+    view only, in Apple's view and the fallback alike; the docs say so.
+    The fallback is `ios/MobArrangementLayout.swift` and mob_new's
+    `MobArrangement.kt`.)*
 
 ### 3. `:reserved_regions` sits alongside `:safe_area` and is never merged into it
 
@@ -694,7 +762,7 @@ will be:
 | Primitive | Android today | Candidate mapping |
 |---|---|---|
 | `:reserved_regions` | always `[]` | `FoldingFeature.bounds` (window pixels) divided by display density → `frame` in dp; `isSeparating` → `active` |
-| `<Arrangement>` | Apple's split/overlay rule, no division | same rule, with a separating `FoldingFeature` band as the division |
+| `<Arrangement>` | Apple's split/overlay rule, no division *(Corrected 2026-12-18, MOB-203: the rule Apple's view follows on the simulator, keyed on mob's Android size class; see decision 2)* | same rule, with a separating `FoldingFeature` band as the division |
 | `{:mob_hinge_change, _}` | never sent | `FoldingFeature.State` gives only `FLAT`/`HALF_OPENED` (→ `:fully_open`/`:partially_open`); the angle would need `Sensor.TYPE_HINGE_ANGLE` |
 | `<SceneAccessory>` | renders nothing; availability never sent | no counterpart identified |
 | `:size_class` | per MOB-204 (Compose `WindowSizeClass`) | per MOB-204 |
@@ -744,6 +812,8 @@ source APIs.
   - MOB-202: the `active` flag; the narrower, provisional auto-honour and
     the open cases it must settle.
   - MOB-203: two children, `style`/`axes`, and the aspect-ratio fallback.
+    *(Corrected 2026-12-18, MOB-203: the size-class and aspect-ratio
+    fallback, as decision 2's correction says.)*
   - MOB-243: no hinge assign.
   - MOB-244: a `kind:`, attached to the camera UI container, and optional.
   - MOB-245: the activation API is iOS 15.
@@ -768,7 +838,8 @@ source APIs.
   `lock_orientation/1` on the inner display (no rotation). Still open:
   `ArrangementView` when closed (MOB-203, never built), `UIRequiresFullScreen`
   with Split View, and touch input on `CameraCaptureAccessory`, neither
-  exercised.)*
+  exercised.)* *(Corrected 2026-12-18, MOB-203: `ArrangementView` when
+  closed has now been checked on the simulator; see the MOB-203 addendum.)*
   The MOB-201 slice reports that GitHub's preview `xcode-27` runner image
   has Xcode 27.1 (27A9269) with the 27.1 SDK, but only the iOS 27.0
   simulator runtime. If that holds, CI can compile the 27.1 call sites but
@@ -893,3 +964,60 @@ are the two device orientations set through XCUIDevice. Safe area is
   it is `true` while closed, and the request is denied.
 - **MOB-631.** The template's theme bar ignores the side insets and sits
   under the vertical status bar and the outer camera.
+
+## Addendum (2026-12-18, MOB-203): Apple's ArrangementView on the simulator
+
+Sources, all **Simulator** (iOS 27.3, Xcode 27.3); nothing from hardware,
+which MOB-209 repeats:
+
+- **A probe app**: a bare SwiftUI app built against the 27.3 SDK whose whole
+  window is one `ArrangementView`. Each pane reported its global frame with
+  `onGeometryChange` and the `splitArrangementAxis` environment value, and
+  launch arguments set the style, the axes, a fixed frame for the
+  arrangement, and overrides of SwiftUI's `horizontalSizeClass` and
+  `verticalSizeClass` environment values.
+- **The MOB-203 demo**: a mob_new app (local mob with MOB-203) whose root
+  `Column` holds a header and a list/detail `<Arrangement>`, read over dist
+  with `Mob.Test.element_frames/1`, with real touches injected by
+  `Mob.Test.tap_id/2` in each pane. The PR has the readback table.
+
+What Apple's view did with **no active division** (frames in points):
+
+| Window (size class) | Arrangement | `.split` (and `.automatic`) |
+|---|---|---|
+| iPhone 17 portrait (c/r) | 402×778 | stacked, 389 each |
+| iPhone 17 portrait (c/r) | fixed 400×100, 301×300 | stacked |
+| iPhone 17 landscape (c/c) | 750×382; fixed 300×300 | primary only |
+| Duo closed A (c/r) | 382×644; fixed 400×200 | stacked |
+| Duo closed B (c/c) | 594×432; fixed 200×400 | primary only |
+| Duo open A (r/r) | 867×635 | side by side, 433.5 each |
+| Duo open A (r/r) | fixed 400×200 / 200×400 / 300×300 / 301×300 / 300.5×300 | side by side / stacked / stacked / side by side / side by side |
+| Duo open B (r/r) | fixed 400×200 | side by side |
+| Duo open B (r/r) | 669×835 | stacked, 417.5 each |
+
+- **The size class is read from SwiftUI's environment.** On the closed Duo
+  (c/r), overriding `horizontalSizeClass` to regular turned a 300×200
+  arrangement from stacked to side by side; overriding both to compact
+  showed the primary only; regular width with compact height put a 200×400
+  arrangement side by side.
+- **Axes.** `.split.axes(.vertical)` on the open Duo (wide) and
+  `.split.axes(.horizontal)` on a portrait iPhone or the closed Duo A show
+  the primary only. The direction is never switched to the permitted one.
+- **Panes.** Each pane's content is proposed the pane and placed at its top
+  leading corner; content that hugs stays there.
+- **The secondary leaves the hierarchy** when only the primary shows
+  (`onAppear` fired for the primary only).
+- **Overlay.** Both views fill the arrangement and the primary is drawn on
+  top, in every size class, axes or not. A touch on the secondary under an
+  opaque part of the primary goes to the primary.
+- **Active division (half-open).** Split puts the primary before the fold and
+  the secondary after it: in A, 0–455.5 and 495.5–867; in B, the region above
+  and below the band. A primary whose content is taller than the region
+  before the fold keeps its content's height and runs into the band (seen
+  with the demo's 293pt list when only 258.5pt were left above the fold).
+  Overlay puts the **secondary before** the fold and the **primary after**
+  it (A: secondary 0–455.5, primary 495.5–867; B: secondary above, primary
+  below). Axes ruling out the fold's direction show the primary only.
+- **Closed device.** See item 4's and the "Ticket claims" corrections: A
+  stacks, B shows the primary only. There is no collapse to the primary
+  that the size class doesn't explain.

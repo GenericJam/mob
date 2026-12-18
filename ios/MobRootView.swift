@@ -669,8 +669,8 @@ struct MobNodeView: View {
                 MobSheetView(node: node)
                     .ifLet(node.nativeViewId) { view, id in view.id(id) }
 
-            case .anchored:
-                MobAnchoredView(node: node)
+            case .anchored: MobAnchoredView(node: node)
+            case .arrangement: MobArrangementView(node: node) // MobArrangement.swift
 
             @unknown default:
                 EmptyView()

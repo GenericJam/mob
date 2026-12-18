@@ -59,6 +59,39 @@ defmodule Mob.Test.NativeSource do
   end
 
   @doc """
+  The innermost `#if` enclosing line `line_no` (1-based) of `lines`, as
+  `{directive, block}`: the directive line, trimmed, and the lines from it
+  down to `line_no`. `nil` when no `#if` encloses the line.
+
+  For asserting that SDK-gated code sits behind its compile-time guard and an
+  availability check inside it.
+  """
+  @spec enclosing_if([binary()], pos_integer()) :: {binary(), binary()} | nil
+  def enclosing_if(lines, line_no) do
+    lines
+    |> Enum.take(line_no)
+    |> Enum.with_index()
+    |> Enum.reverse()
+    |> Enum.reduce_while(0, fn {line, index}, depth ->
+      trimmed = String.trim(line)
+
+      cond do
+        String.starts_with?(trimmed, "#endif") -> {:cont, depth + 1}
+        String.starts_with?(trimmed, "#if") and depth == 0 -> {:halt, {index, trimmed}}
+        String.starts_with?(trimmed, "#if") -> {:cont, depth - 1}
+        true -> {:cont, depth}
+      end
+    end)
+    |> case do
+      {index, directive} ->
+        {directive, lines |> Enum.slice(index..(line_no - 1)) |> Enum.join("\n")}
+
+      _depth ->
+        nil
+    end
+  end
+
+  @doc """
   Byte offset of `needle` in `hay`.
 
   For asserting that one construct precedes another — a guard before the write

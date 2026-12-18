@@ -14,3 +14,4 @@ webview_lifecycle_test
 touch_throttle_test
 corner_clip_test
 event_drops_test
+arrangement_layout_test
