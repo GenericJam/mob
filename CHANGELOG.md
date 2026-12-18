@@ -36,8 +36,10 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   side or stacked, and the arrangement's own shape decides only in a
   regular/regular window. **An iPhone in landscape, or an `axes` that rules
   out the direction picked, shows the primary view only.** Rendering raises
-  for an arrangement inside a `Scroll` or list, a wrong number of children,
-  or an unknown `style`/`axes`. As a screen root or a root's child it is left
+  for an arrangement inside a `Scroll` or list (sheet content and anchored
+  panels, which are presented outside it, excepted), a wrong number of
+  children, or an unknown `style`/`axes`. As a screen root or a root's child
+  it is left
   out of the root's fold handling. Android needs the matching mob_new
   template (`MobArrangement.kt`). See `:arrangement` in the components guide.
 

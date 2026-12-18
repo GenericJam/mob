@@ -393,7 +393,9 @@ defmodule Mob.UI do
 
   Not inside a `Scroll`, a `List` or a `LazyList`, at any depth: Apple says
   not to put an arrangement in scrolling content, and `Mob.Renderer` raises
-  when one is. Scroll inside a pane instead. An arrangement that is a
+  when one is. Scroll inside a pane instead. Sheet content and anchored
+  panels are presented outside the scroll they are declared in, so an
+  arrangement inside one of those is allowed. An arrangement that is a
   screen's root, or a direct child of the root, is left alone by the root's
   fold handling (`respect_fold`): it handles the fold itself.
 
