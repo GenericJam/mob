@@ -17,7 +17,8 @@
 
 // What was dropped. Several senders share one kind: every scroll_* /
 // top_reached / scrolled_past semantic event is SCROLL, every swipe direction
-// is SWIPE, press_in and press_out are PRESS.
+// is SWIPE, press_in and press_out are PRESS. HINGE is a hinge reading held for
+// a subscribed screen's throttle and replaced by a newer one (MOB-243).
 typedef enum {
     MOB_DROP_TAP,
     MOB_DROP_PRESS,
@@ -38,6 +39,7 @@ typedef enum {
     MOB_DROP_POINTER_MOVE,
     MOB_DROP_TOUCH,
     MOB_DROP_COMPONENT,
+    MOB_DROP_HINGE,
     MOB_DROP_KIND_COUNT
 } MobDropKind;
 
@@ -61,7 +63,7 @@ typedef enum {
 static const char *const mob_drop_kind_names[MOB_DROP_KIND_COUNT] = {
     "tap",   "press",  "long_press",   "double_tap", "swipe",     "change", "focus",
     "blur",  "submit", "select",       "dismiss",    "compose",   "scroll", "drag",
-    "pinch", "rotate", "pointer_move", "touch",      "component",
+    "pinch", "rotate", "pointer_move", "touch",      "component", "hinge",
 };
 
 static const char *const mob_drop_reason_names[MOB_DROP_REASON_COUNT] = {

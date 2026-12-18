@@ -37,6 +37,7 @@ extern char *dlerror(void) __attribute__((weak));
 #import "MobDemo-Bridging-Header.h"
 #include "erl_nif.h"
 #include "mob_event_drops.h"
+#include "mob_hinge_gate.h"
 #include "mob_stored_queue.h"
 #include "mob_touch_throttle.h"
 #import <AVFoundation/AVFoundation.h>
@@ -3995,6 +3996,212 @@ void mob_notify_reserved_regions(const char *scene_id, NSArray *regions) {
                                         mob_reserved_regions_term(env, regions));
     mob_send_window_message(scene_id ? [NSString stringWithUTF8String:scene_id] : nil, env, msg);
     enif_free_env(env);
+}
+
+// ── hinge (MOB-243) ───────────────────────────────────────────────────────────
+//
+// iPhone Duo's hinge, for effects (decision 5 of
+// decisions/2026-10-01-fold-aware-layouts.md). MobHostingController observes it
+// with a UIHingeInteraction (iOS 27.1, behind MOB_IOS_SDK_27_1 on the Swift
+// side) and hands every reading to mob_notify_hinge with its window scene.
+// ObjC never names the 27.1 API: it keeps the readings and the subscribers.
+//
+// Only screens that subscribed (Mob.Hinge.subscribe/2) are sent anything, and
+// each through its own throttle (mob_hinge_gate.h): a status change at once,
+// angle moves at most once per throttle interval with the newest one sent when
+// it is up. Each is sent {mob_hinge, Status, AngleRadians}; Mob.Screen.Server
+// turns it into the screen's {:mob_hinge_change, %{status:, angle:}}.
+//
+// Everything here runs on the main thread: the interaction's handler does, and
+// the NIFs dispatch to it. No lock.
+
+@interface MobHingeSubscriber : NSObject {
+  @public
+    ErlNifPid pid;
+    MobHingeGate gate;
+}
+// The window scene the screen is in; nil for the default window, as
+// size_class/0 and reserved_regions/0 read it.
+@property(nonatomic, copy, nullable) NSString *sceneId;
+@property(nonatomic) BOOL flushScheduled;
+@end
+
+@implementation MobHingeSubscriber
+@end
+
+static NSMutableArray<MobHingeSubscriber *> *g_hinge_subscribers;
+// The latest reading of each window that has a hinge, @[status, angle], keyed
+// weakly by its UIWindowScene. A window without one has no entry.
+static NSMapTable<UIWindowScene *, NSArray<NSNumber *> *> *g_hinge_readings;
+
+static void mob_hinge_state_init(void) {
+    if (g_hinge_subscribers)
+        return;
+    g_hinge_subscribers = [NSMutableArray array];
+    g_hinge_readings = [NSMapTable weakToStrongObjectsMapTable];
+}
+
+static const char *mob_hinge_status_atom(NSInteger status) {
+    switch (status) {
+    case MobHingeStatusClosed:
+        return "closed";
+    case MobHingeStatusPartiallyOpen:
+        return "partially_open";
+    case MobHingeStatusFullyOpen:
+        return "fully_open";
+    default:
+        return NULL;
+    }
+}
+
+// Send one reading to one screen. NO when the screen is gone: it is dropped
+// from the subscribers, since a screen killed without running terminate/2
+// never unsubscribed. That is the only cleanup for such a screen (there is no
+// process monitor): until a reading for its window is sent, its entry stays,
+// one small object per screen killed while subscribed, never sent to after a
+// failed send. On a device without a hinge nothing is ever sent, so those
+// entries stay for the app's life; they are bounded by the number of killed
+// subscribed screens.
+static BOOL mob_hinge_send(MobHingeSubscriber *sub, int status, double angle) {
+    const char *name = mob_hinge_status_atom(status);
+    if (!name)
+        return YES;
+    ErlNifEnv *env = enif_alloc_env();
+    ERL_NIF_TERM msg = enif_make_tuple3(env, enif_make_atom(env, "mob_hinge"),
+                                        enif_make_atom(env, name), enif_make_double(env, angle));
+    int sent = enif_send(NULL, &sub->pid, env, msg);
+    enif_free_env(env);
+    if (!sent)
+        [g_hinge_subscribers removeObjectIdenticalTo:sub];
+    return sent != 0;
+}
+
+// The trailing edge of a subscriber's throttle: send the reading it held once
+// its interval is up. One pending dispatch per subscriber at a time.
+static void mob_hinge_schedule_flush(MobHingeSubscriber *sub, int64_t wait_ns) {
+    if (sub.flushScheduled)
+        return;
+    sub.flushScheduled = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait_ns), dispatch_get_main_queue(), ^{
+      sub.flushScheduled = NO;
+      if ([g_hinge_subscribers indexOfObjectIdenticalTo:sub] == NSNotFound)
+          return;
+      int status = 0;
+      double angle = 0;
+      int64_t wait = 0;
+      if (mob_hinge_gate_due(&sub->gate, (int64_t)mob_now_ns(), &status, &angle, &wait))
+          mob_hinge_send(sub, status, angle);
+      else if (wait > 0)
+          mob_hinge_schedule_flush(sub, wait);
+    });
+}
+
+// Put one reading through one subscriber's throttle.
+static void mob_hinge_offer(MobHingeSubscriber *sub, int status, double angle) {
+    int64_t wait_ns = 0;
+    int superseded = 0;
+    MobHingeVerdict verdict = mob_hinge_gate_offer(&sub->gate, (int64_t)mob_now_ns(), status, angle,
+                                                   &wait_ns, &superseded);
+    if (superseded)
+        mob_drop_record(MOB_DROP_HINGE, MOB_DROP_THROTTLED);
+    if (verdict == MOB_HINGE_SEND)
+        mob_hinge_send(sub, status, angle);
+    else if (verdict == MOB_HINGE_HOLD)
+        mob_hinge_schedule_flush(sub, wait_ns);
+}
+
+void mob_notify_hinge(UIWindowScene *scene, MobHingeStatus status, double angle) {
+    if (!scene)
+        return;
+    mob_hinge_state_init();
+    if (!mob_hinge_status_atom(status)) {
+        [g_hinge_readings removeObjectForKey:scene];
+        return;
+    }
+    [g_hinge_readings setObject:@[ @(status), @(angle) ] forKey:scene];
+    // Before the BEAM is up nobody has subscribed, and erts can't be called
+    // (MOB-199).
+    if (!mob_runtime_up())
+        return;
+    for (MobHingeSubscriber *sub in [g_hinge_subscribers copy])
+        if (mob_window_scene_for(sub.sceneId) == scene)
+            mob_hinge_offer(sub, (int)status, angle);
+}
+
+static void mob_hinge_forget(const ErlNifPid *pid) {
+    for (MobHingeSubscriber *sub in [g_hinge_subscribers copy])
+        if (enif_compare_pids(&sub->pid, pid) == 0)
+            [g_hinge_subscribers removeObjectIdenticalTo:sub];
+}
+
+// hinge_subscribe(SceneId | nil, ThrottleMs): subscribe the calling process to
+// that window's hinge, replacing any subscription it had. The window's current
+// reading, if it has one, is sent at once, so a screen need not wait for the
+// hinge to move. Returns ok; nothing is ever sent for a window without a hinge.
+static ERL_NIF_TERM nif_hinge_subscribe(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    NSString *sceneId = nil;
+    if (!enif_is_identical(argv[0], enif_make_atom(env, "nil"))) {
+        sceneId = mob_scene_id_from_term(env, argv[0]);
+        if (!sceneId)
+            return enif_make_badarg(env);
+    }
+    int throttle_ms = 0;
+    if (!enif_get_int(env, argv[1], &throttle_ms) || throttle_ms < MOB_HINGE_MIN_THROTTLE_MS)
+        return enif_make_badarg(env);
+    ErlNifPid pid;
+    if (!enif_self(env, &pid))
+        return enif_make_badarg(env);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      mob_hinge_state_init();
+      mob_hinge_forget(&pid);
+      MobHingeSubscriber *sub = [MobHingeSubscriber new];
+      sub->pid = pid;
+      sub->gate = mob_hinge_gate_init(throttle_ms);
+      sub.sceneId = sceneId;
+      [g_hinge_subscribers addObject:sub];
+      NSArray<NSNumber *> *reading = [g_hinge_readings objectForKey:mob_window_scene_for(sceneId)];
+      if (reading)
+          mob_hinge_offer(sub, reading[0].intValue, reading[1].doubleValue);
+    });
+    return enif_make_atom(env, "ok");
+}
+
+// hinge_unsubscribe(): the calling process gets nothing more. A reading
+// already sent can still arrive; Mob.Screen.Server drops it.
+static ERL_NIF_TERM nif_hinge_unsubscribe(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    ErlNifPid pid;
+    if (!enif_self(env, &pid))
+        return enif_make_badarg(env);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      mob_hinge_state_init();
+      mob_hinge_forget(&pid);
+    });
+    return enif_make_atom(env, "ok");
+}
+
+// hinge/0 reads the default window's hinge, hinge/1 scene SceneId's:
+// {Status, AngleRadians}, or nil when that window has no hinge reading: no
+// hinge, iOS before 27.1, an app built without the 27.1 SDK, no window yet, a
+// scene native doesn't know, or no answer from the main thread within the
+// bounded wait nif_safe_area explains.
+static ERL_NIF_TERM nif_hinge(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    NSString *sceneId = argc == 1 ? mob_scene_id_from_term(env, argv[0]) : nil;
+    if (argc == 1 && !sceneId)
+        return enif_make_badarg(env);
+    __block NSArray<NSNumber *> *reading = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      mob_hinge_state_init();
+      UIWindowScene *scene = mob_window_scene_for(sceneId);
+      if (scene)
+          reading = [g_hinge_readings objectForKey:scene];
+      dispatch_semaphore_signal(done);
+    });
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC));
+    if (dispatch_semaphore_wait(done, deadline) != 0 || !reading)
+        return enif_make_atom(env, "nil");
+    return enif_make_tuple2(env, enif_make_atom(env, mob_hinge_status_atom(reading[0].intValue)),
+                            enif_make_double(env, reading[1].doubleValue));
 }
 
 // ── NIF: log/1 ────────────────────────────────────────────────────────────────
@@ -11021,6 +11228,10 @@ static ErlNifFunc nif_funcs[] = {
     {"size_class", 1, nif_size_class, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"reserved_regions", 0, nif_reserved_regions, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"reserved_regions", 1, nif_reserved_regions, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"hinge", 0, nif_hinge, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"hinge", 1, nif_hinge, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"hinge_subscribe", 2, nif_hinge_subscribe, 0},
+    {"hinge_unsubscribe", 0, nif_hinge_unsubscribe, 0},
     {"scenes", 0, nif_scenes, 0},
     {"scene_request", 0, nif_scene_request, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"scene_multiple_supported", 0, nif_scene_multiple_supported, ERL_NIF_DIRTY_JOB_IO_BOUND},

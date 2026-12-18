@@ -187,6 +187,7 @@ defmodule Mob.MixProject do
         Core: [
           Mob,
           Mob.App,
+          Mob.Hinge,
           Mob.ReservedRegions,
           Mob.Screen,
           Mob.ScreenState,

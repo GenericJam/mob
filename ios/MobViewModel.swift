@@ -271,7 +271,52 @@ public class MobHostingController: UIHostingController<MobRootView> {
         edgePan.edges = .left
         view.addGestureRecognizer(edgePan)
         mobObserveSystemBars()
+        mobObserveHinge()
     }
+
+    // MOB-243: iPhone Duo's hinge. The interaction stays on the view for the
+    // controller's life, as in Apple's sample: UIKit calls the handler with the
+    // window's reading when it joins a window and then only while the hinge
+    // moves, so a window nobody subscribed to costs one cached reading per
+    // update and sends nothing. mob_nif.m keeps the reading (hinge/0,1) and
+    // sends it to subscribed screens through each one's throttle.
+    //
+    // The API is iOS 27.1 and exists only in the 27.1 SDK: compiled in only
+    // when mob_dev's build defines MOB_IOS_SDK_27_1 and installed only on iOS
+    // 27.1 or later. Elsewhere there is no interaction and no reading.
+    private func mobObserveHinge() {
+        #if MOB_IOS_SDK_27_1
+        if #available(iOS 27.1, *) {
+            view.addInteraction(UIHingeInteraction { [weak self] _, update in
+                self?.mobReportHinge(update.hinge)
+            })
+        }
+        #endif
+    }
+
+    #if MOB_IOS_SDK_27_1
+    /// Hand one reading to mob_nif.m with this controller's window scene. A
+    /// nil hinge (no hinge, or the interaction left the window) clears the
+    /// window's reading. UIKit's `unknown` status carries nothing a screen
+    /// can use, and SwiftUI's `DeviceHinge` has no such status, so that
+    /// reading is dropped and the window keeps its last known one.
+    @available(iOS 27.1, *)
+    private func mobReportHinge(_ hinge: UIHinge?) {
+        guard let scene = viewIfLoaded?.window?.windowScene else { return }
+        guard let hinge else {
+            mob_notify_hinge(scene, .none, 0)
+            return
+        }
+        let status: MobHingeStatus
+        switch hinge.status {
+        case .closed: status = .closed
+        case .partiallyOpen: status = .partiallyOpen
+        case .fullyOpen: status = .fullyOpen
+        default: return
+        }
+        mob_notify_hinge(scene, status, Double(hinge.angle))
+    }
+    #endif
 
     private static func mobSizeClassName(_ sizeClass: UIUserInterfaceSizeClass) -> String? {
         switch sizeClass {

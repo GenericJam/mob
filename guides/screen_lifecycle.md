@@ -423,6 +423,51 @@ Under `Mob.ScreenCase`, `mount_screen/4` takes `reserved_regions:` and
 `change_reserved_regions/2` simulates a change; see the
 [testing guide](testing.md).
 
+## The hinge
+
+iPhone Duo's hinge angle is for effects that follow the fold: parallax, a
+cover animation, a pitch bend while the device is half open, a shutter that
+opens as it widens. It is not for layout, so there is no hinge assign: lay
+out with `:size_class`, `:reserved_regions` and `<Arrangement>` above. A
+screen that wants the hinge subscribes:
+
+```elixir
+def mount(_params, _session, socket) do
+  {:ok, socket |> Mob.Hinge.subscribe() |> Mob.Socket.assign(:aperture, 0.0)}
+end
+
+def handle_info({:mob_hinge_change, %{status: _status, angle: angle}}, socket) do
+  {:noreply, Mob.Socket.assign(socket, :aperture, angle / 180.0)}
+end
+```
+
+`status` is `:closed`, `:partially_open` or `:fully_open`, and `angle` is in
+degrees, `0.0` closed to `180.0` fully open. The first message comes as soon
+as the screen subscribes, with the hinge as it is; after that, one per
+change. Only subscribed screens get these, from the window they are in.
+
+UIKit reports the hinge while it moves, at its own pace (about 30 readings a
+second on the iPhone Duo simulator). A status change is sent at once; angle
+changes at most once every 16 ms (60 Hz), and the last message always holds
+the angle the hinge stopped at. `Mob.Hinge.subscribe(socket, throttle: 100)`
+asks for fewer. `Mob.Hinge.unsubscribe/1` stops them; a screen that stops is
+unsubscribed. Don't infer the status from the angle: UIKit's status lags the
+angle in both directions.
+
+A subscription belongs to the screen's process, not to what is on show: a
+screen covered by a push, or in a tab that isn't selected, keeps getting
+messages and re-rendering for them. A screen that only wants the hinge while
+visible unsubscribes when it is covered and subscribes again when it is back.
+
+`Mob.Hinge.current/1` reads the hinge now, or `nil` with no reading. On every
+device without a hinge, on Android, and on iOS before 27.1 or in an app built
+without the 27.1 SDK and mob_dev's SDK defines, nothing is ever sent and
+`current/1` is `nil`. The design is decision 5 of
+`decisions/2026-10-01-fold-aware-layouts.md`.
+
+Under `Mob.ScreenCase`, `change_hinge/2` delivers a reading to a subscribed
+screen; see the [testing guide](testing.md).
+
 ## Crashes and restarts
 
 A crash in a screen callback kills that screen's process only. The router
