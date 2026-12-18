@@ -41,6 +41,12 @@ defmodule Mob.Hinge do
   never woken by the hinge. `unsubscribe/1` stops the messages; a screen that
   stops is unsubscribed.
 
+  A subscription belongs to the screen's process, not to what is on show. A
+  screen covered by a pushed screen, or in a tab that isn't selected, keeps
+  getting messages and keeps re-rendering for them (frames nobody sees). A
+  screen that only wants the hinge while it is visible unsubscribes when it
+  pushes or is covered, and subscribes again when it is back.
+
   ## Rate
 
   UIKit reports the hinge "while the hinge is moving, at a pace the system
@@ -86,6 +92,8 @@ defmodule Mob.Hinge do
 
   @statuses [:closed, :partially_open, :fully_open]
   @min_throttle_ms 16
+  # Well inside the NIF's int; a slower hinge effect isn't an effect.
+  @max_throttle_ms 60_000
 
   @doc """
   Subscribe the screen to its window's hinge and return the socket. Call it
@@ -95,8 +103,9 @@ defmodule Mob.Hinge do
   Options:
 
     * `:throttle` — the least time between two angle messages, in
-      milliseconds. Default and minimum `#{@min_throttle_ms}` (60 Hz). Status
-      changes are never throttled.
+      milliseconds, from `#{@min_throttle_ms}` (the default, 60 Hz) to
+      `#{@max_throttle_ms}` (one a minute). Status changes are never
+      throttled.
 
   Subscribing again replaces the options. Does nothing on a device without a
   hinge.
@@ -105,9 +114,9 @@ defmodule Mob.Hinge do
   def subscribe(%Mob.Socket{} = socket, opts \\ []) do
     throttle = opts |> Keyword.validate!(throttle: @min_throttle_ms) |> Keyword.fetch!(:throttle)
 
-    unless is_integer(throttle) and throttle >= @min_throttle_ms do
+    unless is_integer(throttle) and throttle in @min_throttle_ms..@max_throttle_ms do
       raise ArgumentError,
-            "throttle must be an integer of at least #{@min_throttle_ms} (ms), " <>
+            "throttle must be an integer from #{@min_throttle_ms} to #{@max_throttle_ms} (ms), " <>
               "got: #{inspect(throttle)}"
     end
 

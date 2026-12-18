@@ -454,6 +454,11 @@ asks for fewer. `Mob.Hinge.unsubscribe/1` stops them; a screen that stops is
 unsubscribed. Don't infer the status from the angle: UIKit's status lags the
 angle in both directions.
 
+A subscription belongs to the screen's process, not to what is on show: a
+screen covered by a push, or in a tab that isn't selected, keeps getting
+messages and re-rendering for them. A screen that only wants the hinge while
+visible unsubscribes when it is covered and subscribes again when it is back.
+
 `Mob.Hinge.current/1` reads the hinge now, or `nil` with no reading. On every
 device without a hinge, on Android, and on iOS before 27.1 or in an app built
 without the 27.1 SDK and mob_dev's SDK defines, nothing is ever sent and

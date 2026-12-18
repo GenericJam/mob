@@ -69,6 +69,12 @@ static inline MobHingeVerdict mob_hinge_gate_offer(MobHingeGate *gate, int64_t n
         return MOB_HINGE_SAME;
     if (!gate->sent || status != gate->last_status || now_ns - gate->last_ns >= gate->throttle_ns) {
         *superseded = gate->pending;
+        // Back where it was while a reading was held: the held one is stale
+        // and the screen already has this one.
+        if (mob_hinge_gate_is_last(gate, status, angle)) {
+            gate->pending = 0;
+            return MOB_HINGE_SAME;
+        }
         mob_hinge_gate_mark_sent(gate, now_ns, status, angle);
         return MOB_HINGE_SEND;
     }

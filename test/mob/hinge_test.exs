@@ -140,15 +140,20 @@ defmodule Mob.HingeTest do
       assert [{_, {:subscribe, nil, 16}}] = Nif.calls()
     end
 
-    test "a throttle faster than 60 Hz, or an unknown option, is refused" do
+    test "a throttle faster than 60 Hz or slower than a minute, or an unknown option, is refused" do
       socket = Mob.Socket.new(Screen)
 
-      assert_raise ArgumentError, ~r/at least 16/, fn ->
+      assert_raise ArgumentError, ~r/from 16 to 60000/, fn ->
         Mob.Hinge.subscribe(socket, throttle: 8)
       end
 
-      assert_raise ArgumentError, ~r/at least 16/, fn ->
+      assert_raise ArgumentError, ~r/from 16 to 60000/, fn ->
         Mob.Hinge.subscribe(socket, throttle: 16.0)
+      end
+
+      # Over the NIF's int it would crash the screen after its callback.
+      assert_raise ArgumentError, ~r/from 16 to 60000/, fn ->
+        Mob.Hinge.subscribe(socket, throttle: 2_147_483_648)
       end
 
       assert_raise ArgumentError, fn -> Mob.Hinge.subscribe(socket, rate: 60) end
@@ -324,6 +329,64 @@ defmodule Mob.HingeTest do
 
       refute source =~ ~s|"mob_hinge"|
     end
+  end
+
+  # ── A screen started before a hot push of this field ──────────────────────
+
+  defmodule Repo do
+    use Ecto.Repo, otp_app: :mob_hinge_test, adapter: Ecto.Adapters.SQLite3
+  end
+
+  defmodule Persisted do
+    @moduledoc false
+    use Mob.Screen, vsn: 1
+
+    def mount(_p, _s, socket), do: {:ok, Mob.Socket.assign(socket, :count, 41)}
+    def handle_info(:bump, socket), do: {:noreply, Mob.Socket.assign(socket, :count, 42)}
+    def handle_info(_other, socket), do: {:noreply, socket}
+    def render(assigns), do: %{type: :text, props: %{text: "#{assigns.count}"}, children: []}
+  end
+
+  # A screen process that was running when a mob with the :hinge field was
+  # hot-pushed holds a struct without the key. Every callback, its terminate
+  # and its state dump must still work.
+  test "a screen without the :hinge field survives a hot reload and still dumps its state" do
+    db = System.tmp_dir!() <> "/mob_hinge_#{System.unique_integer([:positive])}.db"
+    Application.put_env(:mob_hinge_test, Repo, database: db, pool_size: 1)
+    Application.put_env(:mob, :repo, Repo)
+    start_supervised!(Repo)
+
+    Repo.query!(
+      "CREATE TABLE IF NOT EXISTS mob_screen_states (key TEXT PRIMARY KEY NOT NULL, " <>
+        "vsn INTEGER NOT NULL DEFAULT 0, data BLOB NOT NULL, updated_at INTEGER NOT NULL)",
+      []
+    )
+
+    on_exit(fn ->
+      Application.delete_env(:mob, :repo)
+      Application.delete_env(:mob_hinge_test, Repo)
+      File.rm(db)
+    end)
+
+    {:ok, _} = Nif.start()
+    {:ok, pid} = Mob.Router.start_root(Persisted, %{}, nif: Nif)
+    screen = Mob.Router.get_screen_pid(pid)
+
+    :sys.replace_state(screen, &Map.delete(&1, :hinge))
+    refute Map.has_key?(:sys.get_state(screen), :hinge)
+
+    Mob.Screen.Server.hot_reload(screen)
+    send(screen, :bump)
+    assert :sys.get_state(screen).socket.assigns.count == 42
+    assert Mob.Router.get_screen_pid(pid) == screen, "the screen crashed and was restarted"
+
+    # Only terminate/2's dump can write the row now.
+    Mob.ScreenState.delete(Persisted, Mob.Socket.new(Persisted))
+    ref = Process.monitor(screen)
+    Mob.Test.ProcessHelpers.stop_root(pid)
+    assert_receive {:DOWN, ^ref, :process, ^screen, _}, 2_000
+
+    assert {:ok, 1, %{count: 42}} = Mob.ScreenState.load(Persisted, Mob.Socket.new(Persisted))
   end
 
   test "valid?/1 accepts the message's shape and nothing looser" do

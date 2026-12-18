@@ -609,12 +609,11 @@ defmodule Mob.Screen.Server do
   # the screen unsubscribed was on its way before native heard, and is
   # dropped: an unsubscribed screen gets nothing. A malformed one is a native
   # bug, and a screen must not die of it.
-  defp do_handle_info({:mob_hinge, status, radians}, %{hinge: nil} = state)
-       when is_atom(status) and is_number(radians),
-       do: {:noreply, state}
-
   defp do_handle_info({:mob_hinge, status, radians}, state) do
-    case Mob.Hinge.from_native(status, radians) do
+    case Map.get(state, :hinge) && Mob.Hinge.from_native(status, radians) do
+      nil ->
+        {:noreply, state}
+
       {:ok, hinge} ->
         forward({:mob_hinge_change, hinge}, state)
 
@@ -715,8 +714,9 @@ defmodule Mob.Screen.Server do
     # state dump or terminate/2 can't leave it up.
     Mob.Alert.__close_all__(state.socket, state.nif)
     # MOB-243. Native would drop a dead subscriber at its next send anyway;
-    # this stops the throttle holding a reading for nobody.
-    if state.hinge, do: Mob.Hinge.observe(state.nif, nil)
+    # this stops the throttle holding a reading for nobody. Map.get: a screen
+    # started before a hot push of this field has no :hinge key.
+    if Map.get(state, :hinge), do: Mob.Hinge.observe(state.nif, nil)
 
     if Map.get(state, :persist_on_terminate, true) and state.module.__mob_persist__() do
       Mob.ScreenState.dump(state.module, state.socket)
@@ -758,11 +758,13 @@ defmodule Mob.Screen.Server do
         nil -> nil
       end
 
-    if wanted == state.hinge do
+    # Map.get/put, not state.hinge: a screen process started before a hot push
+    # that added the field holds a struct without the key.
+    if wanted == Map.get(state, :hinge) do
       state
     else
       Mob.Hinge.observe(state.nif, wanted)
-      %{state | hinge: wanted}
+      Map.put(state, :hinge, wanted)
     end
   end
 

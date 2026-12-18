@@ -132,6 +132,18 @@ int main(void) {
     CHECK(!mob_hinge_gate_due(&gate, MS(16), &status, &angle, &wait) && wait == 0,
           "back where it was: the trailing edge has nothing new");
 
+    // Back to the last reading sent, after the interval, while a newer one is
+    // held: nothing is sent, and the held one is dropped.
+    gate = mob_hinge_gate_init(16);
+    mob_hinge_gate_offer(&gate, MS(0), PARTIALLY_OPEN, 1.0, &wait, &superseded);
+    mob_hinge_gate_offer(&gate, MS(4), PARTIALLY_OPEN, 1.1, &wait, &superseded);
+    CHECK(mob_hinge_gate_offer(&gate, MS(17), PARTIALLY_OPEN, 1.0, &wait, &superseded) ==
+              MOB_HINGE_SAME,
+          "a return to the last reading sent is not sent again");
+    CHECK(superseded, "the held reading is counted as dropped");
+    CHECK(!mob_hinge_gate_due(&gate, MS(40), &status, &angle, &wait) && wait == 0,
+          "and nothing stale is sent at the trailing edge");
+
     // A slower screen: 100 ms.
     gate = mob_hinge_gate_init(100);
     mob_hinge_gate_offer(&gate, MS(0), PARTIALLY_OPEN, 1.0, &wait, &superseded);

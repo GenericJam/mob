@@ -674,7 +674,8 @@ parts it left open.
   `Mob.Event.Throttle`'s terms, as for `:drag`), with the newest held reading
   sent when the interval is up, so the last message is where the hinge
   stopped; a repeat of the last reading is not sent. A screen can ask for a
-  slower rate (`throttle: 100`); nothing faster than 16 ms is accepted. Held
+  slower rate (`throttle: 100`); nothing faster than 16 ms or slower than
+  60 s (one a minute, well inside the NIF's int) is accepted. Held
   readings that a newer one replaces are counted as `:hinge`/`:throttled`
   in `Mob.Test.dropped_events/1`. The throttle is not `Mob.Event.Throttle`
   itself: that configures render-tree props, and its `debounce`/`delta`

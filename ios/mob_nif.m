@@ -4056,7 +4056,12 @@ static const char *mob_hinge_status_atom(NSInteger status) {
 
 // Send one reading to one screen. NO when the screen is gone: it is dropped
 // from the subscribers, since a screen killed without running terminate/2
-// never unsubscribed.
+// never unsubscribed. That is the only cleanup for such a screen (there is no
+// process monitor): until a reading for its window is sent, its entry stays,
+// one small object per screen killed while subscribed, never sent to after a
+// failed send. On a device without a hinge nothing is ever sent, so those
+// entries stay for the app's life; they are bounded by the number of killed
+// subscribed screens.
 static BOOL mob_hinge_send(MobHingeSubscriber *sub, int status, double angle) {
     const char *name = mob_hinge_status_atom(status);
     if (!name)
