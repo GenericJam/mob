@@ -2073,6 +2073,9 @@ private struct MobTextField: View {
             .disabled(node.disabled)
             .keyboardType(keyboardType)
             .textContentType(textContentType)
+            .textInputAutocapitalization(node.uppercase ? .characters : (node.keyboardTypeStr == "email" || node.keyboardTypeStr == "url" || node.autocapitalizeNone) ? .never : nil)
+            .autocorrectionDisabled(node.uppercase || node.keyboardTypeStr == "email" || node.keyboardTypeStr == "url" || node.autocorrectOff)
+            .ifLet(node.accessibilityLabel) { view, label in view.accessibilityLabel(label) }
             .submitLabel(submitLabel)
             .onSubmit {
                 let changed = text != lastSentText
@@ -2088,6 +2091,14 @@ private struct MobTextField: View {
             // last delivered value so the UIKit field's final pre-blur flush
             // is exactly-once even if editingChanged races it.
             .onChange(of: text) { oldValue, newValue in
+                // Rewriting `text` re-enters this handler, which reports the uppercased value.
+                if node.uppercase {
+                    let value = newValue.uppercased()
+                    if value != newValue {
+                        text = value
+                        return
+                    }
+                }
                 // Multi-line `max_length` (single-line is the UIKit field's):
                 // reject a lengthening user edit, as the UIKit delegate does.
                 // Programmatic re-seeds set lastSentText before writing text,
@@ -2228,7 +2239,14 @@ private struct MobToggle: View {
             // No label (MOB-569): only the switch, hugging it. The stock Toggle
             // keeps its label + spacer layout even for "", so it filled the row.
             .ifLet(label.isEmpty ? () : nil) { view, _ in view.labelsHidden() }
-            .frame(maxWidth: label.isEmpty ? nil : .infinity, alignment: .leading)
+            // A `width` sizes the toggle; without it the Toggle is greedy, and
+            // a row beside a text label gave the label only half the width.
+            .ifLet(node.fixedWidth > 0 ? CGFloat(node.fixedWidth) : nil) { view, width in
+                view.labelsHidden().frame(width: width, alignment: .trailing)
+            }
+            .ifLet(node.fixedWidth > 0 ? nil : ()) { view, _ in
+                view.frame(maxWidth: label.isEmpty ? nil : .infinity, alignment: .leading)
+            }
             // issues.md #8: SwiftUI's Toggle("Label", …) initializer does
             // not propagate the label string into the underlying control's
             // accessibilityLabel — the AX tree exposes the visual Text as

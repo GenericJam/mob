@@ -2520,6 +2520,18 @@ static MobNode *mob_node_from_dict(NSDictionary *dict) {
                     [iconName isKindOfClass:[NSString class]] ? iconName : [iconName description];
         }
 
+        id uppercase = props[@"uppercase"];
+        if ([uppercase isKindOfClass:[NSNumber class]])
+            node.uppercase = [uppercase boolValue];
+
+        id autocapitalize = props[@"autocapitalize"];
+        if ([autocapitalize isKindOfClass:[NSString class]])
+            node.autocapitalizeNone = [autocapitalize isEqualToString:@"none"];
+
+        id autocorrect = props[@"autocorrect"];
+        if ([autocorrect isKindOfClass:[NSNumber class]])
+            node.autocorrectOff = ![autocorrect boolValue];
+
         id keyboardType = pv[MOB_PROP_keyboard];
         if ([keyboardType isKindOfClass:[NSString class]])
             node.keyboardTypeStr = keyboardType;

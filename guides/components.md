@@ -691,6 +691,8 @@ An editable text input. Has defaults injected by the renderer (surface_raised ba
 | `on_focus` | `{pid, tag}` | Fires when the field gains focus. Delivers `{:focus, tag}`. |
 | `on_blur` | `{pid, tag}` | Fires when the field loses focus. Delivers `{:blur, tag}`. |
 | `secure` | boolean | Password masking |
+| `autocapitalize` | `:none` | No capitalized first letter, on any keyboard (a search field). The email and url keyboards already have none. |
+| `autocorrect` | boolean | `false` turns off autocorrect and spell-check underlines. |
 | `keyboard` | `:default` / `:number` / `:decimal` / `:email` / `:phone` / `:url` | Keyboard variant (see the [styling guide](styling.md#input-props-text_field) for the native keyboard each maps to) |
 | `background` | color | Background (default `:surface_raised`) |
 | `text_color` | color | Input text color (default `:on_surface`) |

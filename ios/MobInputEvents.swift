@@ -591,8 +591,18 @@ struct MobComposingTextField: UIViewRepresentable {
         // default heuristic). See the property comment above.
         field.textContentType = textContentType
         field.isSecureTextEntry = node.isSecure
-        field.autocorrectionType = .default
-        field.autocapitalizationType = .sentences
+        field.autocorrectionType = node.uppercase || node.keyboardTypeStr == "email" || node.autocorrectOff ? .no : .default
+        if node.uppercase {
+            field.autocapitalizationType = .allCharacters
+        } else if node.keyboardTypeStr == "email" || node.autocapitalizeNone {
+            field.autocapitalizationType = .none
+        } else {
+            field.autocapitalizationType = .sentences
+        }
+        // Spell-check underlines go with autocorrect.
+        field.spellCheckingType = node.autocorrectOff ? .no : .default
+        // The SwiftUI modifier does not reach the wrapped UIKit field.
+        field.accessibilityLabel = node.accessibilityLabel
 
         // The same type and colour props the SwiftUI field takes through
         // modifiers, which do not reach a wrapped UIKit view (MOB-237). Not
