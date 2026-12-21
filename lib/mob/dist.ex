@@ -70,6 +70,7 @@ defmodule Mob.Dist do
   """
 
   @default_delay 3_000
+  @stop_wait_ms 5_000
   @legacy_cookie :mob_secret
   @cookie_file "mob_dist_cookie"
 
@@ -319,9 +320,20 @@ defmodule Mob.Dist do
     if Node.alive?() do
       Enum.each(Node.list(), &Node.disconnect/1)
       :net_kernel.stop()
+      await_not_alive(@stop_wait_ms)
     end
 
     :ok
+  end
+
+  # :net_kernel.stop/0 returns before the runtime drops the node name, so
+  # Node.alive?/0 can still be true for a moment, and a Node.start/2 straight
+  # after would see the old node.
+  defp await_not_alive(remaining_ms) do
+    if Node.alive?() and remaining_ms > 0 do
+      Process.sleep(5)
+      await_not_alive(remaining_ms - 5)
+    end
   end
 
   @doc false
