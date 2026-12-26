@@ -10,6 +10,24 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Security
+- **Only the main frame's page can message a screen through a WebView
+  (MOB-634).** WebKit exposes `window.webkit.messageHandlers.mob` in every
+  frame, and the iOS handler accepted a message from any of them. It now
+  delivers `{:webview, :message, data}` only for the main frame and drops
+  (and logs, `[Mob] webview: dropped a message from the iframe at …`) one
+  from an iframe, whatever its origin. iOS already blocked iframes from
+  origins `allow` doesn't list, so this is defence in depth, but **an
+  allowed iframe that posted to `window.webkit.messageHandlers.mob` can no
+  longer reach the screen**; have the main frame relay it from a `message`
+  listener that checks `event.origin` (and `event.source`) before calling
+  `window.mob.send`. A same-origin iframe can still call the page's
+  `window.mob.send` through `parent`, as it can script the page. Android,
+  where any iframe of any origin could post through `MobNative`, is fixed
+  by mob_new 0.6.33's template (generated apps need its `MobBridge.kt`,
+  `MobWebViewLifecycle.kt` and `build.gradle` changes; see its changelog).
+  **Needs a native rebuild** (`mix mob.deploy --native`).
+
 ### Added
 - **iPhone Duo's hinge, for effects (MOB-243).** A screen that calls
   `Mob.Hinge.subscribe(socket)` gets `{:mob_hinge_change, %{status:

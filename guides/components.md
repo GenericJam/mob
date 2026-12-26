@@ -1024,6 +1024,27 @@ Embeds a native web view. Communicates bidirectionally with JS via the `window.m
 > Android an allowed page can still submit a form to, or frame, an unlisted
 > URL. Images, scripts, API calls, and other subresources fetched by an allowed
 > document are never filtered on either platform.
+>
+> **Only the main frame's page can message the screen.** `window.mob.send`
+> exists only in the main frame, and on both platforms a message an iframe
+> posts to the native bridge directly (`window.webkit.messageHandlers.mob` on
+> iOS, `MobNative` on Android) is dropped and logged, whatever the iframe's
+> origin, even one `allow` lists. A cross-origin ad or embedded player can't
+> send `{:webview, :message, _}`. A same-origin iframe (including
+> `about:blank` and `srcdoc` frames the page creates) can still reach the
+> page's bridge through `parent`, as it can script the page; put untrusted
+> content in `<iframe sandbox="allow-scripts">` (without `allow-same-origin`)
+> or on another origin. On Android a main-frame page reached by a form POST
+> (which the navigation filter doesn't see) can message only if its origin is
+> one an `allow` prefix covers: the check is per origin, not per URL. With
+> `allow` set, a `file:` or `content:` page can't message the screen (its
+> origin is opaque); serve local content over `https://` with
+> `WebViewAssetLoader`. Origins are compared in canonical form, so write
+> `allow` prefixes with a lowercase
+> scheme and host, no default port and a punycode host; otherwise the page
+> loads but can't message the screen. Generated Android apps need the
+> `MobBridge.kt`, `MobWebViewLifecycle.kt` and `build.gradle` changes from
+> mob_new 0.6.33 for this; in older ones any frame can message the screen.
 
 ### `:camera_preview`
 

@@ -32,6 +32,22 @@ struct MobWebViewRequest: Hashable {
     }
 }
 
+// What the WebView does with a script message posted to its "mob" handler.
+// WebKit exposes window.webkit.messageHandlers.mob in every frame; only the
+// main frame's page may message the screen (MOB-634), as on Android.
+enum MobWebViewScriptMessage: Equatable {
+    case deliver(String)
+    case dropFromIframe
+    case ignore
+
+    init(name: String, body: Any, isMainFrame: Bool) {
+        guard name == "mob" else { self = .ignore; return }
+        guard isMainFrame else { self = .dropFromIframe; return }
+        guard let json = body as? String else { self = .ignore; return }
+        self = .deliver(json)
+    }
+}
+
 final class MobWebViewLifecycle {
     let request: MobWebViewRequest
     private(set) var didApply = false
