@@ -8,7 +8,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
-## [Unreleased]
+## [0.9.46] - 2026-12-26
 
 ### Security
 - **Only the main frame's page can message a screen through a WebView
@@ -16,8 +16,10 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   frame, and the iOS handler accepted a message from any of them. It now
   delivers `{:webview, :message, data}` only for the main frame and drops
   (and logs, `[Mob] webview: dropped a message from the iframe at …`) one
-  from an iframe, whatever its origin. iOS already blocked iframes from
-  origins `allow` doesn't list, so this is defence in depth, but **an
+  from an iframe, whatever its origin. With `allow` set, iOS already
+  blocked iframes from origins it doesn't list; **without `allow` (the
+  default), an iframe of any origin could message the screen until this
+  release**, so rebuild even if you never set it. Also, **an
   allowed iframe that posted to `window.webkit.messageHandlers.mob` can no
   longer reach the screen**; have the main frame relay it from a `message`
   listener that checks `event.origin` (and `event.source`) before calling
@@ -38,7 +40,9 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   last angle always delivered. `Mob.Hinge.current/1` reads it now, and is
   `nil` with no hinge. There is no hinge assign: the hinge is not for
   layout. iOS reads it with the iOS 27.1 `UIHingeInteraction`, which needs an
-  app built with the 27.1 SDK or later and mob_dev's SDK defines; elsewhere,
+  app built with the 27.1 SDK or later and mob_dev's SDK defines (mob_dev
+  0.7.44 or later and mob_new 0.6.31's build-file edits, as in 0.9.45);
+  without them the hinge compiles out and nothing is sent. Elsewhere,
   and on Android, nothing is sent and `current/1` is `nil`. Readings the
   throttle drops count as `:hinge` in `Mob.Test.dropped_events/1`, and
   `Mob.ScreenCase.change_hinge/2` drives it in tests. See `Mob.Hinge` and
