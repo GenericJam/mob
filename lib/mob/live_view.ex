@@ -31,7 +31,7 @@ defmodule Mob.LiveView do
 
   | Direction | How it works |
   |---|---|
-  | JS → Elixir | `window.mob.send(data)` → `postMessage` / `JavascriptInterface` → NIF → `mob_deliver_webview_message` → `handle_info({:webview, :message, data}, socket)` in your `Mob.Screen` |
+  | JS → Elixir | `window.mob.send(data)` (main frame only) → `postMessage` (iOS script message handler / Android web message listener) → NIF → `mob_deliver_webview_message` → `handle_info({:webview, :message, data}, socket)` in your `Mob.Screen` |
   | Elixir → JS | `Mob.WebView.post_message(socket, data)` → NIF → `evaluateJavascript("window.mob._dispatch(...)")` → all registered `onMessage` handlers |
 
   **iOS** injects the shim via `WKUserScript` at `.atDocumentStart` — before

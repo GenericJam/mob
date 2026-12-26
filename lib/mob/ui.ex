@@ -95,7 +95,10 @@ defmodule Mob.UI do
 
   The JS bridge is injected automatically — the page can call `window.mob.send(data)`
   to deliver messages to `handle_info({:webview, :message, data}, socket)`, and
-  Elixir can push to JS via `Mob.WebView.post_message/2`.
+  Elixir can push to JS via `Mob.WebView.post_message/2`. Only the main frame's
+  page can send: on both platforms a message from an iframe, of any origin, is
+  dropped, and on Android so is one from a main-frame page on an origin `:allow`
+  doesn't cover.
 
   Props:
     * `:url` — URL to load (required)
@@ -111,7 +114,8 @@ defmodule Mob.UI do
       empty list entries, list entries containing commas, and non-empty strings
       with empty comma-separated segments—raise `ArgumentError` at render time.
       It filters navigation, not subresources. Android WebView does not
-      consult it for POST form submissions or HTTP(S) iframe navigations.
+      consult it for POST form submissions or HTTP(S) iframe navigations;
+      a page reached that way can't message the screen.
     * `:show_url` — show a native URL label above the WebView (default: false)
     * `:title` — static title label above the WebView; overrides `:show_url`
     * `:width`, `:height` — dimensions in dp/pts; omit to fill parent

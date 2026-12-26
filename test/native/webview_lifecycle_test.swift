@@ -59,6 +59,19 @@ enum WebViewLifecycleTest {
         expect(allowed == MobWebViewRequest(url: url, allow: "https://allowed.example"),
                "an ordinary rerender retains identity")
 
+        expect(MobWebViewScriptMessage(name: "mob", body: "{\"a\":1}", isMainFrame: true)
+                   == .deliver("{\"a\":1}"),
+               "the main frame's message is delivered")
+        expect(MobWebViewScriptMessage(name: "mob", body: "{\"a\":1}", isMainFrame: false)
+                   == .dropFromIframe,
+               "an iframe's message is dropped")
+        expect(MobWebViewScriptMessage(name: "mob", body: 1, isMainFrame: false) == .dropFromIframe,
+               "an iframe's message is dropped whatever its body")
+        expect(MobWebViewScriptMessage(name: "mob", body: 1, isMainFrame: true) == .ignore,
+               "a non-string body is ignored")
+        expect(MobWebViewScriptMessage(name: "other", body: "{}", isMainFrame: true) == .ignore,
+               "another handler's message is ignored")
+
         let lifecycle = MobWebViewLifecycle(request: blocked)
         var effects: [MobWebViewAction] = []
         lifecycle.apply { effects.append($0) }

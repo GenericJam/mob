@@ -1884,11 +1884,22 @@ private struct MobWKWebView: UIViewRepresentable {
         // JS → Elixir: window.mob.send(data) arrives here. Delegates to
         // mob_deliver_webview_message() in mob_nif.m with the window scene this
         // WebView's tree was built for, so the message reaches that window's
-        // screen (MOB-245).
+        // screen (MOB-245). A message from an iframe is dropped (MOB-634).
         func userContentController(_ ucc: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
-            guard message.name == "mob", let json = message.body as? String else { return }
-            mobWithSceneId(sceneId) { mob_deliver_webview_message($0, json) }
+            let frame = message.frameInfo
+            switch MobWebViewScriptMessage(name: message.name, body: message.body,
+                                           isMainFrame: frame.isMainFrame) {
+            case let .deliver(json):
+                mobWithSceneId(sceneId) { mob_deliver_webview_message($0, json) }
+            case .dropFromIframe:
+                let origin = frame.securityOrigin
+                let port = origin.port == 0 ? "" : ":\(origin.port)"
+                NSLog("[Mob] webview: dropped a message from the iframe at %@://%@%@",
+                      origin.protocol, origin.host, port)
+            case .ignore:
+                break
+            }
         }
 
         // URL whitelist enforcement.

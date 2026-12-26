@@ -13,6 +13,11 @@ defmodule Mob.WebView do
       // Receive a message from Elixir
       window.mob.onMessage(function(data) { console.log(data) })
 
+  Only the main frame's page can send. `window.mob` exists only there, and a
+  message an iframe posts to the native bridge directly is dropped, whatever
+  its origin. On Android a message from a main-frame page on an origin `allow:`
+  doesn't cover (one reached by a form POST) is dropped as well.
+
   Elixir side:
 
       def handle_info({:webview, :message, %{"event" => "clicked", "id" => id}}, socket) do

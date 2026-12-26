@@ -676,7 +676,7 @@ def render(assigns) do
   """
 end
 
-# Send a message to Elixir from JS:
+# Send a message to Elixir from JS (the main frame's page only; iframes can't):
 #   window.mob.send({ event: "clicked", id: 42 })
 def handle_info({:webview, :message, %{"event" => "clicked", "id" => id}}, socket) do
   {:noreply, socket}
@@ -711,6 +711,11 @@ navigation prefixes; `nil`/`""` allow all and `[]` blocks all), `:show_url`
 loading a replacement; an identical permitted re-render retains the page. The
 allow list does not filter document subresources, and on Android it does not
 cover POST form submissions or HTTP(S) iframe navigations.
+
+Only the main frame's page can send `{:webview, :message, data}`, on both
+platforms. A message from an iframe, of any origin, is dropped, and on Android
+so is one from a main-frame page on an origin `:allow` doesn't cover. See the
+[`:web_view` component](components.md#web_view).
 
 > **Platform note:** WebView is supported on both iOS and Android.
 
