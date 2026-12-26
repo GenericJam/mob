@@ -713,8 +713,10 @@ allow list does not filter document subresources, and on Android it does not
 cover POST form submissions or HTTP(S) iframe navigations.
 
 Only the main frame's page can send `{:webview, :message, data}`, on both
-platforms. A message from an iframe, of any origin, is dropped, and on Android
-so is one from a main-frame page on an origin `:allow` doesn't cover. See the
+platforms. A message from an iframe, of any origin, is dropped (a same-origin
+iframe can still call the page's `window.mob.send` through `parent`), and on
+Android so is one from a main-frame page on an origin `:allow` doesn't cover;
+generated Android apps need mob_new 0.6.33's files for this. See the
 [`:web_view` component](components.md#web_view).
 
 > **Platform note:** WebView is supported on both iOS and Android.

@@ -1029,10 +1029,18 @@ Embeds a native web view. Communicates bidirectionally with JS via the `window.m
 > exists only in the main frame, and on both platforms a message an iframe
 > posts to the native bridge directly (`window.webkit.messageHandlers.mob` on
 > iOS, `MobNative` on Android) is dropped and logged, whatever the iframe's
-> origin, even one `allow` lists. An ad, an embedded player or user content in
-> an iframe can't send `{:webview, :message, _}`. On Android a main-frame page
-> on an origin no `allow` prefix covers (reached by a form POST, which the
-> navigation filter doesn't see) can't either. Generated Android apps need the
+> origin, even one `allow` lists. A cross-origin ad or embedded player can't
+> send `{:webview, :message, _}`. A same-origin iframe (including
+> `about:blank` and `srcdoc` frames the page creates) can still reach the
+> page's bridge through `parent`, as it can script the page; put untrusted
+> content in `<iframe sandbox="allow-scripts">` (without `allow-same-origin`)
+> or on another origin. On Android a main-frame page reached by a form POST
+> (which the navigation filter doesn't see) can message only if its origin is
+> one an `allow` prefix covers: the check is per origin, not per URL. A
+> `file:` or `content:` page is checked by its URL instead. Origins are
+> compared in canonical form, so write `allow` prefixes with a lowercase
+> scheme and host, no default port and a punycode host; otherwise the page
+> loads but can't message the screen. Generated Android apps need the
 > `MobBridge.kt`, `MobWebViewLifecycle.kt` and `build.gradle` changes from
 > mob_new 0.6.33 for this; in older ones any frame can message the screen.
 

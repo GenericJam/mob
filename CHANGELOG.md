@@ -19,10 +19,12 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   from an iframe, whatever its origin. iOS already blocked iframes from
   origins `allow` doesn't list, so this is defence in depth, but **an
   allowed iframe that posted to `window.webkit.messageHandlers.mob` can no
-  longer reach the screen**; have the main frame relay it (e.g. with
-  `window.postMessage` and `window.mob.send`). Android, where any iframe of
-  any origin could post through `MobNative`, is fixed by mob_new 0.6.33's
-  template (generated apps need its `MobBridge.kt`,
+  longer reach the screen**; have the main frame relay it from a `message`
+  listener that checks `event.origin` (and `event.source`) before calling
+  `window.mob.send`. A same-origin iframe can still call the page's
+  `window.mob.send` through `parent`, as it can script the page. Android,
+  where any iframe of any origin could post through `MobNative`, is fixed
+  by mob_new 0.6.33's template (generated apps need its `MobBridge.kt`,
   `MobWebViewLifecycle.kt` and `build.gradle` changes; see its changelog).
   **Needs a native rebuild** (`mix mob.deploy --native`).
 

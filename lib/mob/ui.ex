@@ -97,8 +97,10 @@ defmodule Mob.UI do
   to deliver messages to `handle_info({:webview, :message, data}, socket)`, and
   Elixir can push to JS via `Mob.WebView.post_message/2`. Only the main frame's
   page can send: on both platforms a message from an iframe, of any origin, is
-  dropped, and on Android so is one from a main-frame page on an origin `:allow`
-  doesn't cover.
+  dropped (a same-origin iframe can still call the page's `window.mob.send`
+  through `parent`), and on Android so is one from a main-frame page on an
+  origin `:allow` doesn't cover; generated Android apps need mob_new 0.6.33's
+  `MobBridge.kt`, `MobWebViewLifecycle.kt` and `build.gradle` for this.
 
   Props:
     * `:url` — URL to load (required)
@@ -115,7 +117,12 @@ defmodule Mob.UI do
       with empty comma-separated segments—raise `ArgumentError` at render time.
       It filters navigation, not subresources. Android WebView does not
       consult it for POST form submissions or HTTP(S) iframe navigations;
-      a page reached that way can't message the screen.
+      an iframe's own messages are dropped, and a main-frame page reached
+      by a POST can message only if its origin is one an `:allow` prefix
+      covers (the check is per origin, not per URL). Android compares
+      origins in canonical form, so write prefixes with a lowercase scheme
+      and host, no default port and a punycode host, or the page loads but
+      can't message.
     * `:show_url` — show a native URL label above the WebView (default: false)
     * `:title` — static title label above the WebView; overrides `:show_url`
     * `:width`, `:height` — dimensions in dp/pts; omit to fill parent
