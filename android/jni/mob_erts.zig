@@ -225,6 +225,7 @@ pub extern fn enif_send(
     msg: ERL_NIF_TERM,
 ) c_int;
 pub extern fn enif_self(caller_env: ?*ErlNifEnv, pid: *ErlNifPid) ?*ErlNifPid;
+pub extern fn enif_is_process_alive(env: ?*ErlNifEnv, pid: *ErlNifPid) c_int;
 
 // Pid resolution (iter 3c).
 pub extern fn enif_get_local_pid(env: ?*ErlNifEnv, term: ERL_NIF_TERM, pid: *ErlNifPid) c_int;

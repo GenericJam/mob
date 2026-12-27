@@ -1,8 +1,8 @@
 defmodule Mob.Hinge do
   @moduledoc """
-  iPhone Duo's hinge, for effects that follow the fold: parallax, a cover
-  animation, a pitch bend while the device is half open, a shutter that opens
-  as the fold widens.
+  A foldable's hinge (iPhone Duo, an Android foldable), for effects that
+  follow the fold: parallax, a cover animation, a pitch bend while the device
+  is half open, a shutter that opens as the fold widens.
 
   **Not for layout.** Apple: "Hinge data is observed live, and is ideal for
   driving interactions or effects. For layout, use the arrangement and region
@@ -28,11 +28,12 @@ defmodule Mob.Hinge do
     * `:status` — `:closed`, `:partially_open` or `:fully_open`.
     * `:angle` — the angle between the two halves in degrees, a float: `0.0`
       closed, `180.0` fully open. The iPhone Duo simulator's half-open pose
-      reads about `134`.
+      reads about `134`, the Android emulator's `90`.
 
-  Don't infer the status from the angle: UIKit's status lags it in both
-  directions (on the simulator, opening turns `:partially_open` at about 20°,
-  closing turns `:closed` at about 85°).
+  Don't infer the status from the angle: the platform decides it, and it lags
+  the angle (on the iPhone Duo simulator, opening turns `:partially_open` at
+  about 20°, closing turns `:closed` at about 85°; on the Pixel 9 Pro Fold
+  emulator, `:fully_open` starts at about 150°).
 
   The first message arrives as soon as the subscription reaches the window,
   with the hinge as it is, so a screen doesn't wait for it to move. After
@@ -50,8 +51,9 @@ defmodule Mob.Hinge do
   ## Rate
 
   UIKit reports the hinge "while the hinge is moving, at a pace the system
-  sets". Each subscription has its own throttle, applied natively before
-  anything reaches the BEAM:
+  sets"; Android's hinge-angle sensor reports each change (the app asks for
+  one every 16 ms at most, which a device may exceed). Each subscription has
+  its own throttle, applied natively before anything reaches the BEAM:
 
     * A status change is sent at once. It is never held back or merged.
     * Angle changes are sent at most once per `:throttle` milliseconds
@@ -68,11 +70,34 @@ defmodule Mob.Hinge do
   A device without a hinge never sends anything: subscribing does nothing
   there, and `current/1` returns `nil`. That is every iPhone but iPhone Duo,
   iOS before 27.1, an app built with an SDK before iOS 27.1 or without
-  mob_dev's SDK defines, and Android, whose fold data (Jetpack
-  WindowManager) mob does not read yet.
+  mob_dev's SDK defines, every Android device that isn't a foldable, and an
+  Android app generated before mob_new 0.6.34 that hasn't added its
+  `MobFold.kt` edits.
 
   UIKit also has an `unknown` status, which SwiftUI's hinge doesn't: mob
   sends nothing for such a reading, and the screen keeps the last one it got.
+
+  ## Android
+
+  Android has no single hinge reading with both a status and an angle. mob
+  builds one from two APIs:
+
+    * **The status** is Jetpack WindowManager's `FoldingFeature.State` for
+      the app's window: `FLAT` is `:fully_open`, `HALF_OPENED`
+      `:partially_open`. WindowManager has no closed state, so `:closed` is
+      mob's inference: the app's window fills the default display and has
+      no fold, which on a book-style foldable means the cover display. It is
+      best effort: an app that asks to run on the cover display of an open
+      device (rear-display mode) would read `:closed` too. A window that has
+      no fold and doesn't fill the display (one side of split screen,
+      letterboxed, an external display) can't tell, and has no reading.
+    * **The angle** is the hinge-angle sensor's (`Sensor.TYPE_HINGE_ANGLE`).
+      A foldable without one has no reading at all: `current/1` is `nil` and
+      nothing is sent, though its fold still reaches
+      `assigns.reserved_regions`. The angle is clamped to 0–180°. The
+      reading is forgotten while the app is in the background, so the first
+      one after it returns waits until both the sensor and WindowManager
+      have reported again.
 
   ## Testing
 
@@ -83,6 +108,8 @@ defmodule Mob.Hinge do
 
   The design is decision 5 of `decisions/2026-10-01-fold-aware-layouts.md`.
   """
+
+  require Logger
 
   @typedoc "Where the hinge is."
   @type status :: :closed | :partially_open | :fully_open
@@ -109,6 +136,10 @@ defmodule Mob.Hinge do
 
   Subscribing again replaces the options. Does nothing on a device without a
   hinge.
+
+  On Android at most 256 screens can be subscribed at once. A subscription
+  past that is refused and logged, is not retried, and that screen gets no
+  messages.
   """
   @spec subscribe(Mob.Socket.t(), keyword()) :: Mob.Socket.t()
   def subscribe(%Mob.Socket{} = socket, opts \\ []) do
@@ -136,9 +167,10 @@ defmodule Mob.Hinge do
 
   @doc """
   The hinge of the socket's window now, or `nil` when there is no reading:
-  a device without a hinge, Android, iOS before 27.1, or a window that has
-  not appeared yet (a screen mounting during launch). With no socket, the
-  app's default window.
+  a device without a hinge, iOS before 27.1, an Android foldable without a
+  hinge-angle sensor or whose window can't tell (see "Android" above), or a
+  window that has not appeared yet (a screen mounting during launch). With no
+  socket, the app's default window.
 
       Mob.Hinge.current(socket)
       #=> %{status: :partially_open, angle: 133.8}
@@ -202,7 +234,14 @@ defmodule Mob.Hinge do
   end
 
   def observe(nif, {scene, throttle_ms}) do
-    nif.hinge_subscribe(scene, throttle_ms)
+    case nif.hinge_subscribe(scene, throttle_ms) do
+      {:error, reason} ->
+        Logger.warning("[mob] hinge: this screen gets no hinge messages: #{inspect(reason)}")
+
+      _ok ->
+        :ok
+    end
+
     :ok
   catch
     :error, reason when reason in [:undef, :not_loaded] -> :ok

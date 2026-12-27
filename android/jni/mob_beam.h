@@ -215,6 +215,25 @@ void mob_send_app_lifecycle(const char *event);
 // "wifi" | "cellular" | "wired" | "other" | "none".
 void mob_send_connectivity_changed(int online, const char *transport, int expensive, int validated);
 
+// The window's fold (MOB-635), from MobFold.kt's Jetpack WindowManager
+// WindowLayoutInfo, through beam_jni.c's nativeNotifyWindowLayout. `folds`
+// holds six ints per FoldingFeature: its bounds in window pixels (left, top,
+// right, bottom), isSeparating (0/1) and state == HALF_OPENED (0/1);
+// `int_count` is the array's length. `density` is pixels per dp.
+// `fills_display` is 1 when the window covers the whole default display.
+// Updates reserved_regions/0 and hinge/0, sends {mob_reserved_regions,
+// Regions} to the :mob_screen router when the regions change, and offers a
+// changed hinge reading to subscribed screens. Safe before the BEAM is up.
+void mob_notify_window_layout(const int32_t *folds, int int_count, double density,
+                              int fills_display);
+
+// The hinge-angle sensor's reading in degrees (MOB-635), from MobFold.kt
+// through beam_jni.c's nativeNotifyHingeAngle, or NaN when MobFold.kt stops
+// listening (the activity stopped): the angle is unknown until the next
+// reading. Never called on a device without the sensor, which then has no
+// hinge reading.
+void mob_notify_hinge_angle(double degrees);
+
 // mob_beam.h additions for Mob.Bt
 //
 // Append these to the existing mob_beam.h, after the

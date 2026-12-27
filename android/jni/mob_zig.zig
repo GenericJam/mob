@@ -182,6 +182,22 @@ pub extern fn pthread_detach(thread: PthreadT) c_int;
 
 pub const PthreadT = usize; // Android: pthread_t is a long unsigned int
 
+// ── timerfd ──────────────────────────────────────────────────────────────────
+// A timer that wakes a thread blocked in read() at an absolute CLOCK_MONOTONIC
+// time (the hinge throttle's trailing edge, MOB-635). Re-arming it from another
+// thread moves the wake-up of a read already blocked on it.
+
+pub const Itimerspec = extern struct {
+    it_interval: Timespec,
+    it_value: Timespec,
+};
+
+pub const TFD_TIMER_ABSTIME: c_int = 1;
+pub const TFD_CLOEXEC: c_int = 0o2000000;
+
+pub extern fn timerfd_create(clockid: c_int, flags: c_int) c_int;
+pub extern fn timerfd_settime(fd: c_int, flags: c_int, new_value: *const Itimerspec, old_value: ?*Itimerspec) c_int;
+
 // ── dlfcn ──────────────────────────────────────────────────────────────────
 
 // Bionic keeps glibc's values on LP64 only. 32-bit Android has RTLD_NOW 0 and
@@ -265,6 +281,7 @@ pub extern fn freeaddrinfo(res: ?*AddrInfo) void;
 comptime {
     if (builtin.abi.isAndroid()) {
         expectCLayout(Timespec, std.c.timespec, .{ .{ "tv_sec", "sec" }, .{ "tv_nsec", "nsec" } });
+        expectCLayout(Itimerspec, std.c.itimerspec, .{ .{ "it_interval", "it_interval" }, .{ "it_value", "it_value" } });
         expectCLayout(Dirent, std.c.dirent, .{ .{ "d_ino", "ino" }, .{ "d_off", "off" }, .{ "d_reclen", "reclen" }, .{ "d_type", "type" }, .{ "d_name", "name" } });
         expectCLayout(AddrInfo, std.c.addrinfo, .{ .{ "ai_flags", "flags" }, .{ "ai_family", "family" }, .{ "ai_socktype", "socktype" }, .{ "ai_protocol", "protocol" }, .{ "ai_addrlen", "addrlen" }, .{ "ai_canonname", "canonname" }, .{ "ai_addr", "addr" }, .{ "ai_next", "next" } });
         expectCLayout(SockAddr, std.c.sockaddr, .{.{ "sa_family", "family" }});

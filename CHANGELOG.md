@@ -8,6 +8,37 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Android foldables report the fold: `:reserved_regions` and `Mob.Hinge`
+  (MOB-635).** On an Android foldable, `assigns.reserved_regions` now holds
+  the fold of the app's window, from Jetpack WindowManager's
+  `FoldingFeature`: one `%{kind: :division, frame: {x, y, w, h}, margins:
+  zero, active: isSeparating}` in dp, so a flexible screen's fold is
+  inactive while flat and active while half open, as on iPhone Duo, and
+  every live screen gets `{:mob_reserved_regions_changed, regions}` when it
+  changes. Folded, the cover display has none (`[]`). `Mob.Hinge` works
+  too: the status is WindowManager's (`:fully_open` flat, `:partially_open`
+  half open), `:closed` (best effort) when the app is on the cover display, and the angle
+  is the hinge-angle sensor's; subscribed screens get `{:mob_hinge_change,
+  %{status:, angle:}}` through the same per-subscription throttle as iOS
+  (`android/jni/hinge_gate.zig`), and `Mob.Hinge.current/1` reads it. A
+  foldable without a hinge-angle sensor, and a window that has no fold and
+  doesn't fill the display (one side of split screen), have no hinge
+  reading (`nil`, nothing sent); after the app returns from the background a
+  reading waits for both the sensor and WindowManager to report again. A
+  screen past 256 hinge subscribers gets nothing (logged). **Android reports the fold but doesn't yet
+  keep anything clear of it**: the screen root's children are laid out
+  across an active fold and `<Arrangement>` doesn't split at it (MOB-636);
+  a screen that must avoid the fold reads the active division itself. Needs
+  mob_new 0.6.34's template (`MobFold.kt` and its wiring, listed in that
+  changelog for existing apps) and a native rebuild (`mix mob.deploy
+  --native`); without them Android stays `[]` and `nil`. Verified on the
+  Pixel 9 Pro Fold and Pixel Fold emulators; the answers to decision 9's
+  open questions are the MOB-635 addendum of
+  `decisions/2026-10-01-fold-aware-layouts.md`.
+
 ## [0.9.46] - 2026-12-26
 
 ### Security

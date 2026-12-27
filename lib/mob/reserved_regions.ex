@@ -6,10 +6,12 @@ defmodule Mob.ReservedRegions do
 
   Every screen socket carries them as `assigns.reserved_regions`, a list of
   maps. The framework sets it before `mount/3` and keeps it current; a screen
-  never asks for it. It is `[]` wherever the platform reports none: every
-  Android device, and iOS before 27.1. On iOS 27.1 and later an iPhone
-  reports what it has: an iPhone 17 (iOS 27.3 simulator) lists its status bar
-  and Dynamic Island as occlusions, and iPhone Duo adds its fold.
+  never asks for it. It is `[]` wherever the platform reports none: an
+  Android device without a fold, a closed Android foldable, and iOS before
+  27.1. On iOS 27.1 and later an iPhone reports what it has: an iPhone 17
+  (iOS 27.3 simulator) lists its status bar and Dynamic Island as
+  occlusions, and iPhone Duo adds its fold. An Android foldable reports its
+  fold while the app's window spans it.
 
       assigns.reserved_regions
       #=> [
@@ -26,14 +28,16 @@ defmodule Mob.ReservedRegions do
       window: the camera, or iPhone Duo's vertical status bar.
     * `:frame` — `{x, y, width, height}` relative to the window, in points on
       iOS (dp on Android), the units `Mob.Test.element_frames/1` reports, so
-      the two compare directly. It includes the margins.
+      the two compare directly. It includes the margins. An Android fold of a
+      flexible screen is a line, zero wide or zero high.
     * `:margins` — how much of each edge of `frame` is margin rather than the
       reserved area itself: room Apple keeps clear for interactive content.
       Shaped like `assigns.safe_area`.
     * `:active` — whether the region is in effect now. iPhone Duo's fold is a
       division that is active only while the device is partly folded; fully
-      open it is still reported, inactive. The inner camera is an inactive
-      occlusion until a capture session uses it.
+      open it is still reported, inactive. An Android foldable's fold is the
+      same. The inner camera is an inactive occlusion until a capture session
+      uses it.
 
   Inactive regions are included so a screen can make structural choices that
   should not change while the device moves, such as an even number of grid
@@ -66,19 +70,35 @@ defmodule Mob.ReservedRegions do
 
   ## The root keeps clear of an active fold
 
-  A screen whose root is a `:column`, `:row` or `:box` has the root's direct
-  children kept off an active division without doing anything. A screen that
-  means to paint across the crease (a game, a canvas, full-bleed media, a
-  camera viewfinder) sets `respect_fold: false` on its root. The rules are in
-  the screen lifecycle guide.
+  On iOS, a screen whose root is a `:column`, `:row` or `:box` has the root's
+  direct children kept off an active division without doing anything. A
+  screen that means to paint across the crease (a game, a canvas, full-bleed
+  media, a camera viewfinder) sets `respect_fold: false` on its root. The
+  rules are in the screen lifecycle guide.
+
+  **Android reports the fold but does not yet keep anything clear of it:**
+  the root lays its children out across an active fold, and `<Arrangement>`
+  doesn't split at it (MOB-636). A screen that must stay clear of the fold on
+  Android reads the active division itself.
 
   ## Platforms
 
     * **iOS** — `UIView.reservedRegions(kind:options:)` on the window's root
       view, with inactive regions included, from iOS 27.1. On older iOS, and in
       an app built with an SDK before 27.1, the list is always `[]`.
-    * **Android** — always `[]`, and no change is ever sent. Android's fold
-      data (Jetpack WindowManager's `FoldingFeature`) is not read yet.
+    * **Android** — Jetpack WindowManager's `FoldingFeature`s for the app's
+      window, which the generated app's `MobFold.kt` reports (mob_new 0.6.34
+      and later; an app generated earlier holds `[]` until it adds the edits
+      in mob_new's changelog, and needs a native rebuild). Each fold is one
+      `:division`: `frame` is its bounds in dp, `margins` are zero, and
+      `active` is the feature's `isSeparating`, so a flexible screen's fold
+      is inactive while flat and active while half open, and a hinge between
+      two panels is always active, its width wide. A Pixel 9 Pro Fold
+      (emulator, held so the fold is vertical) reports `%{kind: :division,
+      frame: {425.8, 0.0, 0.0, 882.9}, ...}`. Folded, the cover display has
+      no fold and the list is `[]`; so is a window that doesn't span the fold
+      (one side of split screen). Occlusions are never reported: a camera
+      cutout stays in `assigns.safe_area`.
 
   Before iOS has a window (a prewarmed or background launch) screens hold `[]`;
   the root view reports the real value as soon as it lays out, which arrives
