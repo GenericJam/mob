@@ -687,8 +687,9 @@ defmodule Mob.Test do
   `:swipe`, `:change`, `:focus`, `:blur`, `:submit`, `:select`, `:dismiss`,
   `:compose`, `:scroll` (including `scroll_began`/`scroll_ended`/... and
   `top_reached`/`scrolled_past`), `:drag`, `:pinch`, `:rotate`,
-  `:pointer_move`, `:touch`, `:component`, `:hinge` (iPhone Duo hinge readings
-  a subscribed screen's throttle held back and replaced, `Mob.Hinge`).
+  `:pointer_move`, `:touch`, `:component`, `:hinge` (hinge readings on iPhone
+  Duo or an Android foldable that a subscribed screen's throttle held back and
+  replaced, `Mob.Hinge`).
 
   Reasons:
 

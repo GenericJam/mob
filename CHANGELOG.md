@@ -8,7 +8,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
-## [Unreleased]
+## [0.9.47] - 2026-12-26
 
 ### Added
 - **Android foldables report the fold: `:reserved_regions` and `Mob.Hinge`
@@ -20,17 +20,19 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   every live screen gets `{:mob_reserved_regions_changed, regions}` when it
   changes. Folded, the cover display has none (`[]`). `Mob.Hinge` works
   too: the status is WindowManager's (`:fully_open` flat, `:partially_open`
-  half open), `:closed` (best effort) when the app is on the cover display, and the angle
-  is the hinge-angle sensor's; subscribed screens get `{:mob_hinge_change,
-  %{status:, angle:}}` through the same per-subscription throttle as iOS
-  (`android/jni/hinge_gate.zig`), and `Mob.Hinge.current/1` reads it. A
+  half open), `:closed` (best effort) when the app is on the cover
+  display, and the angle is the hinge-angle sensor's; subscribed screens
+  get `{:mob_hinge_change, %{status:, angle:}}` through the same
+  per-subscription throttle as iOS (`android/jni/hinge_gate.zig`), and
+  `Mob.Hinge.current/1` reads it. A
   foldable without a hinge-angle sensor, and a window that has no fold and
   doesn't fill the display (one side of split screen), have no hinge
   reading (`nil`, nothing sent); after the app returns from the background a
   reading waits for both the sensor and WindowManager to report again. A
-  screen past 256 hinge subscribers gets nothing (logged). **Android reports the fold but doesn't yet
-  keep anything clear of it**: the screen root's children are laid out
-  across an active fold and `<Arrangement>` doesn't split at it (MOB-636);
+  screen past 256 hinge subscribers gets nothing (logged). **Android
+  reports the fold but doesn't yet keep anything clear of it**: the screen
+  root's children are laid out across an active fold and `<Arrangement>`
+  doesn't split at it (MOB-636);
   a screen that must avoid the fold reads the active division itself. Needs
   mob_new 0.6.34's template (`MobFold.kt` and its wiring, listed in that
   changelog for existing apps) and a native rebuild (`mix mob.deploy
