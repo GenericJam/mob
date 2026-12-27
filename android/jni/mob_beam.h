@@ -228,8 +228,10 @@ void mob_notify_window_layout(const int32_t *folds, int int_count, double densit
                               int fills_display);
 
 // The hinge-angle sensor's reading in degrees (MOB-635), from MobFold.kt
-// through beam_jni.c's nativeNotifyHingeAngle. Never called on a device
-// without the sensor, which then has no hinge reading.
+// through beam_jni.c's nativeNotifyHingeAngle, or NaN when MobFold.kt stops
+// listening (the activity stopped): the angle is unknown until the next
+// reading. Never called on a device without the sensor, which then has no
+// hinge reading.
 void mob_notify_hinge_angle(double degrees);
 
 // mob_beam.h additions for Mob.Bt

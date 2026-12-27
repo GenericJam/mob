@@ -115,11 +115,13 @@ pub fn status(folds: []const Fold, fills_display: bool) ?Status {
 
 /// The window's hinge reading: its status and the sensor's angle, or null
 /// without both. `angle_degrees` is null on a device with no hinge sensor (or
-/// before its first event).
+/// before its first event since the activity started). Android's sensor may
+/// report up to 360° (a device that folds back on itself); mob's contract is
+/// 0° closed to 180° fully open, so the angle is clamped to that range.
 pub fn reading(folds: []const Fold, fills_display: bool, angle_degrees: ?f64) ?Reading {
     const degrees = angle_degrees orelse return null;
     const s = status(folds, fills_display) orelse return null;
-    return .{ .status = s, .radians = degrees * std.math.pi / 180.0 };
+    return .{ .status = s, .radians = std.math.clamp(degrees, 0.0, 180.0) * std.math.pi / 180.0 };
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -170,6 +172,11 @@ test "reading: needs the angle, converted to radians" {
     try testing.expectEqual(@as(?Reading, null), reading(&.{half}, true, null));
     try testing.expectEqual(@as(?Reading, null), reading(&.{}, false, 0.0));
     try testing.expectEqual(Status.closed, reading(&.{}, true, 0.0).?.status);
+}
+
+test "reading: an angle past 180 (a 360° hinge) is clamped to the contract's range" {
+    try testing.expectEqual(@as(f64, std.math.pi), reading(&.{flat}, true, 270.0).?.radians);
+    try testing.expectEqual(@as(f64, 0), reading(&.{}, true, -1.0).?.radians);
 }
 
 test "unpack: six ints a fold, at most max_folds, a partial tail ignored" {

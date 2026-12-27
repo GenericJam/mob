@@ -289,6 +289,20 @@ defmodule Mob.HingeTest do
       assert Mob.Hinge.observe(OldNif, {nil, 16}) == :ok
       assert Mob.Hinge.observe(:mob_nif, nil) == :ok
     end
+
+    test "a subscription native refuses is logged, not silent" do
+      defmodule FullNif do
+        @moduledoc false
+        def hinge_subscribe(_scene, _throttle), do: {:error, :too_many_subscribers}
+      end
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert Mob.Hinge.observe(FullNif, {nil, 16}) == :ok
+        end)
+
+      assert log =~ "[mob] hinge: this screen gets no hinge messages: :too_many_subscribers"
+    end
   end
 
   describe "Android (MOB-635)" do

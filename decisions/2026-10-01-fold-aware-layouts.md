@@ -1261,3 +1261,9 @@ one not subscribed), while the console swept the sensor 60° → 120° → 60°:
   panels (`occlusionType` FULL), a window beside the fold, letterboxing, an
   external display and rear-display mode: none of the emulators produce
   them. `fold_mapping.zig`'s tests cover the mapping for each.
+- Review changes made after the emulator runs above and checked only by
+  tests and a compile: the angle is clamped to 0–180° (Android's sensor
+  allows up to 360°), `MobFold.kt` sends NaN on `onStop` so a stale angle is
+  never paired with a newer window state, the trailing-edge timer is created
+  at the first subscription outside the lock, a failed timer arm records no
+  deadline, and native accepts 256 subscribers (more is logged from Elixir).

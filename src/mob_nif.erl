@@ -392,7 +392,7 @@ hinge(_SceneId) -> erlang:nif_error(not_loaded).
 %% hinge_subscribe(SceneId | nil, ThrottleMs) — send the calling process
 %% {mob_hinge, Status, AngleRadians} for that window's hinge, the current
 %% reading at once and then through a ThrottleMs throttle (>= 16). ok; on
-%% Android {error, too_many_subscribers} past 64 live subscribers.
+%% Android {error, too_many_subscribers} past 256 live subscribers.
 %% Mob.Screen.Server calls it for Mob.Hinge.
 hinge_subscribe(_SceneId, _ThrottleMs) -> erlang:nif_error(not_loaded).
 %% hinge_unsubscribe() — the calling process gets no more hinge readings. ok.

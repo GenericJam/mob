@@ -4563,10 +4563,12 @@ export fn nif_size_class(
 // The state is shared by the UI thread (MobFold.kt's callbacks), BEAM
 // schedulers (the NIFs) and the trailing-edge thread, and MobFold.kt can report
 // before nif_load has run, so it is guarded by a spin lock that needs no
-// initialisation rather than an enif mutex. Nothing blocks while holding it:
+// initialisation rather than an enif mutex. Held, it does bounded state work
+// and at most one timerfd_settime syscall; the timer and its thread are made
+// before the lock is taken (ensureHingeTimer, from hinge_subscribe), and
 // messages are built and sent after it is released.
 
-const MAX_HINGE_SUBSCRIBERS = 64;
+const MAX_HINGE_SUBSCRIBERS = 256;
 
 const HingeSubscriber = struct {
     used: bool = false,
@@ -4587,10 +4589,11 @@ var g_fold_density: f64 = 1.0;
 var g_fills_display = false;
 var g_hinge_degrees: ?f64 = null;
 var g_hinge_subscribers: [MAX_HINGE_SUBSCRIBERS]HingeSubscriber = @splat(HingeSubscriber{});
-// The trailing-edge timer (a timerfd its own thread blocks on), created the
-// first time a reading is held, and the deadline it is armed for (0: none).
-var g_hinge_timer_fd: c_int = -1;
+// The trailing-edge timer (a timerfd its own thread blocks on), created at the
+// first subscription, and the deadline it is armed for (0: none).
+var g_hinge_timer_fd = std.atomic.Value(c_int).init(-1);
 var g_hinge_flush_at: i64 = 0;
+var hinge_timer_lock = std.atomic.Value(bool).init(false);
 
 fn foldLock() void {
     while (fold_lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
@@ -4678,15 +4681,16 @@ fn deliverHinge(sends: []const HingeSend) void {
     }
 }
 
-/// Make sure the trailing edge fires by `deadline` (lock held).
+/// Make sure the trailing edge fires by `deadline` (lock held). Without a
+/// timer (its creation failed) a held reading waits for the next one.
 fn armHingeFlushLocked(deadline: i64) void {
     if (g_hinge_flush_at != 0 and g_hinge_flush_at <= deadline) return;
-    if (!ensureHingeTimerLocked()) return;
     setHingeTimerLocked(deadline);
 }
 
 fn setHingeTimerLocked(deadline: i64) void {
-    g_hinge_flush_at = deadline;
+    const fd = g_hinge_timer_fd.load(.acquire);
+    if (fd < 0) return;
     var spec = std.mem.zeroes(jni.Itimerspec);
     if (deadline != 0) {
         spec.it_value = .{
@@ -4694,27 +4698,32 @@ fn setHingeTimerLocked(deadline: i64) void {
             .tv_nsec = @intCast(@mod(deadline, std.time.ns_per_s)),
         };
     }
-    if (jni.timerfd_settime(g_hinge_timer_fd, jni.TFD_TIMER_ABSTIME, &spec, null) != 0) {
-        loge_nif("hinge: timerfd_settime failed (errno {d}); a held reading waits for the next one", .{jni.__errno().*});
-    }
+    // A deadline is recorded only once armed: a failed arm leaves none, so the
+    // next held reading tries again.
+    g_hinge_flush_at = if (jni.timerfd_settime(fd, jni.TFD_TIMER_ABSTIME, &spec, null) == 0) deadline else 0;
 }
 
-fn ensureHingeTimerLocked() bool {
-    if (g_hinge_timer_fd >= 0) return true;
+/// Create the trailing-edge timer and its thread once, outside fold_lock
+/// (hinge_subscribe calls it before subscribing: nothing is held without a
+/// subscriber). A failure is logged once per attempt.
+fn ensureHingeTimer() void {
+    if (g_hinge_timer_fd.load(.acquire) >= 0) return;
+    while (hinge_timer_lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
+    defer hinge_timer_lock.store(false, .release);
+    if (g_hinge_timer_fd.load(.acquire) >= 0) return;
     const fd = jni.timerfd_create(jni.CLOCK_MONOTONIC, jni.TFD_CLOEXEC);
     if (fd < 0) {
         loge_nif("hinge: timerfd_create failed (errno {d}); held readings wait for the next one", .{jni.__errno().*});
-        return false;
+        return;
     }
     var tid: jni.PthreadT = 0;
     if (jni.pthread_create(&tid, null, hingeFlushThread, @ptrFromInt(@as(usize, @intCast(fd)))) != 0) {
         loge_nif("hinge: no trailing-edge thread; held readings wait for the next one", .{});
         _ = jni.close(fd);
-        return false;
+        return;
     }
     _ = jni.pthread_detach(tid);
-    g_hinge_timer_fd = fd;
-    return true;
+    g_hinge_timer_fd.store(fd, .release);
 }
 
 /// The trailing edge, the role ios/mob_nif.m's dispatch_after plays: blocks
@@ -4835,13 +4844,16 @@ pub export fn mob_notify_window_layout(folds: ?[*]const i32, int_count: c_int, d
     deliverHinge(sends[0..n]);
 }
 
-/// A hinge-angle sensor event, in degrees. See mob_beam.h.
+/// A hinge-angle sensor event, in degrees, or NaN when MobFold.kt stops
+/// listening (the activity stopped): the angle is then unknown until the
+/// sensor reports again, so a stale one is never paired with a newer window
+/// state. See mob_beam.h.
 pub export fn mob_notify_hinge_angle(degrees: f64) callconv(.c) void {
     var sends: [MAX_HINGE_SUBSCRIBERS]HingeSend = undefined;
     var n: usize = 0;
     foldLock();
     const old_reading = hingeReadingLocked();
-    g_hinge_degrees = degrees;
+    g_hinge_degrees = if (std.math.isNan(degrees)) null else degrees;
     const reading = hingeReadingLocked();
     if (reading) |r| {
         if (!sameReading(old_reading, reading)) n = offerHingeToAllLocked(r, &sends);
@@ -4904,6 +4916,7 @@ export fn nif_hinge_subscribe(
         return erts.badarg(env);
     var pid: erts.ErlNifPid = undefined;
     if (erts.enif_self(env, &pid) == null) return erts.badarg(env);
+    ensureHingeTimer();
 
     var sends: [1]HingeSend = undefined;
     var n: usize = 0;

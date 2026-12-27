@@ -79,19 +79,24 @@ defmodule Mob.Hinge do
 
   ## Android
 
-  Android has no hinge API of its own. mob builds the reading from two:
+  Android has no single hinge reading with both a status and an angle. mob
+  builds one from two APIs:
 
     * **The status** is Jetpack WindowManager's `FoldingFeature.State` for
       the app's window: `FLAT` is `:fully_open`, `HALF_OPENED`
-      `:partially_open`. WindowManager has no closed state; mob reports
-      `:closed` when the app's window fills the default display and has no
-      fold, which on a foldable is the cover display. A window that has no
-      fold and doesn't fill the display (one side of split screen,
+      `:partially_open`. WindowManager has no closed state, so `:closed` is
+      mob's inference: the app's window fills the default display and has
+      no fold, which on a book-style foldable means the cover display. It is
+      best effort: an app that asks to run on the cover display of an open
+      device (rear-display mode) would read `:closed` too. A window that has
+      no fold and doesn't fill the display (one side of split screen,
       letterboxed, an external display) can't tell, and has no reading.
     * **The angle** is the hinge-angle sensor's (`Sensor.TYPE_HINGE_ANGLE`).
       A foldable without one has no reading at all: `current/1` is `nil` and
       nothing is sent, though its fold still reaches
-      `assigns.reserved_regions`.
+      `assigns.reserved_regions`. The angle is clamped to 0–180°, and is
+      forgotten while the app is in the background, so the first reading
+      after it returns waits for the sensor.
 
   ## Testing
 
@@ -102,6 +107,8 @@ defmodule Mob.Hinge do
 
   The design is decision 5 of `decisions/2026-10-01-fold-aware-layouts.md`.
   """
+
+  require Logger
 
   @typedoc "Where the hinge is."
   @type status :: :closed | :partially_open | :fully_open
@@ -222,7 +229,14 @@ defmodule Mob.Hinge do
   end
 
   def observe(nif, {scene, throttle_ms}) do
-    nif.hinge_subscribe(scene, throttle_ms)
+    case nif.hinge_subscribe(scene, throttle_ms) do
+      {:error, reason} ->
+        Logger.warning("[mob] hinge: this screen gets no hinge messages: #{inspect(reason)}")
+
+      _ok ->
+        :ok
+    end
+
     :ok
   catch
     :error, reason when reason in [:undef, :not_loaded] -> :ok
