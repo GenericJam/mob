@@ -1336,7 +1336,21 @@ the emulator console. Nothing from hardware.
    side it would move to keeps its size (a stack along the fold) or stays
    put (a `Box`), as on iOS; anything else is offered the side's size, as in
    a narrower window.
-5. **`<Arrangement>` at the fold** follows the MOB-203 addendum: with an
+5. **A band never extends outside the window.** Each division's band (a
+   line plus its margins, or a hinge's bounds) is clipped to the window,
+   whose size MobFold.kt passes (`mob_notify_window_layout_sized`). A line
+   strictly inside the window but near its edge keeps the clipped band, and
+   its margins are the clipped amounts (a line at x 5 dp is `{0, y, 25, h}`,
+   margins 5 and 20). A line on or outside the window's edge (x ≤ 0 or
+   x ≥ the window's width for a vertical line; y and height for a
+   horizontal one) separates nothing in this window, so it is no region at
+   all: `reserved_regions` doesn't list it and the renderer reserves
+   nothing. A hinge is clipped the same way and dropped when nothing of it
+   is left. Raised by Codex's review of mob#321 (an unclipped band at the
+   window's edge reserved 20 dp inside a split-screen window whose docs
+   said it held `[]`). The old `mob_notify_window_layout` stays, clipping
+   nothing, so an app generated before mob_new 0.6.35 keeps linking.
+6. **`<Arrangement>` at the fold** follows the MOB-203 addendum: with an
    active band that crosses the arrangement (room on both sides), the fold
    decides whatever the size class. `:split` (and `:automatic`) puts the
    primary in the room before the band and the secondary after it, side by

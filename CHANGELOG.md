@@ -40,7 +40,13 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   becomes `{405.8, 0.0, 40.0, 882.9}` with `margins: %{top: 0.0, right:
   20.0, bottom: 0.0, left: 20.0}`. A hinge between two panels, which has a
   width, is still its bounds with no margins. A screen that found the fold
-  line as the frame's `x` now finds it at `x + left margin`.
+  line as the frame's `x` now finds it at `x + left margin`. Every band is
+  clipped to the window (from apps whose `MobFold.kt` passes the window's
+  size through the new `mob_notify_window_layout_sized`, mob_new 0.6.35): a
+  line near the edge keeps the part of its band inside, margins cut to
+  match, and a line on or outside the edge is left out, so a window beside
+  the fold in split screen holds `[]`. `mob_notify_window_layout` is
+  unchanged and clips nothing, so an app generated earlier keeps linking.
 
 ## [0.9.47] - 2026-12-26
 

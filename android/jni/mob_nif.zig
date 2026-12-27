@@ -4586,6 +4586,9 @@ var fold_lock = std.atomic.Value(bool).init(false);
 var g_folds: [fold_mapping.max_folds]fold_mapping.Fold = undefined;
 var g_fold_count: usize = 0;
 var g_fold_density: f64 = 1.0;
+// The window's size in pixels, which the regions are clipped to.
+var g_window_w: i32 = 0;
+var g_window_h: i32 = 0;
 var g_fills_display = false;
 var g_hinge_degrees: ?f64 = null;
 // The window layout was reported since the angle was last forgotten (the
@@ -4607,8 +4610,14 @@ fn foldUnlock() void {
 }
 
 fn foldRegionsLocked(out: *[fold_mapping.max_folds]fold_mapping.Region) []const fold_mapping.Region {
-    for (g_folds[0..g_fold_count], 0..) |fold, i| out[i] = fold_mapping.region(fold, g_fold_density);
-    return out[0..g_fold_count];
+    var n: usize = 0;
+    for (g_folds[0..g_fold_count]) |fold| {
+        if (fold_mapping.region(fold, g_fold_density, g_window_w, g_window_h)) |r| {
+            out[n] = r;
+            n += 1;
+        }
+    }
+    return out[0..n];
 }
 
 fn hingeReadingLocked() ?fold_mapping.Reading {
@@ -4828,6 +4837,12 @@ fn sameRegions(a: []const fold_mapping.Region, b: []const fold_mapping.Region) b
 /// The window's FoldingFeatures changed, or its configuration did (MobFold.kt
 /// reports both). See mob_beam.h.
 pub export fn mob_notify_window_layout(folds: ?[*]const i32, int_count: c_int, density: f64, fills_display: c_int) callconv(.c) void {
+    mob_notify_window_layout_sized(folds, int_count, density, fills_display, 0, 0);
+}
+
+/// mob_notify_window_layout with the window's size in pixels, which each
+/// division is clipped to (MOB-636). See mob_beam.h.
+pub export fn mob_notify_window_layout_sized(folds: ?[*]const i32, int_count: c_int, density: f64, fills_display: c_int, window_w: c_int, window_h: c_int) callconv(.c) void {
     const ints: []const i32 = if (folds) |p| p[0..@intCast(@max(int_count, 0))] else &.{};
     var unpacked: [fold_mapping.max_folds]fold_mapping.Fold = undefined;
     const count = fold_mapping.unpack(ints, &unpacked);
@@ -4844,6 +4859,8 @@ pub export fn mob_notify_window_layout(folds: ?[*]const i32, int_count: c_int, d
     g_fold_count = count;
     g_fold_density = if (density > 0) density else 1.0;
     g_fills_display = fills_display != 0;
+    g_window_w = window_w;
+    g_window_h = window_h;
     g_layout_fresh = true;
     const new_regions = foldRegionsLocked(&new_buf);
     const changed = !sameRegions(old_regions, new_regions);

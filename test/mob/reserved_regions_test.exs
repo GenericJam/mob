@@ -336,6 +336,13 @@ defmodule Mob.ReservedRegionsTest do
 
       assert notify =~ "const changed = !sameRegions(old_regions, new_regions);"
       assert notify =~ "if (changed) sendRegionsToRouter(new_regions);"
+      # The old entry point clips nothing (window size 0, unknown); the sized
+      # one clips each region to the window (MOB-636).
+      assert notify =~
+               "mob_notify_window_layout_sized(folds, int_count, density, fills_display, 0, 0);"
+
+      assert notify =~ "g_window_w = window_w;"
+      assert source =~ "fold_mapping.region(fold, g_fold_density, g_window_w, g_window_h)"
 
       # The renderer's band (MOB-636) is the same region screens get.
       active =

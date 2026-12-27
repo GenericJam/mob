@@ -100,9 +100,14 @@ defmodule Mob.ReservedRegions do
       {405.8, 0.0, 40.0, 882.9}, margins: %{top: 0.0, right: 20.0, bottom:
       0.0, left: 20.0}, ...}` (from mob 0.9.48; 0.9.47 reported the line
       itself, `{425.8, 0.0, 0.0, 882.9}`, with no margins). Folded, the
-      cover display has no fold and the list is `[]`; so is a window that
-      doesn't span the fold (one side of split screen). Occlusions are never
-      reported: a camera cutout stays in `assigns.safe_area`.
+      cover display has no fold and the list is `[]`. Every frame is clipped
+      to the window (mob_new 0.6.35's `MobFold.kt` passes its size): a fold
+      line near the window's edge keeps the part of its band inside the
+      window, with the margins cut to match, and a fold line on or outside
+      the edge, which separates nothing in this window, is left out. So a
+      window beside the fold (one side of split screen) holds `[]` whether
+      Android reports the fold at its edge or not at all. Occlusions are
+      never reported: a camera cutout stays in `assigns.safe_area`.
 
   Before iOS has a window (a prewarmed or background launch) screens hold `[]`;
   the root view reports the real value as soon as it lays out, which arrives
