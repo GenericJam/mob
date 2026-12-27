@@ -4588,6 +4588,9 @@ var g_fold_count: usize = 0;
 var g_fold_density: f64 = 1.0;
 var g_fills_display = false;
 var g_hinge_degrees: ?f64 = null;
+// The window layout was reported since the angle was last forgotten (the
+// activity stopped): a reading needs both from the same started period.
+var g_layout_fresh = false;
 var g_hinge_subscribers: [MAX_HINGE_SUBSCRIBERS]HingeSubscriber = @splat(HingeSubscriber{});
 // The trailing-edge timer (a timerfd its own thread blocks on), created at the
 // first subscription, and the deadline it is armed for (0: none).
@@ -4609,6 +4612,7 @@ fn foldRegionsLocked(out: *[fold_mapping.max_folds]fold_mapping.Region) []const 
 }
 
 fn hingeReadingLocked() ?fold_mapping.Reading {
+    if (!g_layout_fresh) return null;
     return fold_mapping.reading(g_folds[0..g_fold_count], g_fills_display, g_hinge_degrees);
 }
 
@@ -4700,12 +4704,17 @@ fn setHingeTimerLocked(deadline: i64) void {
     }
     // A deadline is recorded only once armed: a failed arm leaves none, so the
     // next held reading tries again.
-    g_hinge_flush_at = if (jni.timerfd_settime(fd, jni.TFD_TIMER_ABSTIME, &spec, null) == 0) deadline else 0;
+    if (jni.timerfd_settime(fd, jni.TFD_TIMER_ABSTIME, &spec, null) == 0) {
+        g_hinge_flush_at = deadline;
+    } else {
+        g_hinge_flush_at = 0;
+        loge_nif("hinge: timerfd_settime failed (errno {d}); a held reading waits for the next one", .{jni.__errno().*});
+    }
 }
 
 /// Create the trailing-edge timer and its thread once, outside fold_lock
 /// (hinge_subscribe calls it before subscribing: nothing is held without a
-/// subscriber). A failure is logged once per attempt.
+/// subscriber). A failure is logged, and the next subscription tries again.
 fn ensureHingeTimer() void {
     if (g_hinge_timer_fd.load(.acquire) >= 0) return;
     while (hinge_timer_lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
@@ -4830,6 +4839,7 @@ pub export fn mob_notify_window_layout(folds: ?[*]const i32, int_count: c_int, d
     g_fold_count = count;
     g_fold_density = if (density > 0) density else 1.0;
     g_fills_display = fills_display != 0;
+    g_layout_fresh = true;
     const new_regions = foldRegionsLocked(&new_buf);
     const changed = !sameRegions(old_regions, new_regions);
     // Only a changed reading is offered: the angle hasn't moved, so an equal
@@ -4853,7 +4863,12 @@ pub export fn mob_notify_hinge_angle(degrees: f64) callconv(.c) void {
     var n: usize = 0;
     foldLock();
     const old_reading = hingeReadingLocked();
-    g_hinge_degrees = if (std.math.isNan(degrees)) null else degrees;
+    if (std.math.isNan(degrees)) {
+        g_hinge_degrees = null;
+        g_layout_fresh = false;
+    } else {
+        g_hinge_degrees = degrees;
+    }
     const reading = hingeReadingLocked();
     if (reading) |r| {
         if (!sameReading(old_reading, reading)) n = offerHingeToAllLocked(r, &sends);

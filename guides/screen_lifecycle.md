@@ -468,7 +468,8 @@ messages and re-rendering for them. A screen that only wants the hinge while
 visible unsubscribes when it is covered and subscribes again when it is back.
 
 On Android the status is WindowManager's fold state (`:fully_open` flat,
-`:partially_open` half open) and `:closed` on a foldable's cover display; the
+`:partially_open` half open) and `:closed`, best effort, on a foldable's cover
+display (an app that asks for rear-display mode would read it too); the
 angle is the hinge-angle sensor's. A foldable without that sensor, and a
 window that can't tell (one side of split screen), have no reading.
 `Mob.Hinge` has the details.

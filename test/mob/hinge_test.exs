@@ -316,6 +316,9 @@ defmodule Mob.HingeTest do
       source = File.read!(@zig)
 
       reading = Mob.Test.NativeSource.region(source, "fn hingeReadingLocked(", "fn sameReading(")
+      # After the activity stops, a reading waits for both the sensor and the
+      # window layout to report again.
+      assert reading =~ "if (!g_layout_fresh) return null;"
 
       assert reading =~
                "fold_mapping.reading(g_folds[0..g_fold_count], g_fills_display, g_hinge_degrees)"
