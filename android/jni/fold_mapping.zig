@@ -120,7 +120,8 @@ pub fn unpack(ints: []const i32, out: *[max_folds]Fold) usize {
 /// a band with nothing left inside it covers nothing: both are null, no
 /// region at all. A band with a width (a hinge between two panels) is its
 /// bounds, clipped, no margins. A window size of 0 is unknown (an app whose
-/// MobFold.kt predates MOB-636 doesn't pass it): nothing is clipped.
+/// MobFold.kt predates MOB-636 doesn't pass it): bands are clipped only at the
+/// window's top and left edges, and only a line at x or y ≤ 0 is dropped.
 pub fn region(fold: Fold, density: f64, window_w: i32, window_h: i32) ?Region {
     const d = if (density > 0) density else 1.0;
     const unbounded = std.math.inf(f64);
@@ -245,10 +246,12 @@ test "a line on or outside the window's edge separates nothing here: no region" 
     const at_right = Fold{ .left = 1000, .top = 0, .right = 1000, .bottom = 2000, .separating = true, .half_opened = true };
     const beyond = Fold{ .left = 1200, .top = 0, .right = 1200, .bottom = 2000, .separating = true, .half_opened = true };
     const at_top = Fold{ .left = 0, .top = 0, .right = 1000, .bottom = 0, .separating = true, .half_opened = true };
+    const at_bottom = Fold{ .left = 0, .top = 2000, .right = 1000, .bottom = 2000, .separating = true, .half_opened = true };
     try testing.expectEqual(@as(?Region, null), region(at_left, 2.0, 1000, 2000));
     try testing.expectEqual(@as(?Region, null), region(at_right, 2.0, 1000, 2000));
     try testing.expectEqual(@as(?Region, null), region(beyond, 2.0, 1000, 2000));
     try testing.expectEqual(@as(?Region, null), region(at_top, 2.0, 1000, 2000));
+    try testing.expectEqual(@as(?Region, null), region(at_bottom, 2.0, 1000, 2000));
 }
 
 test "a line near the window's edge keeps the part of its band inside the window" {
@@ -284,11 +287,16 @@ test "a hinge is clipped to the window, and one wholly outside it is no region" 
     try testing.expectEqual(@as(?Region, null), region(outside, 2.0, 1000, 2000));
 }
 
-test "an unknown window size (an older MobFold.kt) clips nothing" {
+test "an unknown window size (an older MobFold.kt) clips only at the top and left edges" {
     const r = region(half, 2.4375, 0, 0).?;
     try testing.expectApproxEqAbs(@as(f64, 405.846), r.x, 0.001);
     try testing.expectEqual(@as(f64, 40), r.w);
     try testing.expectEqual(Margins{ .left = 20, .right = 20 }, r.margins);
+    // Near the left edge it is still clipped there; on it, still dropped.
+    const near_left = Fold{ .left = 10, .top = 0, .right = 10, .bottom = 2000, .separating = true, .half_opened = true };
+    try testing.expectEqual(@as(f64, 25), region(near_left, 2.0, 0, 0).?.w);
+    const at_left = Fold{ .left = 0, .top = 0, .right = 0, .bottom = 2000, .separating = true, .half_opened = true };
+    try testing.expectEqual(@as(?Region, null), region(at_left, 2.0, 0, 0));
 }
 
 test "activeDivision: the first active one, top to bottom then left to right; none while flat" {

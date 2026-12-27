@@ -336,8 +336,9 @@ defmodule Mob.ReservedRegionsTest do
 
       assert notify =~ "const changed = !sameRegions(old_regions, new_regions);"
       assert notify =~ "if (changed) sendRegionsToRouter(new_regions);"
-      # The old entry point clips nothing (window size 0, unknown); the sized
-      # one clips each region to the window (MOB-636).
+      # The old entry point passes window size 0 (unknown: clipped only at the
+      # top and left edges); the sized one clips each region to the window
+      # (MOB-636).
       assert notify =~
                "mob_notify_window_layout_sized(folds, int_count, density, fills_display, 0, 0);"
 

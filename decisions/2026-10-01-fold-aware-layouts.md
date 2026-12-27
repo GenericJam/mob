@@ -1348,8 +1348,11 @@ the emulator console. Nothing from hardware.
    nothing. A hinge is clipped the same way and dropped when nothing of it
    is left. Raised by Codex's review of mob#321 (an unclipped band at the
    window's edge reserved 20 dp inside a split-screen window whose docs
-   said it held `[]`). The old `mob_notify_window_layout` stays, clipping
-   nothing, so an app generated before mob_new 0.6.35 keeps linking.
+   said it held `[]`). The old `mob_notify_window_layout` stays, so an app
+   generated before mob_new 0.6.35 keeps linking; without the window's size
+   it clips only at the top and left edges. A window beside the fold was not
+   reached on an emulator (`mix mob.adaptive split` always splits across
+   it); the rule is covered by `fold_mapping.zig`'s tests.
 6. **`<Arrangement>` at the fold** follows the MOB-203 addendum: with an
    active band that crosses the arrangement (room on both sides), the fold
    decides whatever the size class. `:split` (and `:automatic`) puts the

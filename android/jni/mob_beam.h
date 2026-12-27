@@ -230,7 +230,8 @@ void mob_notify_window_layout(const int32_t *folds, int int_count, double densit
 // mob_notify_window_layout with the window's size in pixels (MOB-636), which
 // MobFold.kt passes from mob_new 0.6.35: each division is clipped to the
 // window, and a fold line on or outside its edge (one side of split screen)
-// is no region at all. Without it (the call above) nothing is clipped.
+// is no region at all. Without it (the call above) the window's size is
+// unknown: bands are clipped only at its top and left edges.
 void mob_notify_window_layout_sized(const int32_t *folds, int int_count, double density,
                                     int fills_display, int window_w, int window_h);
 
@@ -238,7 +239,7 @@ void mob_notify_window_layout_sized(const int32_t *folds, int int_count, double 
 // reserved_regions/0, its frame window-relative in dp with its margins
 // included, written to `out` as x, y, width, height. Returns 1 when there is
 // one, 0 while none is active (the fold flat, no fold, or nothing reported).
-// MobFold.kt reads it after each mob_notify_window_layout so the Compose
+// MobFold.kt reads it after each mob_notify_window_layout_sized so the Compose
 // renderer keeps the screen root and <Arrangement> clear of the same band
 // screens see. Safe before the BEAM is up.
 int mob_active_division(double out[4]);

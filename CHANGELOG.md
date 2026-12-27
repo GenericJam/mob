@@ -45,8 +45,10 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   size through the new `mob_notify_window_layout_sized`, mob_new 0.6.35): a
   line near the edge keeps the part of its band inside, margins cut to
   match, and a line on or outside the edge is left out, so a window beside
-  the fold in split screen holds `[]`. `mob_notify_window_layout` is
-  unchanged and clips nothing, so an app generated earlier keeps linking.
+  the fold in split screen should hold `[]` (not seen on a device: the
+  emulators always split across the fold). `mob_notify_window_layout` keeps
+  its signature, so an app generated earlier keeps linking; without the
+  window's size it clips only at the window's top and left edges.
 
 ## [0.9.47] - 2026-12-26
 
