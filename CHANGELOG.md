@@ -10,12 +10,15 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+## [0.9.48] - 2026-12-27
+
 ### Added
 - **Android foldables keep content clear of the fold (MOB-636).** With
   mob_new 0.6.35's template, a screen whose root is a `Column`, `Row` or
   `Box` has its direct children kept off an active fold on Android too, by
   the rules iOS follows (decision 4 of
-  `decisions/2026-10-01-fold-aware-layouts.md`, the screen lifecycle guide):
+  `decisions/2026-10-01-fold-aware-layouts.md`; the screen lifecycle guide
+  lists two Compose differences):
   across the stack the child that would straddle the fold and everything
   after it move past it, if they fit there; along it the whole stack moves
   to the larger side; a `Box` moves each child that would straddle it.
@@ -40,15 +43,21 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   becomes `{405.8, 0.0, 40.0, 882.9}` with `margins: %{top: 0.0, right:
   20.0, bottom: 0.0, left: 20.0}`. A hinge between two panels, which has a
   width, is still its bounds with no margins. A screen that found the fold
-  line as the frame's `x` now finds it at `x + left margin`. Every band is
+  line as the frame's `x` now finds it at `x + left margin` (`y + top
+  margin` for a horizontal fold). Every band is
   clipped to the window (from apps whose `MobFold.kt` passes the window's
   size through the new `mob_notify_window_layout_sized`, mob_new 0.6.35): a
   line near the edge keeps the part of its band inside, margins cut to
   match, and a line on or outside the edge is left out, so a window beside
   the fold in split screen should hold `[]` (not seen on a device: the
   emulators always split across the fold). `mob_notify_window_layout` keeps
-  its signature, so an app generated earlier keeps linking; without the
-  window's size it clips only at the window's top and left edges.
+  its signature, so an app generated earlier keeps linking and, once
+  rebuilt, gets the 20 dp band too, clipped only at the window's top and
+  left edges; its root still lays out across the fold until it copies
+  mob_new 0.6.35's edits (`MobFold.kt`, `MobFoldLayout.kt`,
+  `MobArrangement.kt` and the rest listed in that changelog for existing
+  apps). An app generated before mob_new 0.6.34 still holds `[]`. **Needs a
+  native rebuild** (`mix mob.deploy --native`).
 
 ## [0.9.47] - 2026-12-26
 
