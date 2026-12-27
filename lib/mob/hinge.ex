@@ -94,9 +94,10 @@ defmodule Mob.Hinge do
     * **The angle** is the hinge-angle sensor's (`Sensor.TYPE_HINGE_ANGLE`).
       A foldable without one has no reading at all: `current/1` is `nil` and
       nothing is sent, though its fold still reaches
-      `assigns.reserved_regions`. The angle is clamped to 0–180°, and is
-      forgotten while the app is in the background, so the first reading
-      after it returns waits for the sensor.
+      `assigns.reserved_regions`. The angle is clamped to 0–180°. The
+      reading is forgotten while the app is in the background, so the first
+      one after it returns waits until both the sensor and WindowManager
+      have reported again.
 
   ## Testing
 
@@ -135,6 +136,10 @@ defmodule Mob.Hinge do
 
   Subscribing again replaces the options. Does nothing on a device without a
   hinge.
+
+  On Android at most 256 screens can be subscribed at once. A subscription
+  past that is refused and logged, is not retried, and that screen gets no
+  messages.
   """
   @spec subscribe(Mob.Socket.t(), keyword()) :: Mob.Socket.t()
   def subscribe(%Mob.Socket{} = socket, opts \\ []) do
