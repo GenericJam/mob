@@ -31,8 +31,8 @@ pub const Kind = enum(u8) {
     pointer_move,
     touch,
     component,
-    /// A hinge reading a screen's throttle dropped (MOB-243). Android sends
-    /// no hinge readings yet, so it never counts one.
+    /// A hinge reading a screen's throttle dropped (MOB-243; on Android,
+    /// MOB-635): a held reading a newer one replaced.
     hinge,
 };
 

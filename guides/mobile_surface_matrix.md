@@ -316,7 +316,7 @@ and orthogonal — composition over a fat component library.
 | Picture in Picture | ❌ | Plugin candidate |
 | Multi-window | ✅ | Works via resizable activity flag |
 | Split-screen | ✅ | Works via resizable activity flag |
-| Foldable / large-screen support | 🟡 | Layout adapts; no first-class foldable APIs |
+| Foldable / large-screen support | 🟡 | Layout adapts by `:size_class`; the fold is reported as `:reserved_regions` and `Mob.Hinge` (MOB-635), but the root doesn't keep clear of it yet and `<Arrangement>` doesn't split at it (MOB-636) |
 | Auto Backup | ✅ | Honored by default per AndroidManifest |
 | Doze mode handling | ❌ | Plugin candidate (alarm/wake-up scheduling) |
 | Direct Share | ❌ | Plugin candidate |

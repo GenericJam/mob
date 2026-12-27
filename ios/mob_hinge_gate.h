@@ -13,6 +13,9 @@
 //   the screen always ends on the angle the hinge stopped at. A held reading
 //   replaced by a newer one is a throttled drop.
 // - A reading equal to the last one sent is not sent again.
+//
+// android/jni/hinge_gate.zig is the same rule for Android (MOB-635), with the
+// same cases in its `zig test` blocks; change the two together.
 #ifndef MOB_HINGE_GATE_H
 #define MOB_HINGE_GATE_H
 

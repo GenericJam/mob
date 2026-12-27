@@ -291,43 +291,83 @@ defmodule Mob.HingeTest do
     end
   end
 
-  describe "Android (no hinge yet, decision 9)" do
+  describe "Android (MOB-635)" do
     @zig Path.expand("../../android/jni/mob_nif.zig", __DIR__)
 
-    # The seam is native: hinge/0 answers nil and the subscription NIFs do
-    # nothing, so nothing ever sends {:mob_hinge, _, _}. MOB-625 replaces
-    # both, and this test with them.
-    test "the native seam answers nil and never sends a reading" do
+    # android/jni/hinge_gate.zig (the throttle, iOS's mob_hinge_gate.h rule)
+    # and fold_mapping.zig (the status and angle) have their own `zig test`
+    # blocks; these pin that every reading goes through them, to subscribers
+    # only.
+    test "hinge/0 answers the window's reading, built by fold_mapping" do
       source = File.read!(@zig)
 
+      reading = Mob.Test.NativeSource.region(source, "fn hingeReadingLocked(", "fn sameReading(")
+
+      assert reading =~
+               "fold_mapping.reading(g_folds[0..g_fold_count], g_fills_display, g_hinge_degrees)"
+
       reader =
+        Mob.Test.NativeSource.region(source, "export fn nif_hinge(", "/// hinge_subscribe(")
+
+      assert reader =~ "const reading = hingeReadingLocked();"
+      assert reader =~ ~s|const r = reading orelse return erts.atom(env, "nil");|
+    end
+
+    test "every reading goes through each subscriber's own throttle, to subscribers only" do
+      source = File.read!(@zig)
+
+      offer =
         Mob.Test.NativeSource.region(
           source,
-          "export fn nif_hinge(",
-          "export fn nif_hinge_subscription("
+          "fn offerHingeLocked(",
+          "/// Offer the window's new reading to every subscriber"
         )
 
-      assert reader =~ ~s|return erts.atom(env, "nil");|
+      assert offer =~ "const offer = sub.gate.offer(now, gateReading(r));"
+      assert offer =~ "if (offer.superseded) event_drops.record(.hinge, .throttled);"
+      assert offer =~ ".hold => armHingeFlushLocked(now + offer.wait_ns),"
 
-      subscription =
+      all =
+        Mob.Test.NativeSource.region(source, "fn offerHingeToAllLocked(", "fn forgetHingeLocked(")
+
+      assert all =~ "if (!sub.used) continue;"
+
+      flush = Mob.Test.NativeSource.region(source, "fn flushHinge(", "fn regionsTerm(")
+      assert flush =~ "switch (sub.gate.due(now))"
+      assert flush =~ "setHingeTimerLocked(next);"
+
+      deliver =
         Mob.Test.NativeSource.region(
           source,
-          "export fn nif_hinge_subscription(",
-          "/// Send {:mob_size_class, H, V}"
+          "fn deliverHinge(",
+          "/// Make sure the trailing edge"
         )
 
-      assert subscription =~ ~s|return erts.atom(env, "ok");|
-      refute subscription =~ "enif_send"
+      assert deliver =~ ~s|erts.atom(env, "mob_hinge")|
+
+      subscribe =
+        Mob.Test.NativeSource.region(
+          source,
+          "export fn nif_hinge_subscribe(",
+          "fn freeHingeSlotLocked("
+        )
+
+      assert subscribe =~ "throttle_ms < hinge_gate.min_throttle_ms"
+      assert subscribe =~ "forgetHingeLocked(pid);"
+      assert subscribe =~ "hinge_gate.Gate.init(throttle_ms)"
+
+      unsubscribe =
+        Mob.Test.NativeSource.region(source, "export fn nif_hinge_unsubscribe(", "\n}\n")
+
+      assert unsubscribe =~ "forgetHingeLocked(pid);"
 
       for entry <- [
             ~s(.{ .name = "hinge", .arity = 0, .fptr = nif_hinge, .flags = 0 },),
-            ~s(.{ .name = "hinge_subscribe", .arity = 2, .fptr = nif_hinge_subscription, .flags = 0 },),
-            ~s(.{ .name = "hinge_unsubscribe", .arity = 0, .fptr = nif_hinge_subscription, .flags = 0 },)
+            ~s(.{ .name = "hinge_subscribe", .arity = 2, .fptr = nif_hinge_subscribe, .flags = 0 },),
+            ~s(.{ .name = "hinge_unsubscribe", .arity = 0, .fptr = nif_hinge_unsubscribe, .flags = 0 },)
           ] do
         assert source =~ entry
       end
-
-      refute source =~ ~s|"mob_hinge"|
     end
   end
 

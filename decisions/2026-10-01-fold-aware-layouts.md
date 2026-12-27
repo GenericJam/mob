@@ -822,7 +822,10 @@ MOB-201 owns the mechanism.
 Mob's Android implementation isn't fold-aware. Every primitive above ships
 on Android anyway, as a
 defined no-op, so a screen written for Duo compiles and runs there
-unchanged.
+unchanged. *(Decided 2026-12-26, MOB-635: `:reserved_regions` and the hinge
+are now filled on Android, from WindowManager and the hinge-angle sensor;
+the root and `<Arrangement>` still don't avoid the fold there (MOB-636). See
+the MOB-635 addendum.)*
 
 The right-hand column is a **candidate**, read from the Jetpack WindowManager
 reference. It shows that the contract can be filled on Android, not how it
@@ -830,9 +833,9 @@ will be:
 
 | Primitive | Android today | Candidate mapping |
 |---|---|---|
-| `:reserved_regions` | always `[]` | `FoldingFeature.bounds` (window pixels) divided by display density → `frame` in dp; `isSeparating` → `active` |
+| `:reserved_regions` | always `[]` *(Decided 2026-12-26, MOB-635: the candidate, as written: one `:division` per fold, zero margins; see the addendum)* | `FoldingFeature.bounds` (window pixels) divided by display density → `frame` in dp; `isSeparating` → `active` |
 | `<Arrangement>` | Apple's split/overlay rule, no division *(Corrected 2026-12-18, MOB-203: the rule Apple's view follows on the simulator, keyed on mob's Android size class; see decision 2)* | same rule, with a separating `FoldingFeature` band as the division |
-| `{:mob_hinge_change, _}` | never sent *(Decided 2026-12-18, MOB-243: `hinge/0` answers nil, so `Mob.Hinge.current/1` is `nil`; `hinge_subscribe/2` and `hinge_unsubscribe/0` are accepted and do nothing)* | `FoldingFeature.State` gives only `FLAT`/`HALF_OPENED` (→ `:fully_open`/`:partially_open`); the angle would need `Sensor.TYPE_HINGE_ANGLE` |
+| `{:mob_hinge_change, _}` | never sent *(Decided 2026-12-18, MOB-243: `hinge/0` answers nil, so `Mob.Hinge.current/1` is `nil`; `hinge_subscribe/2` and `hinge_unsubscribe/0` are accepted and do nothing)* *(Decided 2026-12-26, MOB-635: sent, with the candidate's status mapping, `:closed` on the cover display and the sensor's angle; see the addendum)* | `FoldingFeature.State` gives only `FLAT`/`HALF_OPENED` (→ `:fully_open`/`:partially_open`); the angle would need `Sensor.TYPE_HINGE_ANGLE` |
 | `<SceneAccessory>` | renders nothing; availability never sent | no counterpart identified |
 | `:size_class` | per MOB-204 (Compose `WindowSizeClass`) | per MOB-204 |
 
@@ -842,9 +845,16 @@ Open questions for whoever implements it:
   Android. A hinge between two panels is both separating and fully
   occluding, while mob's `kind` is a single value. Either a division
   carries an `occluding` flag, or one feature becomes two regions.
+  *(Decided 2026-12-26, MOB-635: neither. One `:division`, `active` =
+  `isSeparating`; `occlusionType` is not carried, and a fully occluding
+  hinge shows as the frame's width. See the addendum.)*
 - `FoldingFeature.State` has no closed value, only `FLAT` and `HALF_OPENED`.
   So `:closed` must come from somewhere else (the hinge-angle sensor or
-  display state), or Android never sends it.
+  display state), or Android never sends it. *(Decided 2026-12-26, MOB-635:
+  from the window: `:closed` when a window that fills the default display
+  has no fold, never from the angle; a window that can't tell has no
+  reading. A foldable without the hinge-angle sensor has no hinge reading
+  at all. See the addendum.)*
 - Android's window size classes have more buckets than iOS's two: compact,
   medium and expanded, plus large and extra-large behind an opt-in. MOB-204
   owns the mapping.
@@ -1092,3 +1102,162 @@ What Apple's view did with **no active division** (frames in points):
 - **Closed device.** See item 4's and the "Ticket claims" corrections: A
   stacks, B shows the primary only. There is no collapse to the primary
   that the size class doesn't explain.
+
+## Addendum (2026-12-26, MOB-635): Android foldables report the fold
+
+Android now fills `:reserved_regions` and `Mob.Hinge` through the contract
+above, unchanged: the same map shape and the same native messages
+(`{:mob_reserved_regions, regions}` to the router, `{:mob_hinge, status,
+radians}` to a subscribed screen). The screen root keeping clear of the fold
+and `<Arrangement>` splitting at it stay iOS only for now; MOB-636 does them
+for Android.
+
+Sources:
+
+- **Docs**: the Jetpack WindowManager reference (`FoldingFeature`,
+  `WindowInfoTracker`, `WindowMetricsCalculator`, androidx.window 1.5.1) and
+  `Sensor.TYPE_HINGE_ANGLE` (API 30). `isSeparating`: "Display panels
+  connected by a hinge are always separated. Folds on flexible screens should
+  be treated as separating when they are not FLAT." `occlusionType`: NONE "can
+  be treated as a guideline", FULL "should be avoided completely". The
+  platform's own device state (`DeviceStateManager`/`DeviceState`, with its
+  `PROPERTY_FOLDABLE_HARDWARE_CONFIGURATION_FOLD_IN_CLOSED`) is `@SystemApi`
+  and hidden from apps (API 37 sources), so it is not a source of `:closed`.
+- **Emulator**: Pixel 9 Pro Fold and Pixel Fold AVDs (API 36 `google_apis`
+  arm64, `mix mob.emulators --create`), driven with `mix mob.adaptive
+  fold/unfold/half-open`, rotated with the console's `rotate`, the hinge swept
+  with the console's `sensor set hinge-angle0`. A fresh mob_new app (this
+  branch, path deps on this mob) was read over distribution. A Pixel 8 AVD
+  (no fold, no hinge sensor) is the control. Nothing from hardware.
+
+### Decisions
+
+1. **One `:division` per `FoldingFeature`; `occlusionType` is not carried**
+   (question 1). `frame` is the feature's bounds divided by the display
+   density (window-relative dp, the units of `Mob.Test.element_frames/1`),
+   `margins` all zero, `active` = `isSeparating`. That makes a flexible
+   screen's fold an inactive division while `FLAT` and an active one while
+   `HALF_OPENED`, which is what iPhone Duo reports (inactive when fully open,
+   active when partly folded), so the same screen code means the same thing
+   on both. A hinge between two panels is always separating, so always
+   active, and its bounds have the hinge's width: the occluded band shows as
+   the frame. A second region for occlusion would describe the same band
+   twice, and an `occluding` flag would change the shape for iOS, whose
+   divisions have none. No margins are invented: Android doesn't report any,
+   and how much room to leave either side of a zero-wide fold is an
+   avoidance question (MOB-636). Android reports no occlusions; a camera
+   cutout stays in `:safe_area`.
+2. **`:closed` comes from the window, never from the angle** (question 2).
+   The status is `FoldingFeature.State` (`FLAT` → `:fully_open`,
+   `HALF_OPENED` → `:partially_open`, any fold half open → `:partially_open`
+   when a window has several), and `:closed` when the app's window fills the
+   default display and has no fold. On a book-style foldable the fold is on
+   the inner panel, and a window filling the inner panel always reports it,
+   so a full-display window with no fold is on the cover display. A window
+   with no fold that doesn't fill the display (one side of split screen,
+   letterboxed, an external display) can't tell, and has no reading:
+   `current/1` is `nil` and nothing is sent, the way iOS drops a reading it
+   can't stand behind. Thresholds of mob's own on the angle were rejected for
+   the reason decision 5 gives on iOS (they would contradict the platform's
+   own, hysteretic status), and the platform's device state is hidden from
+   apps. Known gap: rear-display mode (an app that asks to run on the cover
+   display of an open device) would read `:closed`; mob doesn't use it.
+3. **No hinge-angle sensor, no hinge reading** (question 3). The angle is
+   `Sensor.TYPE_HINGE_ANGLE`'s, in degrees as the sensor reports it (mob
+   converts to radians for the native message and Elixir back to degrees).
+   A foldable without the sensor still reports its fold in
+   `:reserved_regions`, but `Mob.Hinge.current/1` is `nil` and nothing is
+   sent: the contract's angle is not optional, and a status-only reading
+   would have to invent one.
+4. **Inactive regions: yes** (the brief's fourth question). A `FLAT`,
+   non-separating fold is reported as an inactive division, as Duo's fully
+   open fold is.
+5. **The throttle is iOS's, in Zig.** `android/jni/hinge_gate.zig` is
+   `ios/mob_hinge_gate.h`'s rule with the same `zig test` cases. The trailing
+   edge, which iOS schedules with `dispatch_after`, is a timerfd armed for the
+   earliest held reading and read by one thread, started the first time a
+   reading is held. The state is shared by the UI thread, BEAM schedulers and
+   that thread, and the app can report before `nif_load`, so it sits behind a
+   spin lock that needs no initialisation; messages are built and sent after
+   it is released.
+6. **Kotlin forwards, Zig decides.** The generated app's `MobFold.kt`
+   collects `WindowInfoTracker.windowLayoutInfo` while the activity is
+   started and the hinge sensor between `onStart` and `onStop`, and passes
+   the raw values (bounds, `isSeparating`, `HALF_OPENED`, density, whether
+   the window fills the default display) to `mob_notify_window_layout` and
+   `mob_notify_hinge_angle`. The mapping lives in mob
+   (`android/jni/fold_mapping.zig`), so a fix to it ships in a mob release,
+   not as an edit to every app. It also reports on every configuration
+   change, since a resize changes whether the window fills the display
+   without changing its folds. The sensor is registered at a 16 ms sampling
+   period, the fastest throttle a screen can ask for; `SENSOR_DELAY_UI`
+   (66 ms) capped the emulator at about 15 readings a second.
+
+### Emulator
+
+Frames in dp; "rotated" is the console's `rotate` from the default
+orientation.
+
+| Device | Orientation | Posture | `reserved_regions` | `Mob.Hinge.current/1` | Size class | Demo badge |
+|---|---|---|---|---|---|---|
+| Pixel 9 Pro Fold (inner 2076×2152 px, 2.4375) | default | flat | division `{425.8, 0, 0, 882.9}`, inactive | `fully_open`, 180.0 | regular/regular | "fully open, 180° (hinge)" |
+| | default | half open | the same, active | `partially_open`, 90.0 | regular/regular | "partially open, 90° (hinge)" |
+| | default | closed | `[]` | `closed`, 0.0 | compact/regular | "closed (hinge)" |
+| | rotated | flat | division `{0, 425.8, 882.9, 0}`, inactive | `fully_open`, 180.0 | regular/regular | "fully open, 180° (hinge)" |
+| | rotated | half open | the same, active | `partially_open`, 90.0 | regular/regular | "partially open, 90° (hinge)" |
+| | rotated | closed | `[]` | `closed`, 0.0 | regular/compact | "closed (hinge)" |
+| Pixel Fold (inner 2208×1840 px, 2.625) | default | flat | division `{420.6, 0, 0, 701.0}`, inactive | `fully_open`, 180.0 | regular/regular | "fully open, 180° (hinge)" |
+| | default | half open | the same, active | `partially_open`, 90.0 | regular/regular | "partially open, 90° (hinge)" |
+| | default | closed | `[]` | `closed`, 0.0 | compact/regular | "closed (hinge)" |
+| | rotated | flat / half open | division `{0, 420.6, 701.0, 0}`, inactive / active | `fully_open` 180.0 / `partially_open` 90.0 | regular/regular | as default |
+| | rotated | closed | `[]` | `closed`, 0.0 | compact/regular (the cover display stayed portrait) | "closed (hinge)" |
+| Pixel 8 (no fold, no hinge sensor) | portrait, landscape | — | `[]` | `nil` | compact/regular, regular/compact | "no fold" |
+
+- Every reading above is what the screen's `assigns.reserved_regions` held
+  too, and the Foldables demo's badge showed it (screenshots in the PR).
+- **The fold is a line.** Both emulators report a zero-wide (or zero-high)
+  `FoldingFeature`, `occlusionType` NONE, down the middle of the inner panel.
+- **Status against the angle.** Sweeping the sensor on the half-open Pixel
+  9 Pro Fold, the status turned `:fully_open` at 150° on the way up and back
+  to `:partially_open` below it on the way down. The status follows the
+  device state the system derives from the sensor, through WindowManager, so
+  it reaches the app just after the angle that caused it.
+- **Folding locks the emulator by default** ("Swipe up to continue" on the
+  cover display); until the swipe the activity is stopped, so the app hears
+  nothing more. After the swipe it reads `:closed` and `[]`.
+- **Split screen** on both emulators stacked the two apps across the fold,
+  so each window still held it, shorter (`{425.8, 0, 0, 436.5}`); the
+  window-can't-tell branch was not reached on a device (it is covered by
+  `fold_mapping.zig`'s tests).
+- **No crash, no messages on the Pixel 8**: subscribed and unsubscribed
+  probe screens got only `{:mob_size_class_changed, _}` on rotation, and
+  `Mob.Test.dropped_events/1` stayed empty.
+
+Hinge messages, three probe screens stacked on the half-open Pixel 9 Pro
+Fold (one subscribed with the default throttle, one with `throttle: 100`,
+one not subscribed), while the console swept the sensor 60° → 120° → 60°:
+
+| Sweep | Readings the app got | Default (16 ms) | `throttle: 100` | Not subscribed |
+|---|---|---|---|---|
+| 5 s, 401 steps | ~395 (79/s) | 294 (58.8/s), last 60.0° | 51 (10.2/s), last 60.0° | 0 |
+| 5 s, 151 steps | ~150 (30/s) | 150 (30/s), none dropped | 51 (10.2/s) | 0 |
+| 1 s, 121 steps | — | 57 | 11 | 0 |
+| 4 s, 90° → 180° → 90° | — | 122: partly open, fully open from 150°, partly open | 42 | 0 (it got the two region changes) |
+
+- Readings the app got = sent + `Mob.Test.dropped_events/1`'s
+  `:hinge`/`:throttled`, solved across the two subscribed screens; the
+  emulator delivered faster than the 16 ms the app asked for.
+- The smallest gap between two arrivals at the default screen was 12.8 ms:
+  the native gate sends at least 16 ms apart, and delivery adds jitter.
+- The Pixel Fold gave the same rates (299 and 150 at the default throttle,
+  51 and 51 at 100 ms).
+- The last angle arrives as 59.99999999999999°: radians and back. iOS's
+  path does the same conversion.
+
+### Not verified
+
+- Hardware. Every row above is the emulator.
+- A foldable without a hinge-angle sensor (decision 3), a hinge between two
+  panels (`occlusionType` FULL), a window beside the fold, letterboxing, an
+  external display and rear-display mode: none of the emulators produce
+  them. `fold_mapping.zig`'s tests cover the mapping for each.

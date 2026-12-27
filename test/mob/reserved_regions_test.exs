@@ -303,29 +303,63 @@ defmodule Mob.ReservedRegionsTest do
     assert settle(pid).assigns.reserved_regions == Mob.ReservedRegions.sort(@half_open)
   end
 
-  describe "Android (no fold data yet, decision 9)" do
+  describe "Android (MOB-635)" do
     @zig Path.expand("../../android/jni/mob_nif.zig", __DIR__)
 
-    # The seam is native: the NIF answers [] and nothing sends a change. A
-    # future Android implementation (MOB-625) replaces both, and this test with
-    # them.
-    test "the native seam answers [] and never sends a change" do
+    # What the Pixel 9 Pro Fold emulator reports, half open and held so the
+    # fold is vertical: a FoldingFeature zero pixels wide, in dp, no margins.
+    @android_fold %{
+      kind: :division,
+      frame: {425.84615384615387, 0.0, 0.0, 882.8717948717949},
+      margins: @insets,
+      active: true
+    }
+
+    # android/jni/fold_mapping.zig's `zig test` blocks pin the mapping from a
+    # FoldingFeature to a division; these pin the NIF's wiring around it.
+    test "the NIF answers the window's folds, and a change is sent to the router" do
       source = File.read!(@zig)
 
-      body =
+      reader =
+        Mob.Test.NativeSource.region(source, "export fn nif_reserved_regions(", "/// hinge/0")
+
+      assert reader =~ "const regions = foldRegionsLocked(&buf);"
+      assert reader =~ "return regionsTerm(env, regions);"
+
+      notify =
         Mob.Test.NativeSource.region(
           source,
-          "export fn nif_reserved_regions(",
-          "/// Send {:mob_size_class, H, V}"
+          "pub export fn mob_notify_window_layout(",
+          "/// A hinge-angle sensor event"
         )
 
-      assert body =~ "return erts.makeList(env, &.{});"
-      refute body =~ "Call"
+      assert notify =~ "const changed = !sameRegions(old_regions, new_regions);"
+      assert notify =~ "if (changed) sendRegionsToRouter(new_regions);"
+
+      term = Mob.Test.NativeSource.region(source, "fn regionsTerm(", "fn sendRegionsToRouter(")
+      assert term =~ ~s|erts.atom(env, "division")|
+
+      for key <- ~w(kind frame margins active top right bottom left) do
+        assert term =~ ~s|erts.atom(env, "#{key}")|
+      end
+
+      assert source =~
+               ~s|erts.makeTuple(env, .{ erts.atom(env, "mob_reserved_regions"), regionsTerm(env, regions) })|
 
       assert source =~
                ~s(.{ .name = "reserved_regions", .arity = 0, .fptr = nif_reserved_regions, .flags = 0 },)
+    end
 
-      refute source =~ ~s|"mob_reserved_regions"|
+    test "an Android fold, a zero-wide line with no margins, reaches the screen" do
+      {:ok, _} = Nif.start(%{nil => []})
+      pid = start_root()
+      settle(pid)
+
+      send(pid, {:mob_reserved_regions, [@android_fold]})
+
+      socket = settle(pid)
+      assert socket.assigns.reserved_regions == [@android_fold]
+      assert socket.assigns.seen == [{[@android_fold], [@android_fold]}]
     end
   end
 

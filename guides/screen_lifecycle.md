@@ -343,9 +343,11 @@ Under `Mob.ScreenCase`, `mount_screen/4` takes `size_class:` and
 The socket always has a `:reserved_regions` assign: the parts of the window
 that hardware has reserved. On iPhone Duo that is the fold, a *division*,
 and the cameras and vertical status bar drawn over the display,
-*occlusions*. On every other device it holds what the system reports there
-(an iPhone's status bar and Dynamic Island are occlusions), and on Android it
-is always `[]`.
+*occlusions*. On every other iPhone it holds what the system reports there
+(an iPhone's status bar and Dynamic Island are occlusions). On an Android
+foldable it is the fold, a division, while the app's window spans it, from
+Jetpack WindowManager; Android reports no occlusions, and a device without
+a fold holds `[]`.
 
 ```elixir
 assigns.reserved_regions
@@ -357,12 +359,14 @@ assigns.reserved_regions
 #   ]
 ```
 
-`frame` is `{x, y, width, height}` in window points, the units
-`Mob.Test.element_frames/1` uses, and includes `margins`. Duo's fold is
+`frame` is `{x, y, width, height}` in window points (dp on Android), the
+units `Mob.Test.element_frames/1` uses, and includes `margins`. Duo's fold is
 `active` only while the device is partly folded; flat, it is still listed,
 inactive, so a screen can make choices that shouldn't change as the device
 moves (an even number of grid columns, a page either side). Closed, there is
-no fold at all. Divisions come first, then occlusions. `Mob.ReservedRegions`
+no fold at all. An Android foldable's fold behaves the same; it is a line
+with no margins (`{425.8, 0.0, 0.0, 882.9}` on the Pixel 9 Pro Fold
+emulator). Divisions come first, then occlusions. `Mob.ReservedRegions`
 has the details. Regions are never merged into `:safe_area`.
 
 When they change — folding, unfolding, the fold becoming active, a rotation —
@@ -416,8 +420,11 @@ Anything nested deeper than the root's children, and overlays such as
 
 This needs an app built with the iOS 27.1 SDK or later and mob_dev's SDK
 defines (`mix mob.doctor` reports both) and runs on iOS 27.1 or later; it is
-iOS only. The design is decision 4 of
-`decisions/2026-10-01-fold-aware-layouts.md`.
+iOS only. **Android reports the fold but doesn't keep anything clear of it
+yet** (MOB-636): a root's children are laid out across an active fold, and
+`<Arrangement>` doesn't split at it, so a screen that must avoid the fold on
+Android reads the active division from `assigns.reserved_regions` itself.
+The design is decision 4 of `decisions/2026-10-01-fold-aware-layouts.md`.
 
 Under `Mob.ScreenCase`, `mount_screen/4` takes `reserved_regions:` and
 `change_reserved_regions/2` simulates a change; see the
@@ -425,11 +432,12 @@ Under `Mob.ScreenCase`, `mount_screen/4` takes `reserved_regions:` and
 
 ## The hinge
 
-iPhone Duo's hinge angle is for effects that follow the fold: parallax, a
-cover animation, a pitch bend while the device is half open, a shutter that
-opens as it widens. It is not for layout, so there is no hinge assign: lay
-out with `:size_class`, `:reserved_regions` and `<Arrangement>` above. A
-screen that wants the hinge subscribes:
+A foldable's hinge angle (iPhone Duo, an Android foldable) is for effects
+that follow the fold: parallax, a cover animation, a pitch bend while the
+device is half open, a shutter that opens as it widens. It is not for
+layout, so there is no hinge assign: lay out with `:size_class`,
+`:reserved_regions` and `<Arrangement>` above. A screen that wants the hinge
+subscribes:
 
 ```elixir
 def mount(_params, _session, socket) do
@@ -447,22 +455,28 @@ as the screen subscribes, with the hinge as it is; after that, one per
 change. Only subscribed screens get these, from the window they are in.
 
 UIKit reports the hinge while it moves, at its own pace (about 30 readings a
-second on the iPhone Duo simulator). A status change is sent at once; angle
-changes at most once every 16 ms (60 Hz), and the last message always holds
-the angle the hinge stopped at. `Mob.Hinge.subscribe(socket, throttle: 100)`
-asks for fewer. `Mob.Hinge.unsubscribe/1` stops them; a screen that stops is
-unsubscribed. Don't infer the status from the angle: UIKit's status lags the
-angle in both directions.
+second on the iPhone Duo simulator); Android's hinge-angle sensor reports
+each change. A status change is sent at once; angle changes at most once
+every 16 ms (60 Hz), and the last message always holds the angle the hinge
+stopped at. `Mob.Hinge.subscribe(socket, throttle: 100)` asks for fewer.
+`Mob.Hinge.unsubscribe/1` stops them; a screen that stops is unsubscribed.
+Don't infer the status from the angle: the platform's status lags the angle.
 
 A subscription belongs to the screen's process, not to what is on show: a
 screen covered by a push, or in a tab that isn't selected, keeps getting
 messages and re-rendering for them. A screen that only wants the hinge while
 visible unsubscribes when it is covered and subscribes again when it is back.
 
+On Android the status is WindowManager's fold state (`:fully_open` flat,
+`:partially_open` half open) and `:closed` on a foldable's cover display; the
+angle is the hinge-angle sensor's. A foldable without that sensor, and a
+window that can't tell (one side of split screen), have no reading.
+`Mob.Hinge` has the details.
+
 `Mob.Hinge.current/1` reads the hinge now, or `nil` with no reading. On every
-device without a hinge, on Android, and on iOS before 27.1 or in an app built
-without the 27.1 SDK and mob_dev's SDK defines, nothing is ever sent and
-`current/1` is `nil`. The design is decision 5 of
+device without a hinge, and on iOS before 27.1 or in an app built without the
+27.1 SDK and mob_dev's SDK defines, nothing is ever sent and `current/1` is
+`nil`. The design is decision 5 of
 `decisions/2026-10-01-fold-aware-layouts.md`.
 
 Under `Mob.ScreenCase`, `change_hinge/2` delivers a reading to a subscribed

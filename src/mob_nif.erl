@@ -376,21 +376,24 @@ size_class(_SceneId) -> erlang:nif_error(not_loaded).
 %% #{kind => division | occlusion, frame => {X, Y, W, H},
 %%   margins => #{top, right, bottom, left}, active => boolean()},
 %% inactive regions included, or no_window before the window has laid out
-%% (iOS). Always [] on Android and on iOS before 27.1. See Mob.ReservedRegions.
+%% (iOS). On Android, one division per fold of the app's window (MOB-635);
+%% [] on iOS before 27.1. See Mob.ReservedRegions.
 reserved_regions() -> erlang:nif_error(not_loaded).
 %% reserved_regions(SceneId) — as reserved_regions/0, for that scene's window
 %% (iOS only).
 reserved_regions(_SceneId) -> erlang:nif_error(not_loaded).
-%% The window's hinge (MOB-243): {closed | partially_open | fully_open,
-%% AngleRadians}, or nil with no hinge reading (no hinge, Android, iOS before
-%% 27.1, no window yet). See Mob.Hinge.
+%% The window's hinge (MOB-243; Android MOB-635): {closed | partially_open |
+%% fully_open, AngleRadians}, or nil with no hinge reading (no hinge, iOS
+%% before 27.1, an Android foldable without a hinge-angle sensor or whose
+%% window can't tell, no window yet). See Mob.Hinge.
 hinge() -> erlang:nif_error(not_loaded).
 %% hinge(SceneId) — as hinge/0, for that scene's window (iOS only).
 hinge(_SceneId) -> erlang:nif_error(not_loaded).
 %% hinge_subscribe(SceneId | nil, ThrottleMs) — send the calling process
 %% {mob_hinge, Status, AngleRadians} for that window's hinge, the current
-%% reading at once and then through a ThrottleMs throttle (>= 16). ok. Never
-%% sends anything on Android. Mob.Screen.Server calls it for Mob.Hinge.
+%% reading at once and then through a ThrottleMs throttle (>= 16). ok; on
+%% Android {error, too_many_subscribers} past 64 live subscribers.
+%% Mob.Screen.Server calls it for Mob.Hinge.
 hinge_subscribe(_SceneId, _ThrottleMs) -> erlang:nif_error(not_loaded).
 %% hinge_unsubscribe() — the calling process gets no more hinge readings. ok.
 hinge_unsubscribe() -> erlang:nif_error(not_loaded).

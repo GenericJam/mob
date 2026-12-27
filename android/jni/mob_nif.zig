@@ -43,6 +43,8 @@ const erts = @import("mob_erts.zig");
 const tap_handle_codec = @import("tap_handle_codec.zig");
 const touch_throttle = @import("touch_throttle.zig");
 const event_drops = @import("event_drops.zig");
+const hinge_gate = @import("hinge_gate.zig");
+const fold_mapping = @import("fold_mapping.zig");
 const stored_queue = @import("mob_stored_queue.zig");
 const battery = @import("mob_battery.zig");
 const release = @import("mob_release.zig");
@@ -4539,11 +4541,320 @@ export fn nif_size_class(
     return erts.makeTuple(env, .{ erts.enif_make_atom(env, sc.h), erts.enif_make_atom(env, sc.v) });
 }
 
-/// reserved_regions/0 — always [] (MOB-202). Android's fold data (Jetpack
-/// WindowManager's FoldingFeature) is MOB-625; until then this is the no-op
-/// seam of decision 9 in decisions/2026-10-01-fold-aware-layouts.md: no
-/// regions, and nothing here ever sends {:mob_reserved_regions, _}. A screen
-/// written for iPhone Duo runs unchanged with `assigns.reserved_regions == []`.
+// ── Fold: reserved regions and the hinge (MOB-635) ───────────────────────────
+//
+// An Android foldable fills the contract iPhone Duo fills (decisions 3 and 5
+// of decisions/2026-10-01-fold-aware-layouts.md; the Android answers are its
+// MOB-635 addendum). The generated app's MobFold.kt collects Jetpack
+// WindowManager's WindowLayoutInfo and the hinge-angle sensor and hands both
+// here: mob_notify_window_layout with the window's FoldingFeatures, and
+// mob_notify_hinge_angle with each sensor event. fold_mapping.zig turns them
+// into the reserved regions and the hinge reading; this keeps them, answers
+// reserved_regions/0 and hinge/0 from them, sends {mob_reserved_regions,
+// Regions} to the :mob_screen router when the regions change (the router hands
+// it to every live screen, as for size class), and puts each new hinge reading
+// through every subscribed screen's own throttle (hinge_gate.zig, the rule of
+// ios/mob_hinge_gate.h), sending {mob_hinge, Status, AngleRadians} straight to
+// the screen. Mob.Screen.Server turns that into {:mob_hinge_change, _}.
+//
+// One window: Android's router is not bound to a window scene, so the scene a
+// subscription names is ignored.
+//
+// The state is shared by the UI thread (MobFold.kt's callbacks), BEAM
+// schedulers (the NIFs) and the trailing-edge thread, and MobFold.kt can report
+// before nif_load has run, so it is guarded by a spin lock that needs no
+// initialisation rather than an enif mutex. Nothing blocks while holding it:
+// messages are built and sent after it is released.
+
+const MAX_HINGE_SUBSCRIBERS = 64;
+
+const HingeSubscriber = struct {
+    used: bool = false,
+    pid: erts.ErlNifPid = undefined,
+    gate: hinge_gate.Gate = hinge_gate.Gate.init(hinge_gate.min_throttle_ms),
+};
+
+const HingeSend = struct {
+    pid: erts.ErlNifPid,
+    reading: hinge_gate.Reading,
+};
+
+var fold_lock = std.atomic.Value(bool).init(false);
+// Guarded by fold_lock.
+var g_folds: [fold_mapping.max_folds]fold_mapping.Fold = undefined;
+var g_fold_count: usize = 0;
+var g_fold_density: f64 = 1.0;
+var g_fills_display = false;
+var g_hinge_degrees: ?f64 = null;
+var g_hinge_subscribers: [MAX_HINGE_SUBSCRIBERS]HingeSubscriber = @splat(HingeSubscriber{});
+// The trailing-edge timer (a timerfd its own thread blocks on), created the
+// first time a reading is held, and the deadline it is armed for (0: none).
+var g_hinge_timer_fd: c_int = -1;
+var g_hinge_flush_at: i64 = 0;
+
+fn foldLock() void {
+    while (fold_lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
+}
+
+fn foldUnlock() void {
+    fold_lock.store(false, .release);
+}
+
+fn foldRegionsLocked(out: *[fold_mapping.max_folds]fold_mapping.Region) []const fold_mapping.Region {
+    for (g_folds[0..g_fold_count], 0..) |fold, i| out[i] = fold_mapping.region(fold, g_fold_density);
+    return out[0..g_fold_count];
+}
+
+fn hingeReadingLocked() ?fold_mapping.Reading {
+    return fold_mapping.reading(g_folds[0..g_fold_count], g_fills_display, g_hinge_degrees);
+}
+
+fn sameReading(a: ?fold_mapping.Reading, b: ?fold_mapping.Reading) bool {
+    const x = a orelse return b == null;
+    const y = b orelse return false;
+    return x.status == y.status and x.radians == y.radians;
+}
+
+fn gateReading(r: fold_mapping.Reading) hinge_gate.Reading {
+    return .{ .status = @backingInt(r.status), .angle = r.radians };
+}
+
+fn hingeStatusAtom(env: ?*erts.ErlNifEnv, status: c_int) erts.ERL_NIF_TERM {
+    const s: fold_mapping.Status = @fromBackingInt(@intCast(status));
+    return erts.enif_make_atom(env, s.atomName().ptr);
+}
+
+/// Offer `r` to one subscriber's throttle (lock held). True when it is to be
+/// sent now; a held reading arms the trailing-edge timer.
+fn offerHingeLocked(sub: *HingeSubscriber, now: i64, r: fold_mapping.Reading) bool {
+    const offer = sub.gate.offer(now, gateReading(r));
+    if (offer.superseded) event_drops.record(.hinge, .throttled);
+    switch (offer.verdict) {
+        .send => return true,
+        .hold => armHingeFlushLocked(now + offer.wait_ns),
+        .same => {},
+    }
+    return false;
+}
+
+/// Offer the window's new reading to every subscriber (lock held); the ones to
+/// send now go in `out`.
+fn offerHingeToAllLocked(r: fold_mapping.Reading, out: *[MAX_HINGE_SUBSCRIBERS]HingeSend) usize {
+    const now = jni.nowNs();
+    var n: usize = 0;
+    for (&g_hinge_subscribers) |*sub| {
+        if (!sub.used) continue;
+        if (offerHingeLocked(sub, now, r)) {
+            out[n] = .{ .pid = sub.pid, .reading = gateReading(r) };
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn forgetHingeLocked(pid: erts.ErlNifPid) void {
+    for (&g_hinge_subscribers) |*sub| {
+        if (sub.used and erts.enif_compare(sub.pid.pid, pid.pid) == 0) sub.* = .{};
+    }
+}
+
+/// Send each reading to its screen. A screen that is gone is dropped from the
+/// subscribers: one killed without running terminate/2 never unsubscribed.
+fn deliverHinge(sends: []const HingeSend) void {
+    for (sends) |s| {
+        const env = erts.enif_alloc_env() orelse return;
+        defer erts.enif_free_env(env);
+        const msg = erts.makeTuple(env, .{
+            erts.atom(env, "mob_hinge"),
+            hingeStatusAtom(env, s.reading.status),
+            erts.enif_make_double(env, s.reading.angle),
+        });
+        var to = s.pid;
+        if (erts.enif_send(null, &to, env, msg) == 0) {
+            foldLock();
+            forgetHingeLocked(s.pid);
+            foldUnlock();
+        }
+    }
+}
+
+/// Make sure the trailing edge fires by `deadline` (lock held).
+fn armHingeFlushLocked(deadline: i64) void {
+    if (g_hinge_flush_at != 0 and g_hinge_flush_at <= deadline) return;
+    if (!ensureHingeTimerLocked()) return;
+    setHingeTimerLocked(deadline);
+}
+
+fn setHingeTimerLocked(deadline: i64) void {
+    g_hinge_flush_at = deadline;
+    var spec = std.mem.zeroes(jni.Itimerspec);
+    if (deadline != 0) {
+        spec.it_value = .{
+            .tv_sec = @intCast(@divTrunc(deadline, std.time.ns_per_s)),
+            .tv_nsec = @intCast(@mod(deadline, std.time.ns_per_s)),
+        };
+    }
+    if (jni.timerfd_settime(g_hinge_timer_fd, jni.TFD_TIMER_ABSTIME, &spec, null) != 0) {
+        loge_nif("hinge: timerfd_settime failed (errno {d}); a held reading waits for the next one", .{jni.__errno().*});
+    }
+}
+
+fn ensureHingeTimerLocked() bool {
+    if (g_hinge_timer_fd >= 0) return true;
+    const fd = jni.timerfd_create(jni.CLOCK_MONOTONIC, jni.TFD_CLOEXEC);
+    if (fd < 0) {
+        loge_nif("hinge: timerfd_create failed (errno {d}); held readings wait for the next one", .{jni.__errno().*});
+        return false;
+    }
+    var tid: jni.PthreadT = 0;
+    if (jni.pthread_create(&tid, null, hingeFlushThread, @ptrFromInt(@as(usize, @intCast(fd)))) != 0) {
+        loge_nif("hinge: no trailing-edge thread; held readings wait for the next one", .{});
+        _ = jni.close(fd);
+        return false;
+    }
+    _ = jni.pthread_detach(tid);
+    g_hinge_timer_fd = fd;
+    return true;
+}
+
+/// The trailing edge, the role ios/mob_nif.m's dispatch_after plays: blocks
+/// until the timer is due, sends every held reading that is due, and re-arms
+/// for the next one.
+fn hingeFlushThread(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
+    const fd: c_int = @intCast(@intFromPtr(arg));
+    var expirations: u64 = 0;
+    while (true) {
+        if (jni.read(fd, @ptrCast(&expirations), @sizeOf(u64)) < 0) {
+            const errno = jni.__errno().*;
+            if (errno == 4) continue; // EINTR
+            loge_nif("hinge: trailing-edge timer read failed (errno {d})", .{errno});
+            return null;
+        }
+        flushHinge();
+    }
+}
+
+fn flushHinge() void {
+    var sends: [MAX_HINGE_SUBSCRIBERS]HingeSend = undefined;
+    var n: usize = 0;
+    foldLock();
+    const now = jni.nowNs();
+    var next: i64 = 0;
+    for (&g_hinge_subscribers) |*sub| {
+        if (!sub.used) continue;
+        switch (sub.gate.due(now)) {
+            .send => |r| {
+                sends[n] = .{ .pid = sub.pid, .reading = r };
+                n += 1;
+            },
+            .wait => |w| if (next == 0 or now + w < next) {
+                next = now + w;
+            },
+            .none => {},
+        }
+    }
+    setHingeTimerLocked(next);
+    foldUnlock();
+    deliverHinge(sends[0..n]);
+}
+
+fn regionsTerm(env: ?*erts.ErlNifEnv, regions: []const fold_mapping.Region) erts.ERL_NIF_TERM {
+    var items: [fold_mapping.max_folds]erts.ERL_NIF_TERM = undefined;
+    const zero = erts.enif_make_double(env, 0);
+    const margin_keys = [_]erts.ERL_NIF_TERM{ erts.atom(env, "top"), erts.atom(env, "right"), erts.atom(env, "bottom"), erts.atom(env, "left") };
+    const margins = erts.makeMap(env, &margin_keys, &.{ zero, zero, zero, zero }) orelse return erts.makeList(env, &.{});
+    const keys = [_]erts.ERL_NIF_TERM{ erts.atom(env, "kind"), erts.atom(env, "frame"), erts.atom(env, "margins"), erts.atom(env, "active") };
+    for (regions, 0..) |r, i| {
+        const vals = [_]erts.ERL_NIF_TERM{
+            erts.atom(env, "division"),
+            erts.makeTuple(env, .{
+                erts.enif_make_double(env, r.x),
+                erts.enif_make_double(env, r.y),
+                erts.enif_make_double(env, r.w),
+                erts.enif_make_double(env, r.h),
+            }),
+            margins,
+            erts.enif_make_atom(env, boolAtomName(r.active)),
+        };
+        items[i] = erts.makeMap(env, &keys, &vals) orelse return erts.makeList(env, &.{});
+    }
+    return erts.makeList(env, items[0..regions.len]);
+}
+
+/// The router hands {mob_reserved_regions, Regions} to every live screen. Before
+/// the BEAM has loaded mob_nif there is no router, and screens mounted later
+/// read reserved_regions/0 themselves.
+fn sendRegionsToRouter(regions: []const fold_mapping.Region) void {
+    if (!g_nif_loaded.load(.acquire)) return;
+    const env = erts.enif_alloc_env() orelse return;
+    defer erts.enif_free_env(env);
+    var router: erts.ErlNifPid = undefined;
+    if (!whereisRouter(env, &router)) return;
+    const msg = erts.makeTuple(env, .{ erts.atom(env, "mob_reserved_regions"), regionsTerm(env, regions) });
+    _ = erts.enif_send(null, &router, env, msg);
+}
+
+fn sameRegions(a: []const fold_mapping.Region, b: []const fold_mapping.Region) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |x, y| {
+        if (x.x != y.x or x.y != y.y or x.w != y.w or x.h != y.h or x.active != y.active) return false;
+    }
+    return true;
+}
+
+/// The window's FoldingFeatures changed, or its configuration did (MobFold.kt
+/// reports both). See mob_beam.h.
+pub export fn mob_notify_window_layout(folds: ?[*]const i32, int_count: c_int, density: f64, fills_display: c_int) callconv(.c) void {
+    const ints: []const i32 = if (folds) |p| p[0..@intCast(@max(int_count, 0))] else &.{};
+    var unpacked: [fold_mapping.max_folds]fold_mapping.Fold = undefined;
+    const count = fold_mapping.unpack(ints, &unpacked);
+
+    var old_buf: [fold_mapping.max_folds]fold_mapping.Region = undefined;
+    var new_buf: [fold_mapping.max_folds]fold_mapping.Region = undefined;
+    var sends: [MAX_HINGE_SUBSCRIBERS]HingeSend = undefined;
+    var n: usize = 0;
+
+    foldLock();
+    const old_regions = foldRegionsLocked(&old_buf);
+    const old_reading = hingeReadingLocked();
+    g_folds = unpacked;
+    g_fold_count = count;
+    g_fold_density = if (density > 0) density else 1.0;
+    g_fills_display = fills_display != 0;
+    const new_regions = foldRegionsLocked(&new_buf);
+    const changed = !sameRegions(old_regions, new_regions);
+    // Only a changed reading is offered: the angle hasn't moved, so an equal
+    // one would only replace a held reading with itself.
+    const reading = hingeReadingLocked();
+    if (reading) |r| {
+        if (!sameReading(old_reading, reading)) n = offerHingeToAllLocked(r, &sends);
+    }
+    foldUnlock();
+
+    if (changed) sendRegionsToRouter(new_regions);
+    deliverHinge(sends[0..n]);
+}
+
+/// A hinge-angle sensor event, in degrees. See mob_beam.h.
+pub export fn mob_notify_hinge_angle(degrees: f64) callconv(.c) void {
+    var sends: [MAX_HINGE_SUBSCRIBERS]HingeSend = undefined;
+    var n: usize = 0;
+    foldLock();
+    const old_reading = hingeReadingLocked();
+    g_hinge_degrees = degrees;
+    const reading = hingeReadingLocked();
+    if (reading) |r| {
+        if (!sameReading(old_reading, reading)) n = offerHingeToAllLocked(r, &sends);
+    }
+    foldUnlock();
+    deliverHinge(sends[0..n]);
+}
+
+/// reserved_regions/0 — the window's folds as `:division` regions (see
+/// fold_mapping.zig), `[]` on a device without a fold, on a foldable's cover
+/// display, and before MobFold.kt has reported (an app generated before
+/// mob_new added it reports nothing). A change reaches screens through the
+/// router.
 export fn nif_reserved_regions(
     env: ?*erts.ErlNifEnv,
     argc: c_int,
@@ -4551,14 +4862,16 @@ export fn nif_reserved_regions(
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
-    return erts.makeList(env, &.{});
+    var buf: [fold_mapping.max_folds]fold_mapping.Region = undefined;
+    foldLock();
+    const regions = foldRegionsLocked(&buf);
+    foldUnlock();
+    return regionsTerm(env, regions);
 }
 
-/// hinge/0 — always nil: no hinge reading (MOB-243). Android's hinge
-/// (Jetpack WindowManager's FoldingFeature.State, Sensor.TYPE_HINGE_ANGLE) is
-/// MOB-625; until then this is decision 9's no-op seam in
-/// decisions/2026-10-01-fold-aware-layouts.md, and Mob.Hinge.current/1 answers
-/// nil as on an iPhone without a hinge.
+/// hinge/0 — {Status, AngleRadians}, or nil with no reading: no hinge-angle
+/// sensor, a window that can't tell (split screen, letterboxed, another
+/// display), or nothing reported yet. See fold_mapping.reading.
 export fn nif_hinge(
     env: ?*erts.ErlNifEnv,
     argc: c_int,
@@ -4566,20 +4879,82 @@ export fn nif_hinge(
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
-    return erts.atom(env, "nil");
+    foldLock();
+    const reading = hingeReadingLocked();
+    foldUnlock();
+    const r = reading orelse return erts.atom(env, "nil");
+    return erts.makeTuple(env, .{
+        erts.enif_make_atom(env, r.status.atomName().ptr),
+        erts.enif_make_double(env, r.radians),
+    });
 }
 
-/// hinge_subscribe/2 and hinge_unsubscribe/0 — accepted and ignored (MOB-243):
-/// nothing here ever sends {:mob_hinge, _, _}, so a subscribed screen gets no
-/// {:mob_hinge_change, _}, as on an iPhone without a hinge.
-export fn nif_hinge_subscription(
+/// hinge_subscribe(SceneId | nil, ThrottleMs) — subscribe the calling process
+/// to the hinge, replacing any subscription it had; the current reading, if
+/// there is one, is sent at once. ok, or {error, too_many_subscribers} when
+/// MAX_HINGE_SUBSCRIBERS live screens already subscribe.
+export fn nif_hinge_subscribe(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    var throttle_ms: c_int = 0;
+    if (erts.enif_get_int(env, argv[1], &throttle_ms) == 0 or throttle_ms < hinge_gate.min_throttle_ms)
+        return erts.badarg(env);
+    var pid: erts.ErlNifPid = undefined;
+    if (erts.enif_self(env, &pid) == null) return erts.badarg(env);
+
+    var sends: [1]HingeSend = undefined;
+    var n: usize = 0;
+    foldLock();
+    forgetHingeLocked(pid);
+    const slot = freeHingeSlotLocked(env) orelse {
+        foldUnlock();
+        loge_nif("hinge: {d} screens already subscribe; this one gets nothing", .{MAX_HINGE_SUBSCRIBERS});
+        return erts.errorTuple(env, erts.atom(env, "too_many_subscribers"));
+    };
+    slot.* = .{ .used = true, .pid = pid, .gate = hinge_gate.Gate.init(throttle_ms) };
+    if (hingeReadingLocked()) |r| {
+        if (offerHingeLocked(slot, jni.nowNs(), r)) {
+            sends[0] = .{ .pid = pid, .reading = gateReading(r) };
+            n = 1;
+        }
+    }
+    foldUnlock();
+    deliverHinge(sends[0..n]);
+    return erts.ok(env);
+}
+
+/// A free subscriber slot; when none is, the slots of screens that died
+/// without unsubscribing (and were never sent to since) are freed first.
+fn freeHingeSlotLocked(env: ?*erts.ErlNifEnv) ?*HingeSubscriber {
+    for (&g_hinge_subscribers) |*sub| if (!sub.used) return sub;
+    var freed: ?*HingeSubscriber = null;
+    for (&g_hinge_subscribers) |*sub| {
+        if (erts.enif_is_process_alive(env, &sub.pid) == 0) {
+            sub.* = .{};
+            freed = sub;
+        }
+    }
+    return freed;
+}
+
+/// hinge_unsubscribe/0 — the calling process gets no more readings. One already
+/// sent can still arrive; Mob.Screen.Server drops it.
+export fn nif_hinge_unsubscribe(
     env: ?*erts.ErlNifEnv,
     argc: c_int,
     argv: [*]const erts.ERL_NIF_TERM,
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
-    return erts.atom(env, "ok");
+    var pid: erts.ErlNifPid = undefined;
+    if (erts.enif_self(env, &pid) == null) return erts.badarg(env);
+    foldLock();
+    forgetHingeLocked(pid);
+    foldUnlock();
+    return erts.ok(env);
 }
 
 /// Send {:mob_size_class, H, V} to the :mob_screen router, which hands it to
@@ -6128,8 +6503,8 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "size_class", .arity = 0, .fptr = nif_size_class, .flags = 0 },
     .{ .name = "reserved_regions", .arity = 0, .fptr = nif_reserved_regions, .flags = 0 },
     .{ .name = "hinge", .arity = 0, .fptr = nif_hinge, .flags = 0 },
-    .{ .name = "hinge_subscribe", .arity = 2, .fptr = nif_hinge_subscription, .flags = 0 },
-    .{ .name = "hinge_unsubscribe", .arity = 0, .fptr = nif_hinge_subscription, .flags = 0 },
+    .{ .name = "hinge_subscribe", .arity = 2, .fptr = nif_hinge_subscribe, .flags = 0 },
+    .{ .name = "hinge_unsubscribe", .arity = 0, .fptr = nif_hinge_unsubscribe, .flags = 0 },
     .{ .name = "haptic", .arity = 1, .fptr = nif_haptic, .flags = 0 },
     .{ .name = "dismiss_keyboard", .arity = 0, .fptr = nif_dismiss_keyboard, .flags = 0 },
     .{ .name = "torch", .arity = 1, .fptr = nif_torch, .flags = 0 },
