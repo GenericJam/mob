@@ -78,8 +78,9 @@ test "half-open, the reader shows a page either side of the fold" do
 end
 ```
 
-The root's automatic fold honouring (`respect_fold`) is native layout, so the
-tree these helpers return is what `render/1` produced. On a device, read
+The root's automatic fold honouring (`respect_fold`), and an `<Arrangement>`
+splitting at the fold, are native layout (iOS and Android), so the tree these
+helpers return is what `render/1` produced. On a device, read
 `Mob.Test.assigns(node).reserved_regions` and compare with
 `Mob.Test.element_frames(node)`. See
 [Reserved regions and the fold](screen_lifecycle.md#reserved-regions-and-the-fold).

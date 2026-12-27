@@ -28,8 +28,9 @@ defmodule Mob.ReservedRegions do
       window: the camera, or iPhone Duo's vertical status bar.
     * `:frame` — `{x, y, width, height}` relative to the window, in points on
       iOS (dp on Android), the units `Mob.Test.element_frames/1` reports, so
-      the two compare directly. It includes the margins. An Android fold of a
-      flexible screen is a line, zero wide or zero high.
+      the two compare directly. It includes the margins. Android reports the
+      fold of a flexible screen, which is a line, as the band 20 dp either
+      side of it, all of it margin: the shape of iPhone Duo's fold.
     * `:margins` — how much of each edge of `frame` is margin rather than the
       reserved area itself: room Apple keeps clear for interactive content.
       Shaped like `assigns.safe_area`.
@@ -70,16 +71,15 @@ defmodule Mob.ReservedRegions do
 
   ## The root keeps clear of an active fold
 
-  On iOS, a screen whose root is a `:column`, `:row` or `:box` has the root's
-  direct children kept off an active division without doing anything. A
-  screen that means to paint across the crease (a game, a canvas, full-bleed
-  media, a camera viewfinder) sets `respect_fold: false` on its root. The
-  rules are in the screen lifecycle guide.
-
-  **Android reports the fold but does not yet keep anything clear of it:**
-  the root lays its children out across an active fold, and `<Arrangement>`
-  doesn't split at it (MOB-636). A screen that must stay clear of the fold on
-  Android reads the active division itself.
+  A screen whose root is a `:column`, `:row` or `:box` has the root's direct
+  children kept off an active division's `frame` without doing anything, and
+  an `<Arrangement>` puts its two views either side of it. A screen that
+  means to paint across the crease (a game, a canvas, full-bleed media, a
+  camera viewfinder) sets `respect_fold: false` on its root. The rules are in
+  the screen lifecycle guide. On iOS this is mob's renderer (and Apple's
+  arrangement view); on Android it is the generated app's Compose renderer
+  (`MobFoldLayout.kt`, mob_new 0.6.35 and later), which keeps clear of the
+  same `frame` screens see here.
 
   ## Platforms
 
@@ -90,15 +90,24 @@ defmodule Mob.ReservedRegions do
       window, which the generated app's `MobFold.kt` reports (mob_new 0.6.34
       and later; an app generated earlier holds `[]` until it adds the edits
       in mob_new's changelog, and needs a native rebuild). Each fold is one
-      `:division`: `frame` is its bounds in dp, `margins` are zero, and
-      `active` is the feature's `isSeparating`, so a flexible screen's fold
-      is inactive while flat and active while half open, and a hinge between
-      two panels is always active, its width wide. A Pixel 9 Pro Fold
-      (emulator, held so the fold is vertical) reports `%{kind: :division,
-      frame: {425.8, 0.0, 0.0, 882.9}, ...}`. Folded, the cover display has
-      no fold and the list is `[]`; so is a window that doesn't span the fold
-      (one side of split screen). Occlusions are never reported: a camera
-      cutout stays in `assigns.safe_area`.
+      `:division`, and `active` is the feature's `isSeparating`, so a
+      flexible screen's fold is inactive while flat and active while half
+      open, and a hinge between two panels is always active. A fold that is
+      a line (a flexible screen's) has `frame` 20 dp either side of it and
+      `margins` of 20 on those two sides; a hinge with a width has its
+      bounds in dp as `frame` and no margins. A Pixel 9 Pro Fold (emulator,
+      held so the fold is vertical) reports `%{kind: :division, frame:
+      {405.8, 0.0, 40.0, 882.9}, margins: %{top: 0.0, right: 20.0, bottom:
+      0.0, left: 20.0}, ...}` (from mob 0.9.48; 0.9.47 reported the line
+      itself, `{425.8, 0.0, 0.0, 882.9}`, with no margins). Folded, the
+      cover display has no fold and the list is `[]`. Every frame is clipped
+      to the window (mob_new 0.6.35's `MobFold.kt` passes its size): a fold
+      line near the window's edge keeps the part of its band inside the
+      window, with the margins cut to match, and a fold line on or outside
+      the edge, which separates nothing in this window, is left out. So a
+      window beside the fold (one side of split screen) holds `[]` whether
+      Android reports the fold at its edge or not at all. Occlusions are
+      never reported: a camera cutout stays in `assigns.safe_area`.
 
   Before iOS has a window (a prewarmed or background launch) screens hold `[]`;
   the root view reports the real value as soon as it lays out, which arrives

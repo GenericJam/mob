@@ -107,6 +107,28 @@ defmodule Mob.RendererTest do
       assert decoded["props"]["text"] == "Hello"
     end
 
+    # The Compose renderer reads `props["respect_fold"] == false` on a screen
+    # root Column/Row/Box (MOB-636); absent, the root keeps clear of the fold.
+    test "respect_fold: false reaches Android as a JSON false on the root" do
+      for type <- [:column, :row, :box] do
+        MockNIF.reset()
+
+        Renderer.render(
+          %{type: type, props: %{respect_fold: false}, children: []},
+          :android,
+          MockNIF
+        )
+
+        {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+        assert :json.decode(json)["props"]["respect_fold"] == false
+      end
+
+      MockNIF.reset()
+      Renderer.render(%{type: :column, props: %{}, children: []}, :android, MockNIF)
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      refute Map.has_key?(:json.decode(json)["props"], "respect_fold")
+    end
+
     # Both renderers branch on the encoded string: iOS reads `axis` as an
     # NSString (mob_nif.m) and compares it with "horizontal" (MobRootView.swift);
     # Android's bridge compares `node.props["axis"] == "horizontal"`.

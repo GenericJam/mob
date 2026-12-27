@@ -8,6 +8,48 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Android foldables keep content clear of the fold (MOB-636).** With
+  mob_new 0.6.35's template, a screen whose root is a `Column`, `Row` or
+  `Box` has its direct children kept off an active fold on Android too, by
+  the rules iOS follows (decision 4 of
+  `decisions/2026-10-01-fold-aware-layouts.md`, the screen lifecycle guide):
+  across the stack the child that would straddle the fold and everything
+  after it move past it, if they fit there; along it the whole stack moves
+  to the larger side; a `Box` moves each child that would straddle it.
+  Spacers, scrolls, lists and `<Arrangement>`s may straddle; nothing moves
+  while the device is flat or when `respect_fold: false`. `<Arrangement>`
+  splits at an active fold as Apple's view does on a half-open iPhone Duo:
+  `:split` puts the primary before the fold and the secondary after it,
+  `:overlay` the other way round, and `axes:` ruling the fold's direction
+  out shows the primary only. The renderer keeps clear of the same band
+  screens see in `assigns.reserved_regions`, which it reads through the new
+  `mob_active_division` entry point (`android/jni/mob_beam.h`). Verified on
+  the Pixel 9 Pro Fold and Pixel Fold emulators (the MOB-636 addendum of
+  the decision record has the readback); on a phone without a fold every
+  layout is unchanged.
+
+### Changed
+- **An Android fold has 20 dp of margin either side (MOB-636).** A flexible
+  screen's fold is a line, and `assigns.reserved_regions` now reports it the
+  way iPhone Duo reports its fold: `frame` is the band 20 dp either side of
+  the line (40 dp wide), and `margins` are 20 on those two sides. On the
+  Pixel 9 Pro Fold emulator, `{425.8, 0.0, 0.0, 882.9}` with no margins
+  becomes `{405.8, 0.0, 40.0, 882.9}` with `margins: %{top: 0.0, right:
+  20.0, bottom: 0.0, left: 20.0}`. A hinge between two panels, which has a
+  width, is still its bounds with no margins. A screen that found the fold
+  line as the frame's `x` now finds it at `x + left margin`. Every band is
+  clipped to the window (from apps whose `MobFold.kt` passes the window's
+  size through the new `mob_notify_window_layout_sized`, mob_new 0.6.35): a
+  line near the edge keeps the part of its band inside, margins cut to
+  match, and a line on or outside the edge is left out, so a window beside
+  the fold in split screen should hold `[]` (not seen on a device: the
+  emulators always split across the fold). `mob_notify_window_layout` keeps
+  its signature, so an app generated earlier keeps linking; without the
+  window's size it clips only at the window's top and left edges.
+
 ## [0.9.47] - 2026-12-26
 
 ### Added
