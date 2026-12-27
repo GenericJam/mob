@@ -4778,11 +4778,15 @@ fn flushHinge() void {
 
 fn regionsTerm(env: ?*erts.ErlNifEnv, regions: []const fold_mapping.Region) erts.ERL_NIF_TERM {
     var items: [fold_mapping.max_folds]erts.ERL_NIF_TERM = undefined;
-    const zero = erts.enif_make_double(env, 0);
     const margin_keys = [_]erts.ERL_NIF_TERM{ erts.atom(env, "top"), erts.atom(env, "right"), erts.atom(env, "bottom"), erts.atom(env, "left") };
-    const margins = erts.makeMap(env, &margin_keys, &.{ zero, zero, zero, zero }) orelse return erts.makeList(env, &.{});
     const keys = [_]erts.ERL_NIF_TERM{ erts.atom(env, "kind"), erts.atom(env, "frame"), erts.atom(env, "margins"), erts.atom(env, "active") };
     for (regions, 0..) |r, i| {
+        const margins = erts.makeMap(env, &margin_keys, &.{
+            erts.enif_make_double(env, r.margins.top),
+            erts.enif_make_double(env, r.margins.right),
+            erts.enif_make_double(env, r.margins.bottom),
+            erts.enif_make_double(env, r.margins.left),
+        }) orelse return erts.makeList(env, &.{});
         const vals = [_]erts.ERL_NIF_TERM{
             erts.atom(env, "division"),
             erts.makeTuple(env, .{
@@ -4816,6 +4820,7 @@ fn sameRegions(a: []const fold_mapping.Region, b: []const fold_mapping.Region) b
     if (a.len != b.len) return false;
     for (a, b) |x, y| {
         if (x.x != y.x or x.y != y.y or x.w != y.w or x.h != y.h or x.active != y.active) return false;
+        if (!std.meta.eql(x.margins, y.margins)) return false;
     }
     return true;
 }
@@ -4875,6 +4880,22 @@ pub export fn mob_notify_hinge_angle(degrees: f64) callconv(.c) void {
     }
     foldUnlock();
     deliverHinge(sends[0..n]);
+}
+
+/// The window's active division (fold_mapping.activeDivision): its frame,
+/// window-relative in dp and margins included, in `out` as x, y, width,
+/// height. 1 when there is one, 0 while none is active (flat, no fold, or
+/// nothing reported yet). The generated app's MobFold.kt asks after every
+/// report, so the screen root and `<Arrangement>` keep clear of the same band
+/// `assigns.reserved_regions` holds (MOB-636). See mob_beam.h.
+pub export fn mob_active_division(out: *[4]f64) callconv(.c) c_int {
+    var buf: [fold_mapping.max_folds]fold_mapping.Region = undefined;
+    foldLock();
+    const division = fold_mapping.activeDivision(foldRegionsLocked(&buf));
+    foldUnlock();
+    const d = division orelse return 0;
+    out.* = .{ d.x, d.y, d.w, d.h };
+    return 1;
 }
 
 /// reserved_regions/0 — the window's folds as `:division` regions (see

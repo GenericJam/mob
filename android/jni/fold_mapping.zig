@@ -6,12 +6,17 @@
 //! decisions/2026-10-01-fold-aware-layouts.md are recorded in its MOB-635
 //! addendum; in short:
 //!
-//! - Each FoldingFeature is one `:division`, `frame` its bounds in dp, no
-//!   margins, `active` its `isSeparating`. So a flat fold of a flexible
-//!   screen is an inactive division and a half-opened one active, as iPhone
-//!   Duo's fold is; a hinge between two panels is always separating, so
-//!   always active. `occlusionType` is not carried: a fully occluding hinge
-//!   is the frame's width (a flexible fold's bounds are zero wide).
+//! - Each FoldingFeature is one `:division`, `active` its `isSeparating`. So
+//!   a flat fold of a flexible screen is an inactive division and a
+//!   half-opened one active, as iPhone Duo's fold is; a hinge between two
+//!   panels is always separating, so always active. `occlusionType` is not
+//!   carried: a fully occluding hinge is the frame's width.
+//! - A flexible screen's fold is a line (bounds zero wide or zero high). Its
+//!   `frame` is the band `fold_margin_dp` either side of the line, all of it
+//!   margin, which is the shape iPhone Duo reports for its fold (40 pt wide,
+//!   20 pt margins either side). A hinge's bounds have a width: its `frame`
+//!   is those bounds, no margins (MOB-636; the decision record's MOB-636
+//!   addendum). The screen root and `<Arrangement>` keep clear of `frame`.
 //! - The hinge status is FoldingFeature.State (FLAT → `:fully_open`,
 //!   HALF_OPENED → `:partially_open`), `:closed` when a window that fills a
 //!   foldable's default display has no fold (the fold is on the inner panel,
@@ -41,13 +46,27 @@ pub const ints_per_fold = 6;
 /// At most this many folds are kept; a device with more reports the first.
 pub const max_folds = 4;
 
-/// A `:division` region, window-relative in dp. Margins are always zero.
+/// How far a fold that is a line reserves either side of it, in dp: iPhone
+/// Duo's margin either side of its fold, in the units its 20 pt are in.
+pub const fold_margin_dp: f64 = 20;
+
+/// A `:division` region, window-relative in dp. `frame` (x, y, w, h)
+/// includes the margins, as Apple's does.
 pub const Region = struct {
     x: f64,
     y: f64,
     w: f64,
     h: f64,
+    margins: Margins = .{},
     active: bool,
+};
+
+/// How much of each edge of a region's frame is margin, in dp.
+pub const Margins = struct {
+    top: f64 = 0,
+    right: f64 = 0,
+    bottom: f64 = 0,
+    left: f64 = 0,
 };
 
 /// Mob.Hinge's statuses; the values match ios/mob_hinge_gate.h's callers.
@@ -91,15 +110,39 @@ pub fn unpack(ints: []const i32, out: *[max_folds]Fold) usize {
 
 /// The fold as a `:division`: its bounds divided by the display density
 /// (pixels per dp), the units Mob.Test.element_frames/1 reports on Android.
+/// A fold that is a line (zero wide or zero high, a flexible screen's) is
+/// widened by `fold_margin_dp` either side, all of it margin; a band with a
+/// width (a hinge between two panels) is reported as it is.
 pub fn region(fold: Fold, density: f64) Region {
     const d = if (density > 0) density else 1.0;
-    return .{
-        .x = @as(f64, @floatFromInt(fold.left)) / d,
-        .y = @as(f64, @floatFromInt(fold.top)) / d,
-        .w = @as(f64, @floatFromInt(fold.right - fold.left)) / d,
-        .h = @as(f64, @floatFromInt(fold.bottom - fold.top)) / d,
-        .active = fold.separating,
-    };
+    const x = @as(f64, @floatFromInt(fold.left)) / d;
+    const y = @as(f64, @floatFromInt(fold.top)) / d;
+    const w = @as(f64, @floatFromInt(fold.right - fold.left)) / d;
+    const h = @as(f64, @floatFromInt(fold.bottom - fold.top)) / d;
+    const m = fold_margin_dp;
+    if (w == 0 and h > 0) {
+        return .{ .x = x - m, .y = y, .w = 2 * m, .h = h, .margins = .{ .left = m, .right = m }, .active = fold.separating };
+    }
+    if (h == 0 and w > 0) {
+        return .{ .x = x, .y = y - m, .w = w, .h = 2 * m, .margins = .{ .top = m, .bottom = m }, .active = fold.separating };
+    }
+    return .{ .x = x, .y = y, .w = w, .h = h, .active = fold.separating };
+}
+
+/// The division the screen root and `<Arrangement>` keep clear of: the first
+/// active one in Mob.ReservedRegions' order (top to bottom, then left to
+/// right), which is the one `Enum.find(regions, & &1.active)` gives a screen.
+/// Null while none is active (the device flat, or no fold).
+pub fn activeDivision(regions: []const Region) ?Region {
+    var found: ?Region = null;
+    for (regions) |r| {
+        if (!r.active) continue;
+        if (found) |f| {
+            if (r.y > f.y or (r.y == f.y and r.x >= f.x)) continue;
+        }
+        found = r;
+    }
+    return found;
 }
 
 /// The hinge status, or null when this window can't tell. `fills_display`:
@@ -136,21 +179,50 @@ const half = Fold{ .left = 1038, .top = 0, .right = 1038, .bottom = 2152, .separ
 
 test "a flat fold is an inactive division, a half-opened one active, in dp" {
     const r = region(flat, 2.4375);
-    try testing.expectApproxEqAbs(@as(f64, 425.846), r.x, 0.001);
-    try testing.expectEqual(@as(f64, 0), r.y);
-    try testing.expectEqual(@as(f64, 0), r.w);
-    try testing.expectApproxEqAbs(@as(f64, 882.872), r.h, 0.001);
     try testing.expect(!r.active);
     try testing.expect(region(half, 2.4375).active);
 }
 
-test "a hinge between two panels is separating while flat: an active division its width wide" {
+test "a fold that is a line is the band 20 dp either side of it, all margin, as Duo's is" {
+    // Vertical: the line at x 425.846 dp, 882.872 dp long.
+    const r = region(half, 2.4375);
+    try testing.expectApproxEqAbs(@as(f64, 405.846), r.x, 0.001);
+    try testing.expectEqual(@as(f64, 0), r.y);
+    try testing.expectEqual(@as(f64, 40), r.w);
+    try testing.expectApproxEqAbs(@as(f64, 882.872), r.h, 0.001);
+    try testing.expectEqual(Margins{ .left = 20, .right = 20 }, r.margins);
+
+    // Horizontal: the same device rotated.
+    const rotated = Fold{ .left = 0, .top = 1038, .right = 2152, .bottom = 1038, .separating = true, .half_opened = true };
+    const h = region(rotated, 2.4375);
+    try testing.expectEqual(@as(f64, 0), h.x);
+    try testing.expectApproxEqAbs(@as(f64, 405.846), h.y, 0.001);
+    try testing.expectApproxEqAbs(@as(f64, 882.872), h.w, 0.001);
+    try testing.expectEqual(@as(f64, 40), h.h);
+    try testing.expectEqual(Margins{ .top = 20, .bottom = 20 }, h.margins);
+}
+
+test "a hinge between two panels is separating while flat: an active division its width wide, no margins" {
     const hinge = Fold{ .left = 1350, .top = 0, .right = 1434, .bottom = 1800, .separating = true, .half_opened = false };
     const r = region(hinge, 3.0);
     try testing.expectEqual(@as(f64, 450), r.x);
     try testing.expectEqual(@as(f64, 28), r.w);
+    try testing.expectEqual(@as(f64, 600), r.h);
+    try testing.expectEqual(Margins{}, r.margins);
     try testing.expect(r.active);
     try testing.expectEqual(Status.fully_open, status(&.{hinge}, true).?);
+}
+
+test "activeDivision: the first active one, top to bottom then left to right; none while flat" {
+    try testing.expectEqual(@as(?Region, null), activeDivision(&.{}));
+    try testing.expectEqual(@as(?Region, null), activeDivision(&.{region(flat, 2.4375)}));
+    const a = Region{ .x = 500, .y = 0, .w = 40, .h = 800, .active = true };
+    const b = Region{ .x = 100, .y = 0, .w = 40, .h = 800, .active = true };
+    const c = Region{ .x = 0, .y = 300, .w = 900, .h = 40, .active = true };
+    const off = Region{ .x = 0, .y = 0, .w = 40, .h = 800, .active = false };
+    try testing.expectEqual(b, activeDivision(&.{ off, a, b }).?);
+    try testing.expectEqual(b, activeDivision(&.{ c, a, b }).?);
+    try testing.expectEqual(c, activeDivision(&.{ c, off }).?);
 }
 
 test "status: the fold's state, closed on a full-display window with no fold, else none" {

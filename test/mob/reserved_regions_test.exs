@@ -307,11 +307,12 @@ defmodule Mob.ReservedRegionsTest do
     @zig Path.expand("../../android/jni/mob_nif.zig", __DIR__)
 
     # What the Pixel 9 Pro Fold emulator reports, half open and held so the
-    # fold is vertical: a FoldingFeature zero pixels wide, in dp, no margins.
+    # fold is vertical: a FoldingFeature zero pixels wide, in dp, widened to
+    # 20 dp of margin either side (MOB-636), the shape of Duo's fold.
     @android_fold %{
       kind: :division,
-      frame: {425.84615384615387, 0.0, 0.0, 882.8717948717949},
-      margins: @insets,
+      frame: {405.84615384615387, 0.0, 40.0, 882.8717948717949},
+      margins: @fold_margins,
       active: true
     }
 
@@ -336,7 +337,19 @@ defmodule Mob.ReservedRegionsTest do
       assert notify =~ "const changed = !sameRegions(old_regions, new_regions);"
       assert notify =~ "if (changed) sendRegionsToRouter(new_regions);"
 
+      # The renderer's band (MOB-636) is the same region screens get.
+      active =
+        Mob.Test.NativeSource.region(
+          source,
+          "pub export fn mob_active_division(",
+          "/// reserved_regions/0"
+        )
+
+      assert active =~ "fold_mapping.activeDivision(foldRegionsLocked(&buf))"
+      assert active =~ "out.* = .{ d.x, d.y, d.w, d.h };"
+
       term = Mob.Test.NativeSource.region(source, "fn regionsTerm(", "fn sendRegionsToRouter(")
+      assert term =~ "erts.enif_make_double(env, r.margins.left)"
       assert term =~ ~s|erts.atom(env, "division")|
 
       for key <- ~w(kind frame margins active top right bottom left) do
@@ -350,7 +363,7 @@ defmodule Mob.ReservedRegionsTest do
                ~s(.{ .name = "reserved_regions", .arity = 0, .fptr = nif_reserved_regions, .flags = 0 },)
     end
 
-    test "an Android fold, a zero-wide line with no margins, reaches the screen" do
+    test "an Android fold, a band of margin either side of the line, reaches the screen" do
       {:ok, _} = Nif.start(%{nil => []})
       pid = start_root()
       settle(pid)

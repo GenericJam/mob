@@ -825,7 +825,9 @@ defined no-op, so a screen written for Duo compiles and runs there
 unchanged. *(Decided 2026-12-26, MOB-635: `:reserved_regions` and the hinge
 are now filled on Android, from WindowManager and the hinge-angle sensor;
 the root and `<Arrangement>` still don't avoid the fold there (MOB-636). See
-the MOB-635 addendum.)*
+the MOB-635 addendum.)* *(Decided 2026-12-27, MOB-636: they do now, in the
+generated app's Compose renderer, by decision 4's rules; see the MOB-636
+addendum.)*
 
 The right-hand column is a **candidate**, read from the Jetpack WindowManager
 reference. It shows that the contract can be filled on Android, not how it
@@ -833,8 +835,8 @@ will be:
 
 | Primitive | Android today | Candidate mapping |
 |---|---|---|
-| `:reserved_regions` | always `[]` *(Decided 2026-12-26, MOB-635: the candidate, as written: one `:division` per fold, zero margins; see the addendum)* | `FoldingFeature.bounds` (window pixels) divided by display density → `frame` in dp; `isSeparating` → `active` |
-| `<Arrangement>` | Apple's split/overlay rule, no division *(Corrected 2026-12-18, MOB-203: the rule Apple's view follows on the simulator, keyed on mob's Android size class; see decision 2)* | same rule, with a separating `FoldingFeature` band as the division |
+| `:reserved_regions` | always `[]` *(Decided 2026-12-26, MOB-635: the candidate, as written: one `:division` per fold, zero margins; see the addendum)* *(Decided 2026-12-27, MOB-636: a fold that is a line gets 20 dp margins either side; see that addendum)* | `FoldingFeature.bounds` (window pixels) divided by display density → `frame` in dp; `isSeparating` → `active` |
+| `<Arrangement>` | Apple's split/overlay rule, no division *(Corrected 2026-12-18, MOB-203: the rule Apple's view follows on the simulator, keyed on mob's Android size class; see decision 2)* *(Decided 2026-12-27, MOB-636: the candidate; split and overlay at an active division as Apple's view does on the half-open Duo; see the MOB-636 addendum)* | same rule, with a separating `FoldingFeature` band as the division |
 | `{:mob_hinge_change, _}` | never sent *(Decided 2026-12-18, MOB-243: `hinge/0` answers nil, so `Mob.Hinge.current/1` is `nil`; `hinge_subscribe/2` and `hinge_unsubscribe/0` are accepted and do nothing)* *(Decided 2026-12-26, MOB-635: sent, with the candidate's status mapping, `:closed` on the cover display and the sensor's angle; see the addendum)* | `FoldingFeature.State` gives only `FLAT`/`HALF_OPENED` (→ `:fully_open`/`:partially_open`); the angle would need `Sensor.TYPE_HINGE_ANGLE` |
 | `<SceneAccessory>` | renders nothing; availability never sent | no counterpart identified |
 | `:size_class` | per MOB-204 (Compose `WindowSizeClass`) | per MOB-204 |
@@ -1110,7 +1112,7 @@ above, unchanged: the same map shape and the same native messages
 (`{:mob_reserved_regions, regions}` to the router, `{:mob_hinge, status,
 radians}` to a subscribed screen). The screen root keeping clear of the fold
 and `<Arrangement>` splitting at it stay iOS only for now; MOB-636 does them
-for Android.
+for Android. *(Done 2026-12-27, MOB-636; see that addendum.)*
 
 Sources:
 
@@ -1147,6 +1149,9 @@ Sources:
    and how much room to leave either side of a zero-wide fold is an
    avoidance question (MOB-636). Android reports no occlusions; a camera
    cutout stays in `:safe_area`.
+   *(Superseded 2026-12-27, MOB-636: a fold that is a line is now reported
+   with 20 dp of margin either side, `frame` the 40 dp band; see that
+   addendum's decision 1.)*
 2. **`:closed` comes from the window, never from the angle** (question 2).
    The status is `FoldingFeature.State` (`FLAT` → `:fully_open`,
    `HALF_OPENED` → `:partially_open`, any fold half open → `:partially_open`
@@ -1267,3 +1272,114 @@ one not subscribed), while the console swept the sensor 60° → 120° → 60°:
   never paired with a newer window state, the trailing-edge timer is created
   at the first subscription outside the lock, a failed timer arm records no
   deadline, and native accepts 256 subscribers (more is logged from Elixir).
+
+## Addendum (2026-12-27, MOB-636): Android keeps content clear of the fold
+
+Android now does what iOS does on a half-open iPhone Duo: the screen root
+keeps its direct children off an active division (decision 4) and
+`<Arrangement>` splits at it (decision 2, the MOB-203 addendum). The rules
+are decision 4's, unchanged; the Android port is the generated app's
+`MobFoldLayout.kt` (mob_new), a line-by-line port of `ios/MobFoldLayout.swift`
+with JVM tests (`MobFoldLayoutTest.kt`) mirroring
+`test/native/fold_layout_test.swift` case for case, plus the weighted and
+right-to-left cases MOB-202's review found.
+
+Sources: the Pixel 9 Pro Fold, Pixel Fold and Pixel 8 AVDs (API 36
+`google_apis` arm64), a mob_new app generated from the MOB-636 branch with
+path deps on this mob, and, as the control, an app generated from mob_new
+0.6.34 with mob 0.9.47. Read over distribution with
+`Mob.Test.element_frames/1`; postures with `mix mob.adaptive`, rotation with
+the emulator console. Nothing from hardware.
+
+### Decisions
+
+1. **A fold that is a line gets 20 dp of margin either side, reported by
+   mob, not added by the renderer.** Android's flexible-screen fold is a
+   zero-wide `FoldingFeature` (`occlusionType` NONE on both emulators). Duo's
+   fold is a 40 pt band that is all margin, 20 pt either side of the crease:
+   Apple keeps that room clear of interactive content. A line with no room
+   either side lets a button's edge sit in the crease, and the iOS layout
+   (`MobFoldBand`) ignores a division with no area, so a zero margin would
+   also mean no avoidance at all. dp and pt are both ~1/160 inch, so 20 dp
+   is the same physical room. The margin is part of the region mob reports
+   (`android/jni/fold_mapping.zig`, `region`): `frame` is the band 20 dp
+   either side of the line, `margins` 20 on those two sides, the shape Duo
+   reports. The Compose renderer reads that same frame back from mob
+   (`mob_active_division`, which MobFold.kt calls after every report), so
+   `assigns.reserved_regions` and the layout agree and there is one
+   geometry. This changes MOB-635's reported values, not the map's shape;
+   decision 1 of the MOB-635 addendum ("no margins are invented") is
+   superseded for folds that are lines.
+2. **A hinge with a width (`occlusionType` FULL) is its bounds, no margin.**
+   MOB-635 reports it as an active division its width wide, separating even
+   flat; the occluded band is the reserved area itself, and each panel's
+   content may run up to its edge, so no margin is added. The layout treats
+   it like any division: the band is its frame. Not testable on an emulator
+   (no API 36 profile has a hinge); `fold_mapping.zig`'s tests pin the
+   mapping and `MobFoldLayoutTest.kt` the layout of a band of any width.
+3. **The Compose port keeps Compose's own arithmetic where nothing moves.**
+   The root `Column`/`Row`/`Box` is laid out by mob's port of Compose's
+   `RowColumnMeasurementHelper`, `Arrangement.spacedBy` and `Box` (foundation
+   1.6.1), so a screen on a phone without a fold, or on a flat foldable,
+   lays out exactly as before: the Pixel 8 and the flat Pixel Fold readbacks
+   below are identical to the control app. A child that moves is measured
+   again for the room it moves to (`MultiMeasureLayout`), as iOS proposes
+   it again; with no active division every child is measured once. Weights
+   use mob's own parent data on the root (`Modifier.weight` needs Compose's
+   internal `ColumnScope`).
+4. **Two differences from iOS, both from Compose.** The root fills the
+   screen (minus the system bars), so the room after a band across it is the
+   root's own and moved content stops above the navigation bar, where iOS's
+   hugging root lets it run into the bottom inset. And Compose narrows every
+   child to what it is offered, so on Android "a child that keeps a fixed
+   size" is one with `width:`/`height:` set: such a child wider than the
+   side it would move to keeps its size (a stack along the fold) or stays
+   put (a `Box`), as on iOS; anything else is offered the side's size, as in
+   a narrower window.
+5. **`<Arrangement>` at the fold** follows the MOB-203 addendum: with an
+   active band that crosses the arrangement (room on both sides), the fold
+   decides whatever the size class. `:split` (and `:automatic`) puts the
+   primary in the room before the band and the secondary after it, side by
+   side under a vertical fold and stacked under a horizontal one; `:overlay`
+   swaps them; `axes` ruling that direction out shows the primary only,
+   filling the arrangement, for either style. A band that doesn't cross it
+   leaves the size-class rule. "Before" follows the layout direction.
+
+### Emulator
+
+Frames in dp from `Mob.Test.element_frames/1`; "band" is the active
+division's `frame` along its axis. The probe screen's root holds full-width
+blocks `a`–`d` 150 dp tall (`column`), the same with `respect_fold: false`
+(`optout`), `a` 150 / `b` 400 / `c` 150 (`toolong`), `a` 150 / a `weight: 1`
+box `w` / `c` 100 (`weighted`), a Row of three 160 dp boxes 120 tall (`row`)
+or filling the height (`rowtall`), a centred 200 dp box in a Box (`box`), and
+a root Column holding an `<Arrangement>` of two filling boxes (`split`,
+`overlay`); the Foldables demo is mob_new's DuoScreen.
+
+| Device, posture | Band | Result (moved items; everything else unchanged) |
+|---|---|---|
+| Pixel 9 Pro Fold, half open, default (vertical fold) | x 405.8–445.8 | `column`, `toolong`, `weighted`: the whole stack in the left side, 405.7 wide (`optout`: 851.7); `row`: `c` 320 → 445.9; `box`: x 325.7 → 103.0; `split`: primary 0–405.7, secondary 445.9–851.7; `overlay`: secondary 0–405.7, primary 445.9–851.7; demo: list x 16–389.7, detail from 461.9 |
+| Pixel 9 Pro Fold, half open, rotated (horizontal fold) | y 405.8–445.8 | `column`: `c` 336.4 → 445.9, `d` 486.6 → 596.1; `optout`: unchanged, `c` in the band; `toolong`: unchanged (`b` straddles, `b`+`c` 550 > 350 of room); `weighted`: `w` 186.3 (509.5 tall) → 445.9 (249.8), `c` stays at 695.8; `rowtall`: 759.8 → 369.6 tall (top side); `box`: y 315.9 → 121.0; `split`: primary 36.1–405.7, secondary 445.9–795.9; `overlay` the other way round; demo: list above, detail from 461.9 |
+| Pixel Fold, half open, default (vertical fold) | x 400.6–440.6 | `column`: 400.4 wide; `row`/`rowtall`: `c` 320 → 440.8; `box`: x 320.8 → 100.2; `split`: 0–400.4 / 440.8–841.1; `overlay` the other way round; demo detail from 456.8 |
+| Pixel Fold, half open, rotated (horizontal fold) | y 400.6–440.6 | `column`: `c` 328.4 → 440.8, `d` → 590.9; `optout`, `toolong`: unchanged; `weighted`: `w` → 440.8 (268.2 tall); `rowtall`: 372.2 tall; `box`: y 318.9 → 114.3; `split`: 28.2–400.4 / 440.8–809.2; demo detail from 456.8 |
+| Pixel 9 Pro Fold, half open, default, right to left | x 405.8–445.8 | `column`: right side, x 445.9; `row`: `a` 691.7, `b` 531.7, `c` 371.7 → 245.7 (left of the band); `box`: x 548.9; `split`: primary right, secondary left; `overlay`: primary left |
+| Both, flat, both orientations | inactive | nothing moves; the Pixel Fold's 15 readbacks (template screens and probes) are identical to the control app's |
+| Pixel 8 | none (`[]`) | portrait and landscape: element frames of 15 screens identical to the control app's, screenshots pixel-identical below the status bar except the app's own name |
+
+- `reserved_regions` read `%{kind: :division, frame: {405.8, 0.0, 40.0,
+  882.9}, margins: %{left: 20.0, right: 20.0, ...}}` on the Pixel 9 Pro
+  Fold (rotated: `{0.0, 405.8, 882.9, 40.0}`, margins top and bottom), and
+  `{400.6, 0.0, 40.0, 701.0}` on the Pixel Fold; the layout bands above are
+  those frames.
+- **Right to left needs the app to declare it.** mob_new's
+  `AndroidManifest.xml` has no `android:supportsRtl="true"`, so a generated
+  app lays out left to right in every locale. The right-to-left row above
+  is a test build with the attribute added and the app's locale set to
+  Hebrew (`cmd locale set-app-locales`); the template is unchanged.
+
+### Not verified
+
+- Hardware, a hinge between two panels (`occlusionType` FULL), and a
+  window beside the fold in split screen: no emulator produces them.
+- The cover display of a folded device has no division, so nothing moves
+  there by construction; it was not re-read for this change.

@@ -227,6 +227,15 @@ void mob_send_connectivity_changed(int online, const char *transport, int expens
 void mob_notify_window_layout(const int32_t *folds, int int_count, double density,
                               int fills_display);
 
+// The window's active division (MOB-636): the first active `:division` of
+// reserved_regions/0, its frame window-relative in dp with its margins
+// included, written to `out` as x, y, width, height. Returns 1 when there is
+// one, 0 while none is active (the fold flat, no fold, or nothing reported).
+// MobFold.kt reads it after each mob_notify_window_layout so the Compose
+// renderer keeps the screen root and <Arrangement> clear of the same band
+// screens see. Safe before the BEAM is up.
+int mob_active_division(double out[4]);
+
 // The hinge-angle sensor's reading in degrees (MOB-635), from MobFold.kt
 // through beam_jni.c's nativeNotifyHingeAngle, or NaN when MobFold.kt stops
 // listening (the activity stopped): the angle is unknown until the next

@@ -338,7 +338,8 @@ defmodule Mob.UI do
 
   @doc """
   Returns an `:arrangement` node: two views, a primary and a secondary, that
-  adapt to the space they get and to the fold on iPhone Duo. The sigil form is
+  adapt to the space they get and to the fold (iPhone Duo, an Android
+  foldable). The sigil form is
 
       ~MOB\"""
       <Arrangement style={:split} axes={:both}>
@@ -353,9 +354,10 @@ defmodule Mob.UI do
 
   On iOS 27.1 and later it is Apple's `ArrangementView`, and Apple decides
   where each view goes. Everywhere else (iOS before 27.1, Android) mob lays
-  it out by the rule Apple's view follows when there is no fold, as observed
-  on the iOS 27.3 simulator. See
-  `decisions/2026-10-01-fold-aware-layouts.md`, decision 2.
+  it out by the rules Apple's view was seen to follow on the iOS 27.3
+  simulator, at a fold too (Android, from the generated `MobArrangement.kt`).
+  See `decisions/2026-10-01-fold-aware-layouts.md`, decision 2 and the
+  MOB-203 and MOB-636 addenda.
 
   ## Props
 
@@ -363,8 +365,8 @@ defmodule Mob.UI do
       `:overlay`. Atoms or the same names as strings.
       * `:split` puts the two views side by side or stacks them.
       * `:overlay` layers the primary over the secondary, both filling the
-        arrangement; on a half-open Duo Apple puts them on either side of
-        the fold instead.
+        arrangement; at an active fold the two go either side of it
+        instead, the secondary first.
       * `:automatic` lets Apple pick. On the iOS 27.3 simulator it behaves
         as `:split`, and the fallback treats it as `:split`.
     * `:axes` — `:horizontal`, `:vertical` or `:both`, the directions a
@@ -386,8 +388,15 @@ defmodule Mob.UI do
   Each view gets an equal half, its content placed at the half's top
   leading corner. If `:axes` rules out the direction the table picks, the
   arrangement shows **the primary view only**; it doesn't fall back to the
-  other direction. A half-open Duo puts the halves on either side of the
-  fold.
+  other direction.
+
+  At an active fold that crosses the arrangement (a half-open Duo or
+  Android foldable) the fold decides, whatever the size class: `:split` puts
+  the primary before the fold and the secondary after it, `:overlay` the
+  secondary before and the primary after, each in the room on its side of
+  the fold's `frame` (side by side under a vertical fold, stacked under a
+  horizontal one). `:axes` ruling that direction out shows the primary
+  only. Before and after follow the layout direction.
 
   Two cases surprise people:
 
