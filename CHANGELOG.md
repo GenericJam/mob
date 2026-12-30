@@ -66,8 +66,9 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 - **Support matrix guide updated for unconditional deploy checks and iOS 17
   enforcement (MOB-483, MOB-592).** `guides/support_matrix.md` now reflects
   that `mix mob.deploy` runs `MobDev.SupportMatrix.check_device/2` on
-  vanilla projects too (not only with Pythonx), with the iOS 17.0 floor
-  enforced against discovered simulator and USB device OS versions.
+  vanilla projects too (not only with Pythonx) since mob_dev 0.7.47, with
+  the iOS 17.0 floor enforced against discovered simulator and USB device OS
+  versions, and that `MOB_FORCE_DEPLOY=1` skips the check.
 
 ## [0.9.48] - 2026-12-27
 

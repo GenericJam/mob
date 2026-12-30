@@ -7,6 +7,8 @@ below the floor.
 enabled feature requirements (such as Pythonx) before any build runs, so a
 device the framework can't actually support fails fast with a clear error
 rather than silently producing a build that crashes at install or runtime.
+Since mob_dev 0.7.47 it does so in every project; before, only in projects
+that enable such a feature. Set `MOB_FORCE_DEPLOY=1` to skip the check.
 
 ---
 
@@ -19,11 +21,13 @@ rather than silently producing a build that crashes at install or runtime.
 
 `MobDev.SupportMatrix.check_device/2`, called from `mix mob.deploy`,
 checks every targeted device against the base floor together with any
-enabled feature's requirements — including vanilla projects. On Android it
-checks both ABI and API level (28+). On iOS it checks the OS major version
-(17+) for simulators (`simctl`) and USB-connected physical devices
-(`ideviceinfo`); LAN-only iOS devices and devices whose OS version or ABI
-could not be read pass through without false positives.
+enabled feature's requirements — including vanilla projects (since
+mob_dev 0.7.47). On Android it checks both ABI and API level (28+). On iOS
+it checks the OS major version (17+, enforced since mob_dev 0.7.47; earlier
+versions said iOS 13 and never read an iOS version) for simulators
+(`simctl`) and USB-connected physical devices (`ideviceinfo`); LAN-only iOS
+devices and devices whose OS version or ABI could not be read pass through
+without false positives.
 
 ---
 
@@ -72,22 +76,22 @@ than have it land in a confused-user category silently.
 
 ## What the user sees
 
-When the project's enabled features and the targeted device's
-discovered properties don't line up, `mix mob.deploy` halts before the
+When a targeted device's discovered properties fall below the base floor
+or an enabled feature's requirements, `mix mob.deploy` halts before the
 build with output like:
 
 ```
 Device compatibility check failed.
   ✗ · moto e (Android 10)  [physical]  10.0.0.82:5555
-      - pythonx requires android arm64-v8a or x86_64; this device is
+      - pythonx requires Android arm64-v8a or x86_64; this device is
         armeabi-v7a. Pythonx on Android bundles Chaquopy's prebuilt
         CPython distribution. Chaquopy ships arm64-v8a and x86_64
         only — they dropped armeabi-v7a (32-bit ARM) several releases
         back. Apps that target Pythonx cannot run on 32-bit Android
         phones, regardless of OS version.
 
-  See guides/support_matrix.md for the device floor, or
-  pick a different device with --device <id>.
+  See guides/support_matrix.md for the device floor, pick a different
+  device with --device <id>, or set MOB_FORCE_DEPLOY=1 to skip this check.
 ```
 
 Every reason names the upstream-vendor cause. Users with old hardware
