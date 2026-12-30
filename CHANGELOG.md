@@ -37,6 +37,13 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   Canvas draw op's `color: nil`) no longer logs an unresolved-color warning or
   serialises `"nil"` to native, and a `:box` with `background: nil` no longer
   gets `glass: true` under a glass theme.
+- **`Mob.Device` and `Mob.DNS` stop retrying the missing NIF on every call
+  (MOB-583).** On a BEAM without `mob_nif` (host tests, IEx) each query,
+  command or `Mob.DNS.resolve/1` re-ran the failing `on_load` and logged its
+  warning. They now share `Mob.Theme`'s probe, renamed `Mob.Nif.Probe`, so
+  only the first call tries the load. Device calls still raise
+  `UndefinedFunctionError` and `Mob.DNS.resolve/1` still returns
+  `{:error, :nif_not_loaded}` there.
 
 ### Added
 - **`Mob.App.mark_ready/0`.** Tells the platform the app's `on_start/0` has

@@ -305,13 +305,30 @@ defmodule Mob.DNS do
   # Wrap the NIF call so we surface a structured error when running
   # outside the device (host tests, IEx on the Mac before any deploy).
   # Without this rescue, callers get an UndefinedFunctionError that's
-  # hard to interpret.
+  # hard to interpret. The real NIF goes through `Mob.Nif.Probe`, so
+  # without it only the first call attempts (and logs) the failing load.
+  defp safe_nif_call(:mob_nif, host) do
+    Mob.Nif.Probe.call(fn -> :mob_nif.resolve_ipv4(host) end, fn
+      :not_loaded -> {:error, :nif_not_loaded}
+      {kind, reason, stacktrace} -> nif_failure(kind, reason, stacktrace)
+    end)
+  end
+
   defp safe_nif_call(nif, host) do
     nif.resolve_ipv4(host)
   rescue
     UndefinedFunctionError -> {:error, :nif_not_loaded}
     ErlangError -> {:error, :nif_not_loaded}
   end
+
+  defp nif_failure(:error, reason, stacktrace) do
+    case Exception.normalize(:error, reason, stacktrace) do
+      %e{} when e in [UndefinedFunctionError, ErlangError] -> {:error, :nif_not_loaded}
+      _other -> :erlang.raise(:error, reason, stacktrace)
+    end
+  end
+
+  defp nif_failure(kind, reason, stacktrace), do: :erlang.raise(kind, reason, stacktrace)
 
   # `:inet_db.set_lookup/1` controls the order BEAM tries lookup
   # methods. Default on iOS includes `:native` (the broken
