@@ -10,6 +10,40 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Fixed
+- **Android starts the runtime in a process that has no activity (MOB-638,
+  #315).** After Android reclaimed an app's process, a background entry point
+  that started it again (a `mob_wake` WorkManager job, an FCM message) died
+  with `UnsatisfiedLinkError`: only `MainActivity` loaded the native library
+  and started the BEAM. Starting the runtime is now per process and attaching
+  an activity is separate. mob exports the JNI entry points of
+  `io.mob.plugin.MobRuntime`, which mob_dev 0.7.47 generates into every app:
+  `ensureStarted(context)` starts the BEAM once per process with the
+  application context, `attachActivity(activity)` attaches an activity, and
+  `awaitReady(timeoutMs)` waits until the app's `on_start/0` has returned.
+  An activity opened during or after such a start attaches to the same BEAM
+  and shows the current screen. With no activity attached, `safe_area/0`
+  answers `:no_window` (re-read when one attaches), `Mob.Device.foreground?/0`
+  is `false` until an activity resumes, and `Mob.Device.app_version/0` and
+  the post-mortem drain read the application context. A second BEAM start in
+  a process is now a no-op, so an activity from an older template, which
+  still starts the BEAM itself, can't abort a process a background entry
+  point already started. Plugin authors: the plugins guide's "Android entry
+  points that can start the app's process";
+  `decisions/2026-12-29-android-runtime-starts-per-process.md` has the
+  design.
+
+### Added
+- **`Mob.App.mark_ready/0`.** Tells the platform the app's `on_start/0` has
+  returned; what `MobRuntime.awaitReady` waits for on Android (a no-op on
+  iOS). `use Mob.App`'s `start/0` calls it after `on_start/0`; an entry point
+  that doesn't `use Mob.App` (a LiveView app's `MobApp`, or any hand-written
+  `src/<app>.erl` start) has to call it itself, or a plugin's background
+  start on Android waits until its timeout and gives up. An `on_start/0`
+  that raises or never returns never gets there either.
+- **`mob_init_runtime/2`** (`android/jni/mob_beam.h`): the process-wide half
+  of `mob_init_bridge/2`, from any `Context`.
+
 ## [0.9.48] - 2026-12-27
 
 ### Added

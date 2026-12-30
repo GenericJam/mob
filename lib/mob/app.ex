@@ -81,7 +81,8 @@ defmodule Mob.App do
       `Mob.Nav.Registry` from this module's `navigation/1` declarations,
       starts the framework services and the activated plugins
       (`Mob.Plugins.start/0`: their OTP applications, then their `on_start`),
-      then calls `on_start/0` for app-specific initialization.
+      then calls `on_start/0` for app-specific initialization, and then
+      `Mob.App.mark_ready/0`.
 
       Do not override — implement `on_start/0` instead.
       """
@@ -181,13 +182,37 @@ defmodule Mob.App do
         # Mob.Dist.ensure_started) can't starve plugin startup.
         Mob.Plugins.start()
 
-        __MODULE__.on_start()
+        started = __MODULE__.on_start()
+        Mob.App.mark_ready()
+        started
       end
 
       def on_start, do: :ok
 
       defoverridable on_start: 0
     end
+  end
+
+  @doc """
+  Tells the platform the app has started: its `on_start/0` has returned, so
+  whatever it registers (handlers, screens, plugin state) is in place.
+
+  On Android, a background entry point that starts the BEAM in a process with
+  no activity (a `mob_wake` worker after Android reclaimed the app's process)
+  waits for this before it delivers anything, through
+  `io.mob.plugin.MobRuntime.awaitReady`. An `on_start/0` that raises or never
+  returns never gets here, and such a worker gives up at its timeout.
+
+  `use Mob.App`'s `start/0` calls it. An entry point that does not
+  `use Mob.App` (a LiveView app's `MobApp`) calls it at the end of its own
+  start. A no-op on iOS and off device.
+  """
+  @spec mark_ready() :: :ok
+  def mark_ready do
+    :mob_nif.runtime_ready()
+    :ok
+  catch
+    :error, reason when reason in [:undef, :not_loaded] -> :ok
   end
 
   @doc """

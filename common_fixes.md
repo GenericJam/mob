@@ -393,7 +393,10 @@ visually disappears and snaps back.
    recreates the Activity. This calls `nativeStartBeam()` a second time on an already-
    running BEAM — undefined behavior (likely crash or silent second BEAM instance).
    Declaring all expected config changes prevents Activity recreation entirely; Compose
-   handles them in-process.
+   handles them in-process. (Since mob 0.9.49 the second start is a no-op: the BEAM
+   starts once per process, and a recreated activity attaches to it — MOB-638,
+   `decisions/2026-12-29-android-runtime-starts-per-process.md`. Keep the
+   declaration anyway: Compose handles those changes without a recreate.)
 
 **Fix**:
 

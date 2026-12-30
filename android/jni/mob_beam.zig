@@ -12,9 +12,18 @@
 //! 0.17-dev's @cImport is gone and `zig translate-c` hangs on the NDK's
 //! jni.h).
 //!
+//! Process start and activity attachment are separate (MOB-638): the runtime
+//! starts once per process, possibly before any activity exists (a background
+//! worker in a process Android started for it), and an activity attaches to
+//! it whenever one is created. `io.mob.plugin.MobRuntime`, generated into the
+//! app by mob_dev, is the Kotlin side of both; its JNI entry points are at the
+//! end of this file.
+//!
 //! Symbols defined elsewhere in the link:
 //!   * mob_nif.c provides   `_mob_ui_cache_class_impl`,
 //!                          `_mob_bridge_init_activity`,
+//!                          `_mob_bridge_init_context`,
+//!                          `mob_note_no_activity`,
 //!                          `mob_set_startup_phase`,
 //!                          `mob_set_startup_error`,
 //!                          `g_jvm`, `g_activity`.
@@ -25,6 +34,7 @@ const jni = @import("mob_zig.zig");
 const init_args = @import("mob_init_args.zig");
 const erts_dir = @import("mob_erts_dir.zig");
 const release = @import("mob_release.zig");
+const runtime_state = @import("runtime_state.zig");
 const build_options = @import("build_options");
 
 // ── Comptime build flags ──────────────────────────────────────────────────
@@ -65,13 +75,30 @@ inline fn lastErrno() [*:0]const u8 {
 
 extern fn _mob_ui_cache_class_impl(env: *jni.JNIEnv, bridge_class: [*:0]const u8) callconv(.c) void;
 extern fn _mob_bridge_init_activity(env: *jni.JNIEnv, activity: jni.JObject) callconv(.c) void;
+extern fn _mob_bridge_init_context(env: *jni.JNIEnv, context: jni.JObject) callconv(.c) void;
+extern fn mob_note_no_activity() callconv(.c) void;
 extern fn mob_set_startup_phase(phase: [*:0]const u8) callconv(.c) void;
 extern fn mob_set_startup_error(err: [*:0]const u8) callconv(.c) void;
 
-// Global JVM pointer + Activity global ref. Defined in mob_nif.c, populated
-// from JNI_OnLoad / mob_init_bridge. Both may be null until those run.
+// Global JVM pointer + Activity global ref. Defined in the app's beam_jni.c,
+// populated from JNI_OnLoad / mob_init_bridge. g_activity stays null in a
+// process that started without an activity until one attaches.
 extern var g_jvm: ?*jni.JavaVM;
 extern var g_activity: jni.JObject;
+
+/// The application Context, a global ref taken by mob_init_runtime. Unlike
+/// g_activity it exists in a process Android started for a background worker,
+/// so native code that needs a Context rather than an Activity reads it.
+/// Defined here, not in beam_jni.c, so apps generated before it link.
+export var g_app_context: jni.JObject = null;
+
+// This process's BEAM start and its readiness; see runtime_state.zig.
+var s_runtime: runtime_state.Runtime = .{};
+var s_runtime_init: runtime_state.Once = .{};
+
+// The app module of a start that came through MobRuntime.nativeRunBeam. The
+// BEAM's argv points into it, so it has to outlive the JNI string.
+var s_app_module: [128]u8 = @splat(0);
 
 // ── Extern from libbeam.a ─────────────────────────────────────────────────
 // BEAM entry point. erl_start blocks forever in the normal case; returning
@@ -79,7 +106,7 @@ extern var g_activity: jni.JObject;
 extern fn erl_start(argc: c_int, argv: [*]const ?[*:0]const u8) callconv(.c) void;
 
 // ── Module-level state ────────────────────────────────────────────────────
-// Populated in mob_init_bridge, read by mob_start_beam. Sized generously
+// Populated in mob_init_runtime, read by mob_start_beam. Sized generously
 // so paths under /data/data/<package>/files/... never truncate.
 
 var s_native_lib_dir: [512]u8 = @splat(0);
@@ -118,7 +145,7 @@ inline fn isWhitespace(c: u8) bool {
 // reports from Logger and the boot script's :application.start/2 errors)
 // is silently dropped on Android. Wire stdout + stderr to a pipe and read
 // them on a detached thread, emitting each line under the "BEAMout" tag.
-// One-shot: called once from mob_init_bridge before any BEAM code runs.
+// One-shot: called once from mob_init_runtime before any BEAM code runs.
 //
 // See beam_crash.md (Incident #1) for the case that motivated this.
 
@@ -186,35 +213,54 @@ export fn mob_ui_cache_class(env: *jni.JNIEnv, bridge_class: [*:0]const u8) call
     _mob_ui_cache_class_impl(env, bridge_class);
 }
 
+/// Attaches an activity: the runtime's process-wide setup if nothing did it
+/// yet (an activity from a template older than MOB-638 calls this first), then
+/// the activity itself. Runs on every activity create; the BEAM, if running,
+/// carries on and the new activity shows its current screen.
 export fn mob_init_bridge(env: *jni.JNIEnv, activity: jni.JObject) callconv(.c) void {
-    // Capture BEAM stdio first so any startup errors (NIF load failures,
-    // application:start/2 crashes) land in logcat instead of /dev/null.
-    mobCaptureBeamStdio();
+    mob_init_runtime(env, activity);
 
     const activity_global = jni.newGlobalRef(env, activity);
     g_activity = activity_global;
     _mob_bridge_init_activity(env, activity_global);
+}
+
+/// The process-wide setup mob_start_beam needs, from any Context: BEAM stdio
+/// to logcat, the application context, MOB_RELEASE and the app's paths. Once
+/// per process; a second caller returns after the first one's setup is done.
+export fn mob_init_runtime(env: *jni.JNIEnv, context: jni.JObject) callconv(.c) void {
+    s_runtime_init.call(initRuntime, .{ env, context });
+}
+
+fn initRuntime(env: *jni.JNIEnv, context: jni.JObject) void {
+    // Capture BEAM stdio first so any startup errors (NIF load failures,
+    // application:start/2 crashes) land in logcat instead of /dev/null.
+    mobCaptureBeamStdio();
+
+    const ctx_cls = jni.findClass(env, "android/content/Context");
+    const get_app_ctx = jni.getMethodID(env, ctx_cls, "getApplicationContext", "()Landroid/content/Context;");
+    const app_ctx = jni.callObjectMethod(env, context, get_app_ctx);
+    g_app_context = jni.newGlobalRef(env, if (app_ctx != null) app_ctx else context);
 
     // Get nativeLibraryDir so mob_start_beam can symlink ERTS executables there.
     // Files in the native lib dir carry the apk_data_file SELinux label which
     // allows execve() from untrusted_app, unlike files in app_data_file.
-    const ctx_cls = jni.findClass(env, "android/content/Context");
     const get_app_info = jni.getMethodID(env, ctx_cls, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
-    const app_info = jni.callObjectMethod(env, activity, get_app_info);
+    const app_info = jni.callObjectMethod(env, context, get_app_info);
     const app_info_cls = jni.findClass(env, "android/content/pm/ApplicationInfo");
 
     // A release (non-debuggable) APK runs with MOB_RELEASE=1, the Android
     // counterpart of iOS's -DMOB_RELEASE: Mob.Dist starts no EPMD or
     // distribution listener, and nifLoad binds no test harness. Set here,
-    // before nativeStartBeam, so the BEAM and the NIF both see it. Reading the
+    // before the BEAM starts, so the BEAM and the NIF both see it. Reading the
     // flag from the APK covers every app, including those generated before
     // this existed. See mob_release.zig. Only written when not already "1":
-    // on an Activity re-create the BEAM is running and may be in getenv, and
-    // bionic's setenv isn't safe against that.
+    // the BEAM may already be running and in getenv (an activity's template
+    // set it too), and bionic's setenv isn't safe against that.
     const flags_fid = jni.getFieldID(env, app_info_cls, "flags", "I");
     if (release.isReleaseBuild(jni.getIntField(env, app_info, flags_fid))) {
         if (release.harnessEnabled(jni.getenv("MOB_RELEASE"))) _ = jni.setenv("MOB_RELEASE", "1", 1);
-        logi("mob_init_bridge: release build (not debuggable): MOB_RELEASE=1, no distribution, no test harness", .{});
+        logi("mob_init_runtime: release build (not debuggable): MOB_RELEASE=1, no distribution, no test harness", .{});
     }
 
     const fid = jni.getFieldID(env, app_info_cls, "nativeLibraryDir", "Ljava/lang/String;");
@@ -223,11 +269,11 @@ export fn mob_init_bridge(env: *jni.JNIEnv, activity: jni.JObject) callconv(.c) 
         jni.copyZ(&s_native_lib_dir, dir);
         jni.releaseStringUTFChars(env, jdir, dir);
     }
-    logi("mob_init_bridge: native lib dir = {s}", .{jni.asCStr(&s_native_lib_dir)});
+    logi("mob_init_runtime: native lib dir = {s}", .{jni.asCStr(&s_native_lib_dir)});
 
     // Get filesDir for OTP root path (app-specific, avoids hardcoding package name).
     const get_files_dir = jni.getMethodID(env, ctx_cls, "getFilesDir", "()Ljava/io/File;");
-    const files_dir_obj = jni.callObjectMethod(env, activity, get_files_dir);
+    const files_dir_obj = jni.callObjectMethod(env, context, get_files_dir);
     const file_cls = jni.findClass(env, "java/io/File");
     const get_path = jni.getMethodID(env, file_cls, "getPath", "()Ljava/lang/String;");
     const jfiles_path = jni.callObjectMethod(env, files_dir_obj, get_path);
@@ -235,10 +281,24 @@ export fn mob_init_bridge(env: *jni.JNIEnv, activity: jni.JObject) callconv(.c) 
         jni.copyZ(&s_files_dir, fp);
         jni.releaseStringUTFChars(env, jfiles_path, fp);
     }
-    logi("mob_init_bridge: files dir = {s}", .{jni.asCStr(&s_files_dir)});
+    logi("mob_init_runtime: files dir = {s}", .{jni.asCStr(&s_files_dir)});
+
+    _mob_bridge_init_context(env, g_app_context);
 }
 
+/// Starts the BEAM on the calling thread, which it keeps. Only the first start
+/// in a process runs: an activity from a template older than MOB-638 still
+/// calls this itself, and returns here when a background entry point started
+/// the BEAM first. A second erl_start would abort the process.
 export fn mob_start_beam(app_module: [*:0]const u8) callconv(.c) void {
+    if (!s_runtime.claimStart()) {
+        logi("mob_start_beam: the BEAM is already started in this process", .{});
+        return;
+    }
+    startBeam(app_module);
+}
+
+fn startBeam(app_module: [*:0]const u8) void {
     if (NO_BEAM) {
         // Config A: baseline measurement — stock Android activity, BEAM never launched.
         logi("mob_start_beam: NO_BEAM defined, skipping BEAM launch (battery baseline)", .{});
@@ -267,7 +327,7 @@ export fn mob_start_beam(app_module: [*:0]const u8) callconv(.c) void {
 
     mob_set_startup_phase("Setting up BEAM environment…");
 
-    // Build all paths dynamically from s_files_dir (set in mob_init_bridge).
+    // Build all paths dynamically from s_files_dir (set in mob_init_runtime).
     var otp_root_buf: [560]u8 = undefined;
     const otp_root = formatZ(&otp_root_buf, "{s}/otp", .{jni.asCStr(&s_files_dir)});
 
@@ -293,6 +353,7 @@ export fn mob_start_beam(app_module: [*:0]const u8) callconv(.c) void {
         // A no-op unless the app's MobBridge defines setStartupError (the
         // generated one doesn't), so the loge above is what shows.
         mob_set_startup_error("OTP runtime missing (no erts-* under files/otp) — redeploy with mix mob.deploy --native");
+        s_runtime.markFailed();
         return;
     };
     logi("mob_start_beam: ERTS dir {s}", .{erts_vsn});
@@ -534,7 +595,7 @@ export fn mob_start_beam(app_module: [*:0]const u8) callconv(.c) void {
     // Why this lives here instead of in MainActivity.kt:
     //   Putting the delay in Kotlin would mean every app built on Mob needs to
     //   replicate and maintain the fix.  Centralising it in mob_beam.zig means
-    //   app code can stay a simple `Thread({ nativeStartBeam() }).start()`.
+    //   app code can stay a plain start on a thread of its own.
     //
     // JNI threading notes:
     //   • beam-main is created via `new Thread()` in Kotlin, so it is already
@@ -575,6 +636,10 @@ export fn mob_start_beam(app_module: [*:0]const u8) callconv(.c) void {
         }
     }
     // ── end cold-start race condition fix ────────────────────────────────────
+
+    // A background entry point started this process: no activity, so the app
+    // is not in the foreground. The activity's onResume says when it is.
+    if (g_activity == null) mob_note_no_activity();
 
     mob_set_startup_phase("Starting BEAM…");
     logi("mob_start_beam: starting BEAM with module={s}, argc={d}", .{ app_module, ac });
@@ -781,8 +846,54 @@ export fn mob_start_beam(app_module: [*:0]const u8) callconv(.c) void {
     // BEAM has exited unexpectedly — report it to the UI and let logcat carry
     // the details. The caller's caller (Java thread) will reap the process.
     erl_start(@intCast(ac), @ptrCast(&args));
+    s_runtime.markFailed();
     mob_set_startup_error("BEAM exited unexpectedly — see logcat (tag: MobBeam) for details");
     loge("mob_start_beam: erl_start returned (unexpected)", .{});
+}
+
+/// Mob.App.mark_ready/0, through nif_runtime_ready: the app's on_start/0 ran.
+export fn mob_runtime_mark_ready() callconv(.c) void {
+    s_runtime.markReady();
+}
+
+// ── io.mob.plugin.MobRuntime (MOB-638) ───────────────────────────────────
+// The Kotlin object is generated into every app by mob_dev, in a package a
+// plugin's own Kotlin can name, so these live here rather than in the app's
+// beam_jni.c. MobRuntime.ensureStarted claims the start on the caller's thread
+// and runs the BEAM on its own; awaitReady polls nativeState.
+
+export fn Java_io_mob_plugin_MobRuntime_nativeInit(env: *jni.JNIEnv, cls: jni.JClass, context: jni.JObject) callconv(.c) void {
+    _ = cls;
+    mob_init_runtime(env, context);
+}
+
+export fn Java_io_mob_plugin_MobRuntime_nativeAttachActivity(env: *jni.JNIEnv, cls: jni.JClass, activity: jni.JObject) callconv(.c) void {
+    _ = cls;
+    mob_init_bridge(env, activity);
+}
+
+export fn Java_io_mob_plugin_MobRuntime_nativeClaimStart(env: *jni.JNIEnv, cls: jni.JClass) callconv(.c) jni.JBoolean {
+    _ = env;
+    _ = cls;
+    return if (s_runtime.claimStart()) 1 else 0;
+}
+
+export fn Java_io_mob_plugin_MobRuntime_nativeRunBeam(env: *jni.JNIEnv, cls: jni.JClass, app_module: jni.JString) callconv(.c) void {
+    _ = cls;
+    const module = jni.getStringUTFChars(env, app_module) orelse {
+        loge("MobRuntime.nativeRunBeam: no app module", .{});
+        s_runtime.markFailed();
+        return;
+    };
+    jni.copyZ(&s_app_module, module);
+    jni.releaseStringUTFChars(env, app_module, module);
+    startBeam(jni.asCStr(&s_app_module));
+}
+
+export fn Java_io_mob_plugin_MobRuntime_nativeState(env: *jni.JNIEnv, cls: jni.JClass) callconv(.c) jni.JInt {
+    _ = env;
+    _ = cls;
+    return @backingInt(s_runtime.current());
 }
 
 // ── Comptime helpers ──────────────────────────────────────────────────────

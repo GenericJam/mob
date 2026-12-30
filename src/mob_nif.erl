@@ -68,6 +68,8 @@
     post_mortem_ios_drain/0,
     %% Post-mortem — Android ApplicationExitInfo ingest (drain-on-demand)
     post_mortem_android_drain/0,
+    %% Android: the app's on_start/0 has run (MOB-638)
+    runtime_ready/0,
     %% Storage
     storage_dir/1,
     storage_exclude_from_backup/1,
@@ -294,6 +296,8 @@
     post_mortem_ios_drain/0,
     %% Post-mortem — Android ApplicationExitInfo ingest (drain-on-demand)
     post_mortem_android_drain/0,
+    %% Android: the app's on_start/0 has run (MOB-638)
+    runtime_ready/0,
     %% Storage
     storage_dir/1,
     storage_exclude_from_backup/1,
@@ -454,6 +458,11 @@ post_mortem_ios_drain() -> erlang:nif_error(not_loaded).
 %% or when the marker filters everything out. Called by
 %% Mob.PostMortem.Android.sweep/0.
 post_mortem_android_drain() -> erlang:nif_error(not_loaded).
+%% runtime_ready/0 — Android: the app's start/0 has run on_start/0, so a
+%% background entry point waiting in MobRuntime.awaitReady can deliver into it
+%% (MOB-638). ok. Not on iOS, where nothing waits. Called by
+%% Mob.App.mark_ready/0.
+runtime_ready() -> erlang:nif_error(not_loaded).
 battery_level() -> erlang:nif_error(not_loaded).
 device_set_dispatcher(_Pid) -> erlang:nif_error(not_loaded).
 device_battery_state() -> erlang:nif_error(not_loaded).

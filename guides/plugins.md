@@ -597,6 +597,47 @@ hooks still run. On Android those events exist only when the app-owned
 mob_new 0.6.2+; `mix mob.doctor` says what to add to an older app). Without
 it the hooks never fire and `Mob.Device.foreground?/0` stays `true`.
 
+## Android entry points that can start the app's process
+
+Android may start an app's process for something other than its activity: a
+WorkManager worker, an FCM message, a broadcast. After it has reclaimed the
+app's process, that process has no activity, so nothing has loaded the app's
+native library or started the BEAM, and the first `external fun` call throws
+`UnsatisfiedLinkError`. A plugin class that the system instantiates (a
+`Worker`, a `Service`, a `BroadcastReceiver`) starts the runtime itself and
+waits for the app before it delivers anything:
+
+```kotlin
+import io.mob.plugin.MobRuntime
+
+override suspend fun doWork(): Result {
+    MobRuntime.ensureStarted(applicationContext)
+    val ready = withContext(Dispatchers.IO) { MobRuntime.awaitReady(90_000) }
+    if (!ready) return Result.retry()
+    MyBridge.nativeDeliver(...)
+    ...
+}
+```
+
+`io.mob.plugin.MobRuntime` is generated into every app by mob_dev (0.7.47+)
+with mob 0.9.49+:
+
+- `ensureStarted(context)` loads the app's library, registers the activated
+  plugins' bridges (`register()`, without an activity) and starts the BEAM on
+  its own thread, once per process. Safe from any thread, any number of times.
+- `awaitReady(timeoutMs)` blocks until the app's `on_start/0` has returned
+  (`Mob.App.mark_ready/0`), so handlers it registers exist; `false` on timeout
+  or when the start failed. Call it off the main thread.
+- `context` is the application context once started, for bridge code that
+  would otherwise wait for `MobActivityAware.setActivity`.
+
+`setActivity` comes only when an activity attaches, so a bridge must not need
+it to deliver. Opening the app during or after a background start reuses the
+same BEAM. Rules of thumb for the timeout: a cold start takes a few seconds
+(longer on the first start after an install or update, which unpacks the
+runtime); keep it inside the entry point's own budget (about 10 s for an FCM
+message, 10 minutes for a worker).
+
 ## Router hooks
 
 A plugin that needs to act around navigation registers a hook at runtime —
@@ -753,5 +794,8 @@ Run each check and read its output; an exit code alone proves nothing.
   or simulator by itself, which may be one someone else is using.
 - **Native code needs `--native`.** `:nif_not_loaded` on the device means the
   installed app was built without your NIF.
+- **A class Android instantiates can run with no activity.** Call
+  `MobRuntime.ensureStarted` and `awaitReady` before the first native call
+  ([Android entry points](#android-entry-points-that-can-start-the-app-s-process)).
 - **Settings** are `Mob.Plugins.get_setting/2` and `Mob.Plugins.put_setting/3`,
   validated against the schema's `:type`.
