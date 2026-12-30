@@ -44,6 +44,14 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   only the first call tries the load. Device calls still raise
   `UndefinedFunctionError` and `Mob.DNS.resolve/1` still returns
   `{:error, :nif_not_loaded}` there.
+- **`Mob.Test.settle/2` waits for taps still on their way through
+  `Mob.Listener` (MOB-633).** Native tap handles point at `Mob.Listener`,
+  which forwards each event to its screen, but `settle/2` drained only the
+  routers, screens and `Mob.Sender`. A tap the listener had not yet forwarded
+  found them all idle, so `settle/2` returned before the screen had handled
+  it and a following `assigns/1` read the old state. `settle/2` now drains
+  the listener first; on a node without one (a mob from before
+  `Mob.Listener`) that step is skipped.
 
 ### Added
 - **`Mob.App.mark_ready/0`.** Tells the platform the app's `on_start/0` has
