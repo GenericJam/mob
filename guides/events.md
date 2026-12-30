@@ -176,6 +176,11 @@ before the user picks a final character. Apps that read text mid-keystroke
 (search-as-you-type, network sync) need to know about composition state to
 avoid sending partial input.
 
+`on_compose` is **iOS only** (it switches the field to a single-line UIKit
+`UITextField`, so `lines` is ignored). Android's renderer does not read
+`on_compose` and never sends `:compose`; its `on_change` fires for the
+composing text as well as the committed text.
+
 ```elixir
 text_field(value: @text,
   on_change:  {self(), :text},      # fires on every change (including composing)

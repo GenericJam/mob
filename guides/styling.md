@@ -50,7 +50,7 @@ On Android `nodeModifier` applies these props to every node. On iOS each compone
 | `padding` | `.padding(EdgeInsets)` | `Modifier.padding(all =)` | Uniform on all sides |
 | `padding_top/right/bottom/left` | `.padding(EdgeInsets)` | `Modifier.padding(top=, end=, bottom=, start=)` | Per-edge; falls back to `padding` for unset edges |
 | `corner_radius` | `:button` and `:image`: `.clipShape(RoundedRectangle(cornerRadius:))`. `:box`, `:column` and `:row`: the shape of the background (and of a box's border), and a clip of the children. `:text_field`: the shape of the background and border. `:sheet`: `presentationCornerRadius` | `RoundedCornerShape(dp)` applied to background, border and a clip of the content | Applied after background, before children render. On a box, column or row a radius of 0 clips nothing, so children may overflow a square container. On a node with a `weight` the shape and clip follow the weighted frame. iOS applies it only on the components listed |
-| `fill_width` | `.frame(maxWidth: .infinity)` | `Modifier.fillMaxWidth()` | Defaults `true` on `:button` and `:box`; `false` on others unless set (a screen's root column fills regardless). Explicit `false` makes a box hug its content. |
+| `fill_width` | `.frame(maxWidth: .infinity)` | `Modifier.fillMaxWidth()` | Defaults `true` on `:button` and `:box`; `false` on others unless set (a screen's root column fills regardless). Explicit `false` makes a box hug its content. On iOS `:text_field` always fills width (ignores `fill_width: false`); Android defaults to `false`. |
 | `clip_width` | `.clipShape` of the leading fraction of the frame (SwiftUI mirrors it in right-to-left) | `drawWithContent` + `clipRect` | Number `0`–`1`; draw-time only, so the node's size and its siblings' layout are unchanged. Keeps the left in LTR, the right in RTL. See [Clipping](components.md#clipping-what-a-node-draws-clip_width-clip_height) |
 | `clip_height` | `.clipShape` of the top fraction of the frame | `drawWithContent` + `clipRect` | Number `0`–`1`; keeps the top part. Both set: the corner where they meet |
 
@@ -82,6 +82,10 @@ On both platforms, background is applied **before** padding so the color fills t
 | `letter_spacing` | `.kerning(_:)` | `letterSpacing =` | Float (sp/pt) |
 | `line_height` | `.lineSpacing(_:)` (derived as `(multiplier - 1.0) × size`) | `lineHeight =` | Float multiplier (e.g. `1.5` = 150%) |
 | `font` | `Font.custom(name, size:)` | `FontFamily` loaded from assets | A `Mob.Theme` font token (`:heading`) or a raw platform-specific name string. Walks `Mob.Theme.font_fallback`, then the system font, if the resolved name can't be loaded — see "Custom fonts" below. |
+
+On a `:text_field` both platforms apply `text_size`, `font_weight`, `italic`,
+`text_align`, `letter_spacing` and `font` (to the typed text and the
+placeholder), but not `line_height`.
 
 On a `:button` the label takes fewer of these. iOS applies `text_size`,
 `font_weight`, `italic` and `font`. Android applies `text_size` only: the
@@ -180,6 +184,11 @@ Android reference: [Color (Compose)](https://developer.android.com/develop/ui/co
 
 ## Input props (`:text_field`)
 
+The prop name is `keyboard`, not `keyboard_type` — neither renderer reads
+`keyboard_type`. On Android, `secure: true` overrides `keyboard` with
+`KeyboardType.Password`, and a multi-line field (`lines > 1`) with no explicit
+`return_key` defaults to `ImeAction.Default`.
+
 | Prop | iOS | Android |
 |---|---|---|
 | `keyboard: :default` | `.keyboardType(.default)` | `KeyboardType.Text` |
@@ -193,6 +202,14 @@ Android reference: [Color (Compose)](https://developer.android.com/develop/ui/co
 | `return_key: :go` | `.submitLabel(.go)`; return closes the keyboard | `ImeAction.Go` |
 | `return_key: :search` | `.submitLabel(.search)`; return closes the keyboard | `ImeAction.Search` |
 | `return_key: :send` | `.submitLabel(.send)`; return closes the keyboard | `ImeAction.Send` |
+| `text_content_type: :one_time_code` | `.textContentType(.oneTimeCode)` / `UITextContentType.oneTimeCode` | Not read (use `mob_sms` `MobSms.OneTimeCode.arm/2`) |
+| `text_content_type: :username` | `.textContentType(.username)` / `UITextContentType.username` | Not read |
+| `text_content_type: :password` | `.textContentType(.password)` / `UITextContentType.password` | Not read |
+| `text_content_type: :email_address` | `.textContentType(.emailAddress)` / `UITextContentType.emailAddress` | Not read |
+| `text_content_type: :telephone_number` | `.textContentType(.telephoneNumber)` / `UITextContentType.telephoneNumber` | Not read |
+| `on_compose` | UIKit `UITextField` marked-text observer (`lines` ignored) | Not read |
+
+Unset or unrecognised `text_content_type` values pass `nil` on iOS (no hint).
 
 iOS reference: [TextField (SwiftUI)](https://developer.apple.com/documentation/swiftui/textfield)
 Android reference: [TextField (Compose)](https://developer.android.com/develop/ui/compose/text/user-input)

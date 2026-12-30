@@ -690,33 +690,52 @@ cancel_tap = {self(), :cancel}
 
 ### `:text_field`
 
-An editable text input. Has defaults injected by the renderer (surface_raised background, border, small radius).
+An editable text input. Has defaults injected by the renderer (`surface_raised` background, `on_surface` text, `muted` placeholder, `border` color, small padding, small radius, `base` text size).
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `value` | string | Current text (controlled) |
+| `value` | string | Current text (controlled). Omit for an uncontrolled field whose local edits survive re-renders |
 | `placeholder` | string | Hint text when empty |
 | `on_change` | `{pid, tag}` | Fires as the user types. Delivers `{:change, tag, value}` to `handle_info/2`. |
-| `on_submit` | `{pid, tag}` | Fires on keyboard return. Delivers `{:submit, tag}`. |
+| `on_submit` | `{pid, tag}` | Fires on keyboard return (single-line fields). Delivers `{:submit, tag}`. |
 | `on_focus` | `{pid, tag}` | Fires when the field gains focus. Delivers `{:focus, tag}`. |
 | `on_blur` | `{pid, tag}` | Fires when the field loses focus. Delivers `{:blur, tag}`. |
-| `secure` | boolean | Password masking |
-| `keyboard` | `:default` / `:number` / `:decimal` / `:email` / `:phone` / `:url` | Keyboard variant (see the [styling guide](styling.md#input-props-text_field) for the native keyboard each maps to) |
-| `background` | color | Background (default `:surface_raised`) |
+| `on_compose` | `{pid, tag}` | iOS only: IME marked-text composition events. Delivers `{:compose, tag, %{phase: :began \| :updating \| :committed \| :cancelled, text: string}}` (see the [events guide](events.md#ime-composition-cjk--korean--vietnamese--accent-input)). Uses a single-line UIKit field, so `lines` is ignored. Android never sends `:compose`; its `on_change` fires for composing text too |
+| `secure` | boolean | Password masking. On Android this also overrides `keyboard` with `KeyboardType.Password` and omits the text from saved instance state; on iOS a secure field is single-line (`lines` is ignored) |
+| `keyboard` | `:default` / `:number` / `:decimal` / `:email` / `:phone` / `:url` (atom or string) | Keyboard variant (default `:default`; see the [styling guide](styling.md#input-props-text_field) for the native keyboard each maps to). Not aliased as `keyboard_type` — neither renderer reads `keyboard_type` |
+| `return_key` | `:done` / `:next` / `:go` / `:search` / `:send` (atom or string) | Keyboard return / IME action label (default `:done`; on Android a multi-line field defaults to `ImeAction.Default`). Every value except `:next` dismisses the keyboard on submit; `:next` keeps it open (see the [styling guide](styling.md#input-props-text_field)) |
+| `text_content_type` | `:one_time_code` / `:username` / `:password` / `:email_address` / `:telephone_number` (atom or string) | iOS only: `UITextContentType` autofill hint for QuickType above the keyboard (unset or any other value gives no hint). Pair `:one_time_code` with `mob_sms`'s `MobSms.OneTimeCode.arm/2` for cross-platform SMS OTP autofill. Android ignores this prop |
+| `background` | color | Background color (default `:surface_raised`) |
 | `text_color` | color | Input text color (default `:on_surface`) |
 | `placeholder_color` | color | Placeholder color (default `:muted`) |
-| `border_color` | color | Border color (default `:border`) |
-| `padding` | number / token | Padding (default `:space_sm`) |
+| `border_color` | color | Border color (default `:border`; draws only when `border_width` > 0) |
+| `border_width` | number | Border width in pt/dp (default `0`). Setting `border_width` > 0 draws the border and, on Android, hides Material's default underline unless `underline: true` is set |
+| `padding`, `padding_top/right/bottom/left` | number / token | Padding (default `padding: :space_sm`; per-edge props fall back to `padding`) |
 | `corner_radius` | number / token | Corner radius (default `:radius_sm`) |
-| `border_width` | number | Border width |
 | `caret_color` | color | Caret colour (default: follows `text_color`, so transparent text hides the caret) |
-| `text_size`, `font_weight`, `italic`, `font`, `letter_spacing` | as `:text` | Type of the typed text and the placeholder |
-| `text_align` | `:left` / `:center` / `:right` | Alignment of the text and the placeholder |
+| `text_size`, `font_weight`, `italic`, `font`, `letter_spacing` | as `:text` | Type of the typed text and the placeholder (default `text_size: :base`; `line_height` is not applied on `:text_field`) |
+| `text_align` | `:left` / `:center` / `:right` (atom or string) | Alignment of the text and the placeholder (default `:left`) |
 | `disabled` / `enabled` | boolean | `disabled: true` or `enabled: false` makes the field read-only and dims its text to 38% |
 | `max_length` | integer | Rejects edits that would lengthen the text past this many UTF-16 units; a longer value set by the screen can still be shortened |
-| `lines` | integer | Above 1: a multi-line field this many rows tall; return inserts a newline and `on_submit` does not fire |
-| `caret` | `"end"` | Pins the insertion point to the end of the text wherever the field is tapped (segmented code inputs). On iOS a pinned field (as one with `on_compose`) is single-line: `lines` is ignored with it |
+| `lines` | integer | Above 1: a multi-line field this many rows tall; return inserts a newline and `on_submit` does not fire (unless an explicit `return_key` is set on Android). On iOS, `lines` is ignored when `secure: true`, `caret: "end"`, or `on_compose` is set |
+| `caret` | `"end"` / `:end` | Pins the insertion point to the end of the text wherever the field is tapped (segmented code inputs; hides selection handles on Android). On iOS a pinned field (as one with `on_compose`) is single-line: `lines` is ignored with it |
 | `underline` | boolean | Android only: Material's indicator line (default: on unless the field draws its own border) |
+| `fill_width` | boolean | Stretch to fill available width. Android defaults to `false`; iOS always fills available width and ignores `fill_width: false` |
+| `weight` | float | Flex weight inside a `:row` or `:column` |
+| `width` / `height` | positive number | Android only: fixed size in dp (ignored on iOS; use `weight` or wrap in a sized container for cross-platform sizing) |
+
+```elixir
+~MOB"""
+<TextField
+  value={@code}
+  placeholder="Verification code"
+  keyboard={:number}
+  return_key={:done}
+  text_content_type={:one_time_code}
+  on_change={{self(), :code}}
+/>
+"""
+```
 
 ### `:image`
 
@@ -1373,6 +1392,7 @@ end
 | `on_submit: {pid, tag}` | `{:submit, tag}` |
 | `on_focus: {pid, tag}` | `{:focus, tag}` |
 | `on_blur: {pid, tag}` | `{:blur, tag}` |
+| `on_compose: {pid, tag}` | `{:compose, tag, %{phase: ..., text: ...}}` (iOS only) |
 | `on_long_press: {pid, tag}` | `{:long_press, tag}` |
 | `on_press_in: {pid, tag}` | `{:press_in, tag}` |
 | `on_press_out: {pid, tag}` | `{:press_out, tag}` |

@@ -56,6 +56,14 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 - **`mob_init_runtime/2`** (`android/jni/mob_beam.h`): the process-wide half
   of `mob_init_bridge/2`, from any `Context`.
 
+### Changed
+- **The components guide lists every `:text_field` prop the renderers read
+  (MOB-430).** Added `return_key`, `text_content_type` (iOS only: `:one_time_code`,
+  `:username`, `:password`, `:email_address`, `:telephone_number`), `on_compose`
+  (iOS only), `padding_*`, `fill_width`, `weight` and `width`/`height` (Android
+  only), with each platform's defaults. The prop is `keyboard`; `keyboard_type`
+  is not an alias and neither platform reads it.
+
 ## [0.9.48] - 2026-12-27
 
 ### Added
