@@ -10,6 +10,8 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+## [0.9.49] - 2026-12-30
+
 ### Fixed
 - **Android starts the runtime in a process that has no activity (MOB-638,
   #315).** After Android reclaimed an app's process, a background entry point
