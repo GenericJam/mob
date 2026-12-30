@@ -287,7 +287,10 @@ defmodule Mob.MixProject do
       # this version + drop this comment once mix_unused ships a 1.20-clean
       # release.
       {:mix_unused, "~> 0.4", only: :dev, runtime: false},
-      {:ecto_sqlite3, "~> 0.18", only: :test}
+      {:ecto_sqlite3, "~> 0.18", only: :test},
+      # Property tests (`use ExUnitProperties`) for pure code with a statable
+      # invariant (MOB-639; AGENTS.md "Property tests").
+      {:stream_data, "~> 1.4", only: :test}
     ]
   end
 

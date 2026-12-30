@@ -259,6 +259,9 @@ defmodule Mob.ReservedRegionsTest do
 
       ExUnit.CaptureLog.capture_log(fn ->
         send(pid, {:mob_reserved_regions, [%{kind: :hinge}]})
+        # Well-formed regions with an improper tail crashed the screen until
+        # MOB-639's property found it.
+        send(pid, {:mob_reserved_regions, [hd(@half_open) | false]})
         socket = settle(pid)
         assert socket.assigns.reserved_regions == Mob.ReservedRegions.sort(@open)
       end)

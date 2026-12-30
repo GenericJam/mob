@@ -348,6 +348,193 @@ test "unpack: six ints a fold, at most max_folds, a partial tail ignored" {
     try testing.expectEqual(@as(usize, 0), unpack(&.{}, &out));
 }
 
+// ── Properties (MOB-639) ────────────────────────────────────────────────────
+// Each runs `property_runs` generated cases from the test runner's seed. A
+// failure prints the case; rerun the `test --seed=0x…` command `zig test`
+// prints to replay that seed.
+
+const property_runs = 500;
+
+// Edge values a quarter of the time, so every run sees plenty of them.
+const edge_coords = [_]i32{ 0, 1, -1, 10, 999, 1000, 1001, 1038, 2152, std.math.maxInt(i32), std.math.minInt(i32) };
+const edge_densities = [_]f64{ 1.0, 2.0, 2.4375, 2.625, 3.0, 0.75, 0.0, -1.0, std.math.inf(f64), std.math.nan(f64) };
+
+fn genCoord(r: std.Random) i32 {
+    return switch (r.uintLessThan(u8, 4)) {
+        0 => edge_coords[r.uintLessThan(usize, edge_coords.len)],
+        1 => r.int(i32),
+        else => r.intRangeAtMost(i32, -500, 3000),
+    };
+}
+
+fn genDensity(r: std.Random) f64 {
+    return if (r.boolean()) edge_densities[r.uintLessThan(usize, edge_densities.len)] else 0.5 + r.float(f64) * 4.0;
+}
+
+// A window of 0 (or less) is an unknown size.
+fn genWindow(r: std.Random) i32 {
+    return switch (r.uintLessThan(u8, 4)) {
+        0 => 0,
+        1 => genCoord(r),
+        else => r.intRangeAtMost(i32, 1, 3000),
+    };
+}
+
+// A line (a flexible screen's fold, vertical or horizontal) half the time,
+// otherwise any bounds: a hinge, a point, inverted bounds.
+fn genFold(r: std.Random) Fold {
+    const a = genCoord(r);
+    const b = genCoord(r);
+    const c = genCoord(r);
+    return switch (r.uintLessThan(u8, 3)) {
+        0 => .{ .left = a, .top = b, .right = a, .bottom = c, .separating = r.boolean(), .half_opened = r.boolean() },
+        1 => .{ .left = b, .top = a, .right = c, .bottom = a, .separating = r.boolean(), .half_opened = r.boolean() },
+        else => .{ .left = a, .top = b, .right = c, .bottom = genCoord(r), .separating = r.boolean(), .half_opened = r.boolean() },
+    };
+}
+
+fn printCase(fold: Fold, density: f64, w: i32, h: i32) void {
+    std.debug.print("\nfailing case: region(.{{ .left = {d}, .top = {d}, .right = {d}, .bottom = {d}, .separating = {}, .half_opened = {} }}, {d}, {d}, {d})\n", .{ fold.left, fold.top, fold.right, fold.bottom, fold.separating, fold.half_opened, density, w, h });
+}
+
+// Floating-point slack for sums like x + w against the window's edge.
+fn near(a: f64, b: f64) bool {
+    return @abs(a - b) <= 1e-9 * @max(1.0, @max(@abs(a), @abs(b)));
+}
+
+fn le(a: f64, b: f64) bool {
+    return a <= b or near(a, b);
+}
+
+/// region/4's contract (its doc comment and Mob.ReservedRegions'): a band
+/// never extends outside the window frame; a line's margins are what is left
+/// of fold_margin_dp either side of it, and the line sits at x + left margin
+/// (y + top margin); a hinge is its bounds clipped, no margins; content kept
+/// clear of the frame is clear of the fold itself; `active` is the fold's
+/// isSeparating.
+fn checkRegion(fold: Fold, density: f64, window_w: i32, window_h: i32) !void {
+    const d = if (density > 0) density else 1.0;
+    const inf = std.math.inf(f64);
+    const ww = if (window_w > 0) @as(f64, @floatFromInt(window_w)) / d else inf;
+    const wh = if (window_h > 0) @as(f64, @floatFromInt(window_h)) / d else inf;
+    const left = @as(f64, @floatFromInt(fold.left)) / d;
+    const top = @as(f64, @floatFromInt(fold.top)) / d;
+    const right = @as(f64, @floatFromInt(fold.right)) / d;
+    const bottom = @as(f64, @floatFromInt(fold.bottom)) / d;
+    const vertical_line = left == right and bottom > top;
+    const horizontal_line = top == bottom and right > left;
+
+    // The fold's own extent inside the window, which the frame must cover.
+    const in_x0 = @max(0, left);
+    const in_x1 = @min(ww, right);
+    const in_y0 = @max(0, top);
+    const in_y1 = @min(wh, bottom);
+
+    const maybe = region(fold, density, window_w, window_h);
+    const r = maybe orelse {
+        // Dropped only when it separates nothing in this window: a line on or
+        // outside the window's edge or wholly beyond its ends, or bounds
+        // with nothing inside the window.
+        if (vertical_line) {
+            if (left > 0 and left < ww and in_y1 > in_y0) return error.LineInsideWindowDropped;
+        } else if (horizontal_line) {
+            if (top > 0 and top < wh and in_x1 > in_x0) return error.LineInsideWindowDropped;
+        } else if (in_x1 > in_x0 and in_y1 > in_y0) {
+            return error.HingeInsideWindowDropped;
+        }
+        return;
+    };
+
+    if (r.active != fold.separating) return error.ActiveIsNotSeparating;
+
+    // Inside the window, and not empty.
+    if (!(r.w > 0 and r.h > 0)) return error.EmptyRegion;
+    if (r.x < 0 or r.y < 0) return error.OutsideWindow;
+    if (!le(r.x + r.w, ww) or !le(r.y + r.h, wh)) return error.OutsideWindow;
+
+    const m = r.margins;
+    if (m.top < 0 or m.right < 0 or m.bottom < 0 or m.left < 0) return error.NegativeMargin;
+
+    if (vertical_line) {
+        if (m.top != 0 or m.bottom != 0) return error.WrongMarginAxis;
+        if (!le(m.left, fold_margin_dp) or !le(m.right, fold_margin_dp)) return error.MarginTooWide;
+        if (!near(m.left + m.right, r.w)) return error.FrameIsNotAllMargin;
+        if (!near(r.x + m.left, left)) return error.LineNotAtMargin;
+        // A line well inside the window keeps its whole band.
+        if (left >= fold_margin_dp and left + fold_margin_dp <= ww and !(near(m.left, fold_margin_dp) and near(m.right, fold_margin_dp)))
+            return error.BandCutInsideWindow;
+    } else if (horizontal_line) {
+        if (m.left != 0 or m.right != 0) return error.WrongMarginAxis;
+        if (!le(m.top, fold_margin_dp) or !le(m.bottom, fold_margin_dp)) return error.MarginTooWide;
+        if (!near(m.top + m.bottom, r.h)) return error.FrameIsNotAllMargin;
+        if (!near(r.y + m.top, top)) return error.LineNotAtMargin;
+        if (top >= fold_margin_dp and top + fold_margin_dp <= wh and !(near(m.top, fold_margin_dp) and near(m.bottom, fold_margin_dp)))
+            return error.BandCutInsideWindow;
+    } else {
+        if (!std.meta.eql(m, Margins{})) return error.HingeHasMargins;
+    }
+
+    // Content kept clear of the frame is clear of the fold: the frame covers
+    // the fold's extent inside the window (for a line, the line itself).
+    if (vertical_line) {
+        if (!(le(r.x, left) and le(left, r.x + r.w))) return error.FrameMissesFold;
+    } else if (!(le(r.x, in_x0) and le(in_x1, r.x + r.w))) return error.FrameMissesFold;
+    if (horizontal_line) {
+        if (!(le(r.y, top) and le(top, r.y + r.h))) return error.FrameMissesFold;
+    } else if (!(le(r.y, in_y0) and le(in_y1, r.y + r.h))) return error.FrameMissesFold;
+}
+
+test "property: a region stays inside the window, covers its fold, and is dropped only when it separates nothing" {
+    var prng = std.Random.DefaultPrng.init(testing.random_seed);
+    const r = prng.random();
+    for (0..property_runs) |_| {
+        const fold = genFold(r);
+        const density = genDensity(r);
+        const w = genWindow(r);
+        const h = genWindow(r);
+        checkRegion(fold, density, w, h) catch |err| {
+            printCase(fold, density, w, h);
+            return err;
+        };
+    }
+}
+
+test "property: activeDivision is the first active region in Mob.ReservedRegions' order, none without one" {
+    var prng = std.Random.DefaultPrng.init(testing.random_seed);
+    const r = prng.random();
+    for (0..property_runs) |_| {
+        var buf: [max_folds]Region = undefined;
+        const n = r.uintAtMost(usize, max_folds);
+        for (buf[0..n]) |*reg| {
+            // Few distinct coordinates, so ties in y and x happen.
+            reg.* = .{
+                .x = @floatFromInt(r.uintLessThan(u8, 3) * 100),
+                .y = @floatFromInt(r.uintLessThan(u8, 3) * 100),
+                .w = 40,
+                .h = @floatFromInt(r.intRangeAtMost(u16, 1, 900)),
+                .active = r.boolean(),
+            };
+        }
+        const regions = buf[0..n];
+
+        // The oracle: Mob.ReservedRegions.sort/1 is a stable sort by {y, x},
+        // and a screen takes `Enum.find(regions, & &1.active)`.
+        var expected: ?Region = null;
+        for (regions) |reg| {
+            if (!reg.active) continue;
+            if (expected) |e| {
+                if (reg.y < e.y or (reg.y == e.y and reg.x < e.x)) expected = reg;
+            } else expected = reg;
+        }
+
+        const got = activeDivision(regions);
+        if (!std.meta.eql(expected, got)) {
+            std.debug.print("\nfailing case: activeDivision({any})\n", .{regions});
+            return error.WrongActiveDivision;
+        }
+    }
+}
+
 test "the status values are the atoms Mob.Hinge knows" {
     try testing.expectEqualStrings("closed", Status.closed.atomName());
     try testing.expectEqualStrings("partially_open", Status.partially_open.atomName());

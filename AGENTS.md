@@ -866,6 +866,27 @@ than none, because it is claimed as evidence. More than one fix here shipped
 with a test that could not fail — including a headline fix whose entire clause
 could be deleted with the full suite still green.
 
+### Property tests
+
+New pure code with an invariant you can state for every input (an ordering,
+a parser, an encoder, a geometry rule, a throttle) gets a property test next
+to its example tests: `foo_property_test.exs` beside `foo_test.exs`, with
+`use ExUnitProperties` (`stream_data`, test-only). State the documented
+contract, not the implementation, and generate the edges: zero, negatives,
+huge numbers, empty and unicode strings, and malformed or improper terms
+wherever the code promises "never a crash". Keep StreamData's default 100
+runs a property.
+
+A failure prints the shrunk input and the seed: rerun it with
+`mix test path/to/foo_property_test.exs --seed N`. Fix the bug and keep the
+shrunk value as an example test beside the property; a fix too large for the
+PR gets a Linear issue and `@tag :skip` on the property, naming the issue.
+
+Pure Zig under `android/jni/` (`fold_mapping.zig`, `hinge_gate.zig`) does the
+same in its `zig test` blocks: a `std.Random` loop seeded from
+`std.testing.random_seed` that prints the failing case. A failure prints the
+`test --seed=0x…` command that replays it.
+
 ---
 
 ## Commit workflow

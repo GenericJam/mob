@@ -131,7 +131,10 @@ defmodule Mob.ReservedRegions do
 
   @doc "True for a well-formed list of regions."
   @spec valid?(term()) :: boolean()
-  def valid?(regions) when is_list(regions), do: Enum.all?(regions, &region?/1)
+  # Walked by hand rather than with Enum.all?/2, which raises on an improper
+  # list: whatever native sends, a malformed answer is false, never a crash.
+  def valid?([]), do: true
+  def valid?([region | rest]), do: region?(region) and valid?(rest)
   def valid?(_other), do: false
 
   defp region?(%{kind: kind, frame: {x, y, w, h}, margins: margins, active: active})
