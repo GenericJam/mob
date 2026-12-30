@@ -71,7 +71,56 @@ pub const Once = struct {
     }
 };
 
+/// Whether the app is active (device_foreground/0). Unknown until the first
+/// lifecycle event, and unknown answers true: an activity from a template
+/// without the lifecycle hook never reports one. A background start notes
+/// "no activity" only while it is still unknown, so it can't overwrite the
+/// did_become_active of an activity that attached and resumed meanwhile.
+pub const AppActive = struct {
+    const unknown: u8 = 0;
+    const yes: u8 = 1;
+    const no: u8 = 2;
+
+    state: std.atomic.Value(u8) = std.atomic.Value(u8).init(unknown),
+
+    pub fn set(self: *AppActive, is_active: bool) void {
+        self.state.store(if (is_active) yes else no, .release);
+    }
+
+    pub fn noteNoActivity(self: *AppActive) void {
+        _ = self.state.cmpxchgStrong(unknown, no, .acq_rel, .acquire);
+    }
+
+    pub fn active(self: *const AppActive) bool {
+        return self.state.load(.acquire) != no;
+    }
+};
+
 const testing = std.testing;
+
+test "the app is active until told otherwise" {
+    var a: AppActive = .{};
+    try testing.expect(a.active());
+    a.set(false);
+    try testing.expect(!a.active());
+    a.set(true);
+    try testing.expect(a.active());
+}
+
+test "a background start makes an unknown app inactive" {
+    var a: AppActive = .{};
+    a.noteNoActivity();
+    try testing.expect(!a.active());
+    a.set(true);
+    try testing.expect(a.active());
+}
+
+test "a background start noted late doesn't overwrite a resumed activity" {
+    var a: AppActive = .{};
+    a.set(true);
+    a.noteNoActivity();
+    try testing.expect(a.active());
+}
 
 test "one caller claims the start" {
     var rt: Runtime = .{};

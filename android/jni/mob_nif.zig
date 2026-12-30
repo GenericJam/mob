@@ -47,6 +47,7 @@ const hinge_gate = @import("hinge_gate.zig");
 const fold_mapping = @import("fold_mapping.zig");
 const stored_queue = @import("mob_stored_queue.zig");
 const battery = @import("mob_battery.zig");
+const runtime_state = @import("runtime_state.zig");
 const release = @import("mob_release.zig");
 
 // ── Logging tag for NIFs that log to Android logcat ──────────────────────
@@ -4393,15 +4394,17 @@ const app_lifecycle_events = [_][:0]const u8{
 };
 
 // Backs device_foreground/0, matching iOS's "applicationState == Active":
-// true from did_become_active until will_resign_active. Starts true so an app
-// whose MainActivity predates the lifecycle hook keeps the old answer.
-var g_app_active = std.atomic.Value(bool).init(true);
+// true from did_become_active until will_resign_active. Unknown until either
+// arrives, which answers true so an app whose MainActivity predates the
+// lifecycle hook keeps the old answer (runtime_state.AppActive).
+var g_app_active: runtime_state.AppActive = .{};
 
 /// mob_start_beam, starting the BEAM in a process that has no activity (a
 /// background entry point booted it, MOB-638): the app is not active until an
-/// activity's onResume says so.
+/// activity's onResume says so. Only from unknown: an activity that attached
+/// and resumed in the meantime has the last word.
 pub export fn mob_note_no_activity() callconv(.c) void {
-    g_app_active.store(false, .monotonic);
+    g_app_active.noteNoActivity();
 }
 
 fn deviceSendAtom(comptime tag: [:0]const u8, atom_name: [*:0]const u8) void {
@@ -4422,8 +4425,8 @@ pub export fn mob_send_app_lifecycle(event: ?[*:0]const u8) callconv(.c) void {
     const name = std.mem.sliceTo(event orelse return, 0);
     for (app_lifecycle_events) |known| {
         if (std.mem.eql(u8, name, known)) {
-            if (std.mem.eql(u8, known, "did_become_active")) g_app_active.store(true, .monotonic);
-            if (std.mem.eql(u8, known, "will_resign_active")) g_app_active.store(false, .monotonic);
+            if (std.mem.eql(u8, known, "did_become_active")) g_app_active.set(true);
+            if (std.mem.eql(u8, known, "will_resign_active")) g_app_active.set(false);
             deviceSendAtom("mob_device", known.ptr);
             deviceSendAtom("mob_device_android", known.ptr);
             return;
@@ -5370,7 +5373,7 @@ export fn nif_device_foreground(
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
-    return if (g_app_active.load(.monotonic)) erts.atom(env, "true") else erts.atom(env, "false");
+    return if (g_app_active.active()) erts.atom(env, "true") else erts.atom(env, "false");
 }
 
 // runtime_ready/0 — Mob.App.mark_ready/0: the app's on_start/0 ran, so a
