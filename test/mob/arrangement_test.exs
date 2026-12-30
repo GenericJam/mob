@@ -117,13 +117,13 @@ defmodule Mob.ArrangementTest do
     setup do
       for name <- [
             Mob.Nav.Registry,
+            Mob.Scenes,
             Mob.Sender,
             Mob.Listener,
             Mob.ComponentRegistry,
             RecordingNif
-          ],
-          pid = Process.whereis(name) do
-        Mob.Test.ProcessHelpers.stop_pid(pid)
+          ] do
+        Mob.Test.ProcessHelpers.stop_if_running(name)
       end
 
       {:ok, components} = Mob.ComponentRegistry.start_link()
@@ -131,13 +131,10 @@ defmodule Mob.ArrangementTest do
       {:ok, router} = Mob.Router.start_root(ListDetailScreen, %{}, nif: RecordingNif)
 
       on_exit(fn ->
-        Mob.Test.ProcessHelpers.stop_all([router, components])
-
-        for name <- [Mob.Sender, Mob.Listener], pid = Process.whereis(name) do
-          Mob.Test.ProcessHelpers.stop_pid(pid)
-        end
-
-        Mob.Test.ProcessHelpers.stop_pid(recording)
+        # Mob.Scenes too: start_root/3 starts it, and a leftover one decides
+        # which routers the next file's Mob.Test.settle/2 drains.
+        Mob.Test.ProcessHelpers.stop_root(router)
+        Mob.Test.ProcessHelpers.stop_all([components, recording])
       end)
 
       :ok

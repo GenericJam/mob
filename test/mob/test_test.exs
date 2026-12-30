@@ -566,3 +566,71 @@ defmodule Mob.TestTabNavigationTest do
     assert_received {:navigated, {:switch_tab, :settings}}
   end
 end
+
+defmodule Mob.TestSettleTest do
+  use ExUnit.Case, async: false
+
+  defmodule TapScreen do
+    use Mob.Screen
+
+    def mount(_params, _session, socket), do: {:ok, Mob.Socket.assign(socket, taps: 0)}
+
+    def render(assigns),
+      do: %{type: :text, props: %{text: "#{assigns.taps}"}, children: []}
+
+    def handle_info({:tap, :ping}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :taps, &(&1 + 1))}
+  end
+
+  defmodule StubNif do
+    def platform, do: :ios
+    def safe_area, do: {0.0, 0.0, 0.0, 0.0}
+    def take_launch_notification, do: :none
+    def take_launch_link, do: :none
+    def clear_taps, do: :ok
+    def set_transition(_), do: :ok
+    def register_tap(_), do: 0
+    def set_root(_), do: :ok
+  end
+
+  setup do
+    for name <- [Mob.Nav.Registry, Mob.Scenes, Mob.Sender, Mob.Listener] do
+      Mob.Test.ProcessHelpers.stop_if_running(name)
+    end
+
+    {:ok, _} = Mob.Test.ProcessHelpers.ensure_component_registry()
+    {:ok, router} = Mob.Router.start_root(TapScreen, %{}, nif: StubNif)
+    on_exit(fn -> Mob.Test.ProcessHelpers.stop_root(router) end)
+    %{router: router}
+  end
+
+  test "settle/2 waits for a native tap still queued in Mob.Listener", %{router: router} do
+    # MOB-633: a tap handle points at Mob.Listener, which forwards to the
+    # screen. Suspending the listener holds the tap in its mailbox, the window
+    # in which settle/2 used to find the router, screen and sender all idle and
+    # return before the screen had seen the tap.
+    listener = Process.whereis(Mob.Listener)
+    screen = Mob.Router.get_screen_pid(router)
+    Mob.Test.settle(node())
+    test = self()
+
+    :erlang.suspend_process(listener)
+
+    try do
+      send(listener, {:tap, {:mob_route, screen, :ping}})
+
+      spawn_link(fn ->
+        Mob.Test.settle(node())
+        send(test, :settled)
+      end)
+
+      # 50 ms only bounds how fast a regression is caught; a pass never depends on it.
+      refute_receive :settled, 50
+    after
+      :erlang.resume_process(listener)
+    end
+
+    assert_receive :settled, 1_000
+    assert Mob.Test.assigns(node()).taps == 1
+  end
+end

@@ -99,7 +99,8 @@ defmodule Mob.Test do
   itself. That only matters for the
   functions that read the *native* side — `view_tree/1`, `screenshot/2`,
   `tap_id/2`, `element_frames/1`. `tree/1` and `assigns/1` re-render in-process
-  and are unaffected.
+  and are unaffected by that, but a native tap reaches the screen through
+  `Mob.Listener`, so read them after `settle/2` there too.
 
   ## Two layers of inspection: render tree vs native UI
 
@@ -409,11 +410,17 @@ defmodule Mob.Test do
   Block until the app has finished processing and the current frame is on
   screen, in every window.
 
-  Drains each window's navigation owner and its screen process (twice, since
-  an event that navigates hands off to a *different* screen), then waits for
-  `Mob.Sender` to commit. All three are needed: the owner forwards the event,
-  the screen builds the tree, and the sender commits it — so a drained owner
-  mailbox alone does not mean the frame has been rendered.
+  Drains `Mob.Listener`, then each window's navigation owner and its screen
+  process (twice, since an event that navigates hands off to a *different*
+  screen), then waits for `Mob.Sender` to commit. All four are needed: native
+  tap handles point at the listener, which forwards the event to the screen;
+  the owner forwards window events; the screen builds the tree; and the sender
+  commits it — so a drained owner mailbox alone does not mean the frame has
+  been rendered.
+
+  Only events already delivered to the BEAM are waited for: a tap native has
+  not sent yet is not in any mailbox. A node with no `Mob.Listener` (a mob from
+  before it existed) skips that step.
 
   Use after any fire-and-forget call (`tap/2`, `back/1`, `send_message/2`)
   before reading the native side with `view_tree/1`, `screenshot/2`, `tap_id/2`
@@ -425,6 +432,12 @@ defmodule Mob.Test do
   """
   @spec settle(node(), timeout()) :: :ok
   def settle(node, timeout \\ 5000) do
+    # Tap handles point at Mob.Listener, which forwards to the screen. Drained
+    # first, or a tap still in its mailbox finds every router, screen and
+    # sender idle and settle returns before the screen has seen it (MOB-633).
+    # The badrpc on a node without a listener is ignored like the rest.
+    :rpc.call(node, :sys, :get_state, [Mob.Listener, timeout])
+
     # Since MOB-112 the process registered as :mob_screen is the navigation
     # *owner*; it forwards events to the screen, which builds the tree, which
     # the sender commits. Draining only the owner proves nothing about the rest.
