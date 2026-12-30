@@ -2406,4 +2406,96 @@ defmodule Mob.RendererTest do
       assert [%{"props" => %{"on_tap" => 0}}, %{"props" => %{"on_tap" => 1}}] = json["children"]
     end
   end
+
+  describe "nil color props (MOB-526)" do
+    test "a nil border_color produces no warning and no key in the native payload" do
+      tree = %{
+        type: :button,
+        props: %{text: "Go", border_color: nil, border_width: nil},
+        children: []
+      }
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          Renderer.render(tree, :android, MockNIF)
+        end)
+
+      assert log == ""
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      refute Map.has_key?(:json.decode(json)["props"], "border_color")
+    end
+
+    test "every color prop drops nil with no warning, including platform overrides" do
+      props = Map.new(Renderer.color_props(), &{&1, nil})
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          Renderer.render(%{type: :box, props: props, children: []}, :ios, MockNIF)
+        end)
+
+      assert log == ""
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      rendered = :json.decode(json)["props"]
+
+      for key <- Renderer.color_props() do
+        refute Map.has_key?(rendered, Atom.to_string(key)),
+               "expected nil #{key} to be dropped from native payload"
+      end
+    end
+
+    test "a platform block setting a color prop to nil drops it without warning" do
+      tree = %{
+        type: :box,
+        props: %{border_color: :primary, ios: %{border_color: nil}},
+        children: []
+      }
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          Renderer.render(tree, :ios, MockNIF)
+        end)
+
+      assert log == ""
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      refute Map.has_key?(:json.decode(json)["props"], "border_color")
+    end
+
+    test "a box with background: nil does not get glass: true under a glass theme" do
+      Mob.Theme.set(glass: true)
+      on_exit(fn -> Mob.Theme.set(%Mob.Theme{}) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          Renderer.render(%{type: :box, props: %{background: nil}, children: []}, :ios, MockNIF)
+        end)
+
+      assert log == ""
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      props = :json.decode(json)["props"]
+      refute Map.has_key?(props, "background")
+      refute Map.has_key?(props, "glass")
+    end
+
+    test "a canvas draw op with color: nil produces no warning and drops color" do
+      tree = %{
+        type: :canvas,
+        props: %{
+          width: 10,
+          height: 10,
+          draw: [%{op: :line, x1: 0, y1: 0, x2: 1, y2: 1, color: nil}]
+        },
+        children: []
+      }
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          Renderer.render(tree, :android, MockNIF)
+        end)
+
+      assert log == ""
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      [op] = :json.decode(json)["props"]["draw"]
+      refute Map.has_key?(op, "color")
+    end
+  end
 end
