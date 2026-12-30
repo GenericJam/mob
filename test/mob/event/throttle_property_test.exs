@@ -90,11 +90,25 @@ defmodule Mob.Event.ThrottlePropertyTest do
     end
   end
 
-  property "default?/2 holds exactly when the config is the kind's default" do
-    check all kind <- member_of(@kinds), opts <- valid_opts() do
-      config = Throttle.parse(kind, opts)
-      assert Throttle.default?(kind, config) == (config == Throttle.default_for(kind))
-      assert Throttle.default?(kind, Throttle.parse(kind, []))
+  # What the renderer uses it for: options that only restate the kind's
+  # defaults (or none) are the default and need not cross the NIF; any option
+  # that differs from its default is not.
+  property "default?/2 holds for parsed options exactly when each one given equals its default" do
+    check all kind <- member_of(@kinds),
+              opts <- one_of([valid_opts(), defaults_given(kind)]) do
+      default = Throttle.default_for(kind)
+
+      restates_defaults =
+        Enum.all?(opts, fn {option, value} -> value == default[@options[option]] end)
+
+      assert Throttle.default?(kind, Throttle.parse(kind, opts)) == restates_defaults
     end
+  end
+
+  # Some of the kind's own defaults, passed explicitly.
+  defp defaults_given(kind) do
+    default = Throttle.default_for(kind)
+    pairs = for {option, key} <- @options, do: {option, default[key]}
+    map(list_of(member_of(pairs), max_length: 5), &Enum.uniq_by(&1, fn {option, _} -> option end))
   end
 end

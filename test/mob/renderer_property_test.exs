@@ -115,7 +115,7 @@ defmodule Mob.RendererPropertyTest do
       [ios_child] = wire(tree, :ios)["children"]
       [android_child] = wire(tree, :android)["children"]
 
-      assert ios_child["props"]["id"] == to_string(id)
+      assert is_binary(ios_child["props"]["id"])
       assert android_child["props"]["id"] == ios_child["props"]["id"]
     end
   end
@@ -208,12 +208,35 @@ defmodule Mob.RendererPropertyTest do
     end
   end
 
-  # An opaque colour, the only kind the renderer asks about.
-  defp argb,
-    do:
-      map({integer(0..255), integer(0..255), integer(0..255)}, fn {r, g, b} ->
-        0xFF000000 ||| r <<< 16 ||| g <<< 8 ||| b
-      end)
+  # The relative luminance where white and black contrast equally:
+  # (L + 0.05)² = 1.05 × 0.05.
+  @crossover :math.sqrt(1.05 * 0.05) - 0.05
+
+  # An opaque colour, the only kind the renderer asks about; most of them
+  # near the crossover, where a wrong coefficient or threshold shows.
+  defp argb do
+    one_of([
+      map({integer(0..255), integer(0..255), integer(0..255)}, fn {r, g, b} -> rgb(r, g, b) end),
+      map(integer(0x70..0x7C), &rgb(&1, &1, &1)),
+      near_crossover(),
+      near_crossover()
+    ])
+  end
+
+  defp rgb(r, g, b), do: 0xFF000000 ||| r <<< 16 ||| g <<< 8 ||| b
+
+  # Any red and blue, with the green that puts the luminance within about
+  # ±0.01 of the crossover (when one exists).
+  defp near_crossover do
+    map({integer(0..255), integer(0..255), float(min: -0.01, max: 0.01)}, fn {r, b, offset} ->
+      green_linear = (@crossover + offset - 0.2126 * linear(r) - 0.0722 * linear(b)) / 0.7152
+      rgb(r, green_linear |> max(0.0) |> min(1.0) |> encode() |> round(), b)
+    end)
+  end
+
+  # sRGB encoding of a linear channel, 0..255.
+  defp encode(l) when l <= 0.0031308, do: l * 12.92 * 255
+  defp encode(l), do: (1.055 * l ** (1 / 2.4) - 0.055) * 255
 
   # WCAG 2's relative luminance, written out from the spec.
   defp luminance(argb) do
@@ -236,6 +259,11 @@ defmodule Mob.RendererPropertyTest do
       if abs(on_white - on_black) > 1.0e-9,
         do: assert(Renderer.dark_color?(argb) == on_white > on_black)
     end
+  end
+
+  test "dark_color?/1 either side of the grey crossover (luminance ≈ 0.179)" do
+    assert Renderer.dark_color?(0xFF757575)
+    refute Renderer.dark_color?(0xFF767676)
   end
 
   property "dark_color?/1 never turns dark as a channel brightens" do

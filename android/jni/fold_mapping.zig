@@ -519,12 +519,19 @@ test "property: activeDivision is the first active region in Mob.ReservedRegions
 
         // The oracle: Mob.ReservedRegions.sort/1 is a stable sort by {y, x},
         // and a screen takes `Enum.find(regions, & &1.active)`.
+        var sorted: [max_folds]Region = undefined;
+        @memcpy(sorted[0..n], regions);
+        std.sort.insertion(Region, sorted[0..n], {}, struct {
+            fn lessThan(_: void, a: Region, b: Region) bool {
+                return a.y < b.y or (a.y == b.y and a.x < b.x);
+            }
+        }.lessThan);
         var expected: ?Region = null;
-        for (regions) |reg| {
-            if (!reg.active) continue;
-            if (expected) |e| {
-                if (reg.y < e.y or (reg.y == e.y and reg.x < e.x)) expected = reg;
-            } else expected = reg;
+        for (sorted[0..n]) |reg| {
+            if (reg.active) {
+                expected = reg;
+                break;
+            }
         }
 
         const got = activeDivision(regions);

@@ -879,8 +879,11 @@ runs a property.
 
 A failure prints the shrunk input and the seed: rerun it with
 `mix test path/to/foo_property_test.exs --seed N`. Fix the bug and keep the
-shrunk value as an example test beside the property; a fix too large for the
-PR gets a Linear issue and `@tag :skip` on the property, naming the issue.
+shrunk value as an example test beside the property. A fix too large for the
+PR gets a Linear issue, and the property keeps running with the known input
+left out of its generator (a `filter` or a narrower range), with a comment
+naming the issue. Don't `@tag :skip` the whole property: it stops checking
+everything else too.
 
 Pure Zig under `android/jni/` (`fold_mapping.zig`, `hinge_gate.zig`) does the
 same in its `zig test` blocks: a `std.Random` loop seeded from
