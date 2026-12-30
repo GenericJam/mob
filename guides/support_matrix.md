@@ -3,11 +3,12 @@
 What runs where, why, and what happens if you point Mob at a device
 below the floor.
 
-When a project enables a feature with its own device requirements (today
-Pythonx), `mix mob.deploy` checks the targeted devices against these
-numbers before any build runs, so a device the framework can't actually
-support fails fast with a clear error rather than silently producing an
-APK that crashes at install or runtime.
+`mix mob.deploy` checks targeted devices against the base floor and any
+enabled feature requirements (such as Pythonx) before any build runs, so a
+device the framework can't actually support fails fast with a clear error
+rather than silently producing a build that crashes at install or runtime.
+Since mob_dev 0.7.47 it does so in every project; before, only in projects
+that enable such a feature. Set `MOB_FORCE_DEPLOY=1` to skip the check.
 
 ---
 
@@ -19,11 +20,14 @@ APK that crashes at install or runtime.
 | iOS | `arm64` (device, and the simulator on Apple Silicon Macs) | iOS 17 | Every iOS build targets iOS 17.0 (`arm64-apple-ios17.0`, `-miphoneos-version-min=17.0`, the simulator build `arm64-apple-ios17.0-simulator`), and the bundled OTP is arm64-only. There is no x86_64 simulator build, so an Intel Mac can't run a simulator build. Older iOS versions cannot run Mob. |
 
 `MobDev.SupportMatrix.check_device/2`, called from `mix mob.deploy`,
-checks a device against the base requirements together with a feature's
-own, and only when the project enables such a feature: a vanilla project's
-devices are not checked. Its iOS entry still says iOS 13, but iOS discovery
-doesn't report a device's ABI or OS version, so the check passes every iOS
-device anyway.
+checks every targeted device against the base floor together with any
+enabled feature's requirements — including vanilla projects (since
+mob_dev 0.7.47). On Android it checks both ABI and API level (28+). On iOS
+it checks the OS major version (17+, enforced since mob_dev 0.7.47; earlier
+versions said iOS 13 and never read an iOS version) for simulators
+(`simctl`) and USB-connected physical devices (`ideviceinfo`); LAN-only iOS
+devices and devices whose OS version or ABI could not be read pass through
+without false positives.
 
 ---
 
@@ -72,22 +76,22 @@ than have it land in a confused-user category silently.
 
 ## What the user sees
 
-When the project's enabled features and the targeted device's
-discovered properties don't line up, `mix mob.deploy` halts before the
+When a targeted device's discovered properties fall below the base floor
+or an enabled feature's requirements, `mix mob.deploy` halts before the
 build with output like:
 
 ```
 Device compatibility check failed.
   ✗ · moto e (Android 10)  [physical]  10.0.0.82:5555
-      - pythonx requires android arm64-v8a or x86_64; this device is
+      - pythonx requires Android arm64-v8a or x86_64; this device is
         armeabi-v7a. Pythonx on Android bundles Chaquopy's prebuilt
         CPython distribution. Chaquopy ships arm64-v8a and x86_64
         only — they dropped armeabi-v7a (32-bit ARM) several releases
         back. Apps that target Pythonx cannot run on 32-bit Android
         phones, regardless of OS version.
 
-  See guides/support_matrix.md for the per-feature device floor, or
-  pick a different device with --device <id>.
+  See guides/support_matrix.md for the device floor, pick a different
+  device with --device <id>, or set MOB_FORCE_DEPLOY=1 to skip this check.
 ```
 
 Every reason names the upstream-vendor cause. Users with old hardware
