@@ -52,6 +52,13 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   it and a following `assigns/1` read the old state. `settle/2` now drains
   the listener first; on a node without one (a mob from before
   `Mob.Listener`) that step is skipped.
+- **A malformed reserved-regions or hinge report from native no longer
+  crashes the screen (MOB-639).** Both are promised to be dropped. Regions
+  ending in an improper tail (`[region | false]`) raised in
+  `Mob.ReservedRegions.valid?/1`, which `read/2` and the screen's
+  `{:mob_reserved_regions, _}` handler both call; a hinge angle too large to
+  convert to degrees (past 1.0e300 radians) raised in `Mob.Hinge`. Today's
+  native code sends neither; property tests found them.
 
 ### Added
 - **`Mob.App.mark_ready/0`.** Tells the platform the app's `on_start/0` has

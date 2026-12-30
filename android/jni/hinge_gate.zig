@@ -249,6 +249,96 @@ test "rates: 120 Hz input reaches a 16 ms screen about 60 times a second, every 
     try testing.expect(slow.sent >= 10 and slow.sent <= 12);
 }
 
+// ── Property (MOB-639) ──────────────────────────────────────────────────────
+// Random readings at random times through one gate, the trailing edge fired as
+// mob_nif.zig's timer does (sometimes late), checked against the rule at the
+// top of this file. A failure prints the step; rerun the `test --seed=0x…`
+// command `zig test` prints to replay that seed.
+
+const std = @import("std");
+
+const Sent = struct { ns: i64, r: Reading };
+
+fn checkSend(gate: *const Gate, prev: ?Sent, now: i64, r: Reading) !Sent {
+    if (prev) |p| {
+        // Never the reading the screen already has.
+        if (p.r.eql(r)) return error.SentRepeat;
+        // Angle moves at most once per interval; only a status change skips it.
+        if (p.r.status == r.status and now - p.ns < gate.throttle_ns) return error.SentTooSoon;
+    }
+    return .{ .ns = now, .r = r };
+}
+
+test "property: status changes go at once, angle moves at most once an interval, and the screen ends on the newest reading" {
+    var prng = std.Random.DefaultPrng.init(testing.random_seed);
+    const rand = prng.random();
+    for (0..200) |run| {
+        const throttle_ms: i32 = switch (rand.uintLessThan(u8, 3)) {
+            0 => min_throttle_ms,
+            1 => 60_000,
+            else => rand.intRangeAtMost(i32, min_throttle_ms, 500),
+        };
+        var gate = Gate.init(throttle_ms);
+        var sent: ?Sent = null;
+        var newest: ?Reading = null;
+        var timer: ?i64 = null;
+        var now: i64 = rand.intRangeAtMost(i64, 0, ms(10_000));
+
+        const steps = rand.intRangeAtMost(usize, 1, 60);
+        for (0..steps) |step| {
+            errdefer std.debug.print("\nfailing case: run {d}, step {d}, throttle {d} ms\n", .{ run, step, throttle_ms });
+            // Time moves on by 0 (a burst), a fraction of the interval, or more.
+            now += switch (rand.uintLessThan(u8, 4)) {
+                0 => 0,
+                1 => rand.intRangeAtMost(i64, 0, gate.throttle_ns),
+                2 => rand.intRangeAtMost(i64, 0, ms(5)),
+                else => rand.intRangeAtMost(i64, gate.throttle_ns, 3 * gate.throttle_ns),
+            };
+            // The trailing edge fires first when it fell due before this reading.
+            if (timer) |t| if (t <= now) {
+                const fired = if (rand.boolean()) t else rand.intRangeAtMost(i64, t, now);
+                switch (gate.due(fired)) {
+                    .send => |r| {
+                        sent = try checkSend(&gate, sent, fired, r);
+                        timer = null;
+                    },
+                    .wait => |w| {
+                        if (w <= 0) return error.WaitNotPositive;
+                        timer = fired + w;
+                    },
+                    .none => timer = null,
+                }
+            };
+
+            // Few statuses and angles, so repeats and returns happen.
+            const r = Reading{ .status = rand.intRangeAtMost(c_int, 1, 3), .angle = @floatFromInt(rand.uintLessThan(u8, 4)) };
+            const status_changed = if (sent) |s| s.r.status != r.status else true;
+            const o = gate.offer(now, r);
+            newest = r;
+            switch (o.verdict) {
+                .send => sent = try checkSend(&gate, sent, now, r),
+                .hold => {
+                    if (status_changed) return error.StatusChangeHeld;
+                    if (o.wait_ns <= 0 or o.wait_ns > gate.throttle_ns) return error.WaitOutOfRange;
+                    if (timer == null) timer = now + o.wait_ns;
+                },
+                .same => if (!sent.?.r.eql(r)) return error.SameButNotLast,
+            }
+        }
+
+        // Quiet: the timer fires, and the screen holds the newest reading.
+        if (gate.dueAt()) |d| switch (gate.due(d)) {
+            .send => |r| sent = try checkSend(&gate, sent, d, r),
+            .wait => return error.NotDueAtDueAt,
+            .none => {},
+        };
+        if (!sent.?.r.eql(newest.?)) {
+            std.debug.print("\nfailing case: run {d}, throttle {d} ms: ended on {any}, newest {any}\n", .{ run, throttle_ms, sent.?.r, newest.? });
+            return error.LastReadingLost;
+        }
+    }
+}
+
 test "the floor is 16 ms" {
     try testing.expectEqual(ms(16), Gate.init(min_throttle_ms).throttle_ns);
 }

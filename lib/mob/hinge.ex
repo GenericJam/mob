@@ -121,6 +121,8 @@ defmodule Mob.Hinge do
   @min_throttle_ms 16
   # Well inside the NIF's int; a slower hinge effect isn't an effect.
   @max_throttle_ms 60_000
+  # Far past any hinge (0..π), and small enough that degrees can't overflow.
+  @max_radians 1.0e300
 
   @doc """
   Subscribe the screen to its window's hinge and return the socket. Call it
@@ -205,10 +207,14 @@ defmodule Mob.Hinge do
   end
 
   @doc false
-  # Native's reading, the angle in radians, as the message carries it.
+  # Native's reading, the angle in radians, as the message carries it. A
+  # magnitude past @max_radians is no angle at all, and its conversion to
+  # degrees would overflow and raise (MOB-639).
   @spec from_native(term(), term()) :: {:ok, t()} | :error
-  def from_native(status, radians) when status in @statuses and is_float(radians),
-    do: {:ok, %{status: status, angle: radians * 180.0 / :math.pi()}}
+  def from_native(status, radians)
+      when status in @statuses and is_float(radians) and radians >= -@max_radians and
+             radians <= @max_radians,
+      do: {:ok, %{status: status, angle: radians * 180.0 / :math.pi()}}
 
   def from_native(_status, _radians), do: :error
 
