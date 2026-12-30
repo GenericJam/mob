@@ -697,7 +697,7 @@ An editable text input. Has defaults injected by the renderer (`surface_raised` 
 | `value` | string | Current text (controlled). Omit for an uncontrolled field whose local edits survive re-renders |
 | `placeholder` | string | Hint text when empty |
 | `on_change` | `{pid, tag}` | Fires as the user types. Delivers `{:change, tag, value}` to `handle_info/2`. |
-| `on_submit` | `{pid, tag}` | Fires on keyboard return (single-line fields). Delivers `{:submit, tag}`. |
+| `on_submit` | `{pid, tag}` | Fires on the keyboard's return / IME action. Delivers `{:submit, tag}`. A multi-line field (`lines` > 1) inserts a newline instead and does not fire it, except on Android when an explicit `return_key` is set. |
 | `on_focus` | `{pid, tag}` | Fires when the field gains focus. Delivers `{:focus, tag}`. |
 | `on_blur` | `{pid, tag}` | Fires when the field loses focus. Delivers `{:blur, tag}`. |
 | `on_compose` | `{pid, tag}` | iOS only: IME marked-text composition events. Delivers `{:compose, tag, %{phase: :began \| :updating \| :committed \| :cancelled, text: string}}` (see the [events guide](events.md#ime-composition-cjk--korean--vietnamese--accent-input)). Uses a single-line UIKit field, so `lines` is ignored. Android never sends `:compose`; its `on_change` fires for composing text too |
