@@ -63,6 +63,11 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   (iOS only), `padding_*`, `fill_width`, `weight` and `width`/`height` (Android
   only), with each platform's defaults. The prop is `keyboard`; `keyboard_type`
   is not an alias and neither platform reads it.
+- **Support matrix guide updated for unconditional deploy checks and iOS 17
+  enforcement (MOB-483, MOB-592).** `guides/support_matrix.md` now reflects
+  that `mix mob.deploy` runs `MobDev.SupportMatrix.check_device/2` on
+  vanilla projects too (not only with Pythonx), with the iOS 17.0 floor
+  enforced against discovered simulator and USB device OS versions.
 
 ## [0.9.48] - 2026-12-27
 
