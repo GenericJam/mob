@@ -599,7 +599,7 @@ defmodule Mob.Renderer do
   # `glass: false` keeps a solid fill on the one box (a selected row, a
   # warning banner) where translucency would cost legibility.
   defp inject_theme_flags(:box, props, %{flags: %{glass: true}}) do
-    if Map.has_key?(props, :background), do: Map.put_new(props, :glass, true), else: props
+    if Map.get(props, :background) != nil, do: Map.put_new(props, :glass, true), else: props
   end
 
   defp inject_theme_flags(_type, props, _ctx), do: props
@@ -895,6 +895,12 @@ defmodule Mob.Renderer do
         raise ArgumentError,
               "max_lines must be an integer from 1 through 2147483647, got: #{inspect(other)}"
 
+      # A nil color prop means unset (e.g. `border_color={border}` when border
+      # is nil). Drop it before token resolution so nil — an atom — neither
+      # warns as an unresolved theme token nor serialises as the string "nil".
+      {key, nil} when key in @color_props ->
+        []
+
       {key, value} ->
         [{Atom.to_string(key), resolve_token(key, value, ctx)}]
     end)
@@ -1102,10 +1108,11 @@ defmodule Mob.Renderer do
   defp encode_canvas_op(%{op: op_name} = op, ctx) do
     op
     |> Map.delete(:op)
-    |> Enum.map(fn
-      {:color, value} -> {"color", resolve_color(value, ctx.colors)}
-      {key, value} when is_atom(key) -> {Atom.to_string(key), encode_canvas_value(value)}
-      {key, value} -> {key, encode_canvas_value(value)}
+    |> Enum.flat_map(fn
+      {:color, nil} -> []
+      {:color, value} -> [{"color", resolve_color(value, ctx.colors)}]
+      {key, value} when is_atom(key) -> [{Atom.to_string(key), encode_canvas_value(value)}]
+      {key, value} -> [{key, encode_canvas_value(value)}]
     end)
     |> Map.new()
     |> Map.put("op", Atom.to_string(op_name))

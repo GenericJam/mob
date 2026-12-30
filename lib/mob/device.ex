@@ -137,20 +137,20 @@ defmodule Mob.Device do
   @doc "Current battery level (0..100), or -1 if unknown."
   @spec battery_level() :: integer()
   def battery_level do
-    {_state, pct} = :mob_nif.device_battery_state()
+    {_state, pct} = nif(:device_battery_state)
     pct
   end
 
   @doc "Current battery state — `:unplugged | :charging | :full | :unknown`."
   @spec battery_state() :: :unplugged | :charging | :full | :unknown
   def battery_state do
-    {state, _pct} = :mob_nif.device_battery_state()
+    {state, _pct} = nif(:device_battery_state)
     state
   end
 
   @doc "Current thermal state — `:nominal | :fair | :serious | :critical`."
   @spec thermal_state() :: :nominal | :fair | :serious | :critical
-  def thermal_state, do: :mob_nif.device_thermal_state()
+  def thermal_state, do: nif(:device_thermal_state)
 
   @typedoc "The transport currently carrying the network path."
   @type transport :: :wifi | :cellular | :wired | :other | :none
@@ -207,7 +207,7 @@ defmodule Mob.Device do
   included).
   """
   @spec network_state() :: network_state()
-  def network_state, do: :mob_nif.device_network_state()
+  def network_state, do: nif(:device_network_state)
 
   @doc "True if the device currently has a usable network path."
   @spec online?() :: boolean()
@@ -220,7 +220,7 @@ defmodule Mob.Device do
 
   @doc "True if Low Power Mode (iOS) / Power Save Mode (Android) is on."
   @spec low_power_mode?() :: boolean()
-  def low_power_mode?, do: :mob_nif.device_low_power_mode() == true
+  def low_power_mode?, do: nif(:device_low_power_mode) == true
 
   @doc """
   True if the app is currently in the foreground and active: iOS
@@ -229,14 +229,14 @@ defmodule Mob.Device do
   `MainActivity` doesn't send lifecycle events (generated before mob 0.9.6).
   """
   @spec foreground?() :: boolean()
-  def foreground?, do: :mob_nif.device_foreground() == true
+  def foreground?, do: nif(:device_foreground) == true
 
   @doc """
   OS version string: `UIDevice.systemVersion` on iOS (`"17.4"`),
   `Build.VERSION.RELEASE` on Android (`"15"`).
   """
   @spec os_version() :: String.t()
-  def os_version, do: to_string(:mob_nif.device_os_version())
+  def os_version, do: to_string(nif(:device_os_version))
 
   @doc """
   The app's store-visible version string, read from the running binary:
@@ -250,14 +250,14 @@ defmodule Mob.Device do
       #=> "1.4.0"
   """
   @spec app_version() :: String.t() | nil
-  def app_version, do: :mob_nif.device_app_version()
+  def app_version, do: nif(:device_app_version)
 
   @doc """
   Device model: `UIDevice.model` on iOS (`"iPhone"`), `Build.MODEL` on
   Android (`"Pixel 8"`, `"moto g power (2021)"`).
   """
   @spec model() :: String.t()
-  def model, do: to_string(:mob_nif.device_model())
+  def model, do: to_string(nif(:device_model))
 
   @doc """
   The size and pixel ratio of the screen the app's window is on, and that
@@ -280,7 +280,7 @@ defmodule Mob.Device do
             safe_area: %{top: float(), bottom: float(), left: float(), right: float()}
           }
           | :error
-  def screen_info, do: :mob_nif.screen_info()
+  def screen_info, do: nif(:screen_info)
 
   @doc """
   `screen_info/0` for the window a screen is in (MOB-245): the screen that
@@ -303,7 +303,8 @@ defmodule Mob.Device do
           }
           | :no_window
           | :error
-  def screen_info(%Mob.Socket{} = socket), do: __screen_info__(socket, :mob_nif)
+  def screen_info(%Mob.Socket{} = socket),
+    do: guard_nif(:screen_info, 0, fn -> __screen_info__(socket, :mob_nif) end)
 
   @doc false
   # The NIF module is a parameter so a test can stand in for :mob_nif.
@@ -337,7 +338,7 @@ defmodule Mob.Device do
   :landscape_left | :landscape_right`, or `:unknown` if it can't be determined.
   """
   @spec orientation() :: orientation()
-  def orientation, do: :mob_nif.device_orientation()
+  def orientation, do: nif(:device_orientation)
 
   @doc """
   Lock the app to `orientation`, overriding the OS auto-rotate setting.
@@ -348,7 +349,7 @@ defmodule Mob.Device do
   """
   @spec lock_orientation(lock()) :: :ok | {:error, :invalid}
   def lock_orientation(orientation) when orientation in @valid_locks do
-    :mob_nif.device_lock_orientation(orientation)
+    nif(:device_lock_orientation, [orientation])
     :ok
   end
 
@@ -357,7 +358,7 @@ defmodule Mob.Device do
   @doc "Release an orientation lock; the app follows the sensor again."
   @spec unlock_orientation() :: :ok
   def unlock_orientation do
-    :mob_nif.device_lock_orientation(:unspecified)
+    nif(:device_lock_orientation, [:unspecified])
     :ok
   end
 
@@ -383,7 +384,7 @@ defmodule Mob.Device do
   """
   @spec keep_awake(boolean()) :: :ok
   def keep_awake(on?) when is_boolean(on?) do
-    :mob_nif.device_keep_awake(on?)
+    nif(:device_keep_awake, [on?])
     :ok
   end
 
@@ -395,7 +396,7 @@ defmodule Mob.Device do
   """
   @spec open_url(String.t()) :: :ok
   def open_url(url) when is_binary(url) do
-    :mob_nif.open_url(url)
+    nif(:open_url, [url])
     :ok
   end
 
@@ -421,7 +422,7 @@ defmodule Mob.Device do
   def open_settings(target \\ :app)
 
   def open_settings(target) when target in [:app, :notifications, :exact_alarm] do
-    :mob_nif.open_settings(Atom.to_string(target))
+    nif(:open_settings, [Atom.to_string(target)])
     :ok
   end
 
@@ -505,18 +506,35 @@ defmodule Mob.Device do
 
   # ── Helpers ───────────────────────────────────────────────────────────────
 
+  # Without the NIF (host tests, IEx) the GenServer still starts; subscribers
+  # just never get events.
   defp maybe_set_dispatcher do
-    try do
-      :mob_nif.device_set_dispatcher(self())
-      :ok
-    rescue
-      # Tolerate the two failure modes that mean "the NIF isn't here":
-      # UndefinedFunctionError when the stub itself is unloadable, and
-      # ErlangError when the stub is loaded but device_set_dispatcher
-      # raises (e.g. because :erlang.load_nif/2 hasn't run yet on a
-      # host-mode build). Anything else really is a bug worth crashing on.
-      _ in [UndefinedFunctionError, ErlangError] -> {:error, :nif_not_loaded}
-    end
+    dispatcher = self()
+
+    Mob.Nif.Probe.call(
+      fn ->
+        :mob_nif.device_set_dispatcher(dispatcher)
+        :ok
+      end,
+      fn _failure -> {:error, :nif_not_loaded} end
+    )
+  end
+
+  # Every query and command goes through `Mob.Nif.Probe`, so on a BEAM
+  # without the NIF only the first call attempts (and logs) the failing
+  # `mob_nif` load. Arguments are evaluated here, in the caller, because a
+  # probing call runs inside the probe process.
+  defp nif(fun, args \\ []),
+    do: guard_nif(fun, length(args), fn -> apply(:mob_nif, fun, args) end)
+
+  # Callers still see a raise without the NIF, the same
+  # `UndefinedFunctionError` an unguarded call would give, and a NIF that
+  # raises on device still surfaces its own error.
+  defp guard_nif(fun, arity, call) do
+    Mob.Nif.Probe.call(call, fn
+      :not_loaded -> raise UndefinedFunctionError, module: :mob_nif, function: fun, arity: arity
+      {kind, reason, stacktrace} -> :erlang.raise(kind, reason, stacktrace)
+    end)
   end
 
   defp normalize_categories(:all), do: @categories

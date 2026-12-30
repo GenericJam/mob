@@ -1,6 +1,4 @@
 defmodule Mob.Theme do
-  @nif_status {__MODULE__, :nif_status}
-
   @moduledoc """
   Design token system for Mob apps.
 
@@ -322,9 +320,9 @@ defmodule Mob.Theme do
 
   # Push the resolved palette + theme flags to the native side so Compose
   # MaterialTheme / SwiftUI environment can follow runtime theme changes.
-  # Wrapped in try/rescue/catch because the NIF isn't loaded on the host
-  # BEAM (tests, IEx without a device) and we don't want `Mob.Theme.set/1`
-  # to crash in those contexts.
+  # Gated by `Mob.Nif.Probe` because the NIF isn't loaded on the host BEAM
+  # (tests, IEx without a device) and we don't want `Mob.Theme.set/1` to
+  # crash, or retry the failing load, in those contexts.
   #
   # `_font_fallback` rides the same payload: an ordered list of font names,
   # already resolved to THIS device's platform (native never sees the raw
@@ -386,53 +384,7 @@ defmodule Mob.Theme do
     end)
   end
 
-  defp nif_call(fallback, call) do
-    case :persistent_term.get(@nif_status, :unknown) do
-      :available -> invoke_nif(fallback, call, false)
-      :unavailable -> recover_nif(fallback, call)
-      :unknown -> probe_nif(fallback, call)
-    end
-  end
-
-  defp invoke_nif(fallback, call, mark_available?) do
-    result = call.()
-    if mark_available?, do: :persistent_term.put(@nif_status, :available)
-    result
-  rescue
-    _error -> mark_nif_unavailable(fallback)
-  catch
-    _kind, _reason -> mark_nif_unavailable(fallback)
-  end
-
-  defp mark_nif_unavailable(fallback) do
-    :persistent_term.put(@nif_status, :unavailable)
-    fallback
-  end
-
-  defp recover_nif(fallback, call) do
-    if :code.is_loaded(:mob_nif) == false, do: fallback, else: probe_nif(fallback, call)
-  end
-
-  # A failed on_load purges mob_nif, so every Theme caller would otherwise
-  # retry the same failing load. Probes are serialised through
-  # `Mob.Theme.NifProbe` (a local process, never `:global` — MOB-311); a later
-  # successful native code load makes the module visible and re-enables all
-  # native theme calls.
-  defp probe_nif(fallback, call) do
-    Mob.Theme.NifProbe.run(fn ->
-      case :persistent_term.get(@nif_status, :unknown) do
-        :available -> invoke_nif(fallback, call, false)
-        :unavailable -> recover_nif_without_lock(fallback, call)
-        :unknown -> invoke_nif(fallback, call, true)
-      end
-    end)
-  end
-
-  defp recover_nif_without_lock(fallback, call) do
-    if :code.is_loaded(:mob_nif) == false,
-      do: fallback,
-      else: invoke_nif(fallback, call, true)
-  end
+  defp nif_call(fallback, call), do: Mob.Nif.Probe.call(call, fn _failure -> fallback end)
 
   # ── Token maps (used by Mob.Renderer) ─────────────────────────────────────
 

@@ -17,7 +17,7 @@ defmodule Mob.ThemeHostTest do
 
     :ok = :logger.add_handler(:on_load_spy, OnLoadSpy, %{config: %{to: self()}})
 
-    key = {Mob.Theme, :nif_status}
+    key = {Mob.Nif.Probe, :status}
     :persistent_term.erase(key)
     :unknown = :persistent_term.get(key, :unknown)
 
@@ -48,7 +48,7 @@ defmodule Mob.ThemeHostTest do
     Application.ensure_all_started(:ex_unit)
     import ExUnit.CaptureLog
 
-    key = {Mob.Theme, :nif_status}
+    key = {Mob.Nif.Probe, :status}
     :persistent_term.erase(key)
     :unknown = :persistent_term.get(key, :unknown)
 
@@ -124,7 +124,7 @@ defmodule Mob.ThemeHostTest do
     script =
       @blocking_fake_nif <>
         ~S'''
-        key = {Mob.Theme, :nif_status}
+        key = {Mob.Nif.Probe, :status}
         :persistent_term.erase(key)
         :persistent_term.put(:mob311_mode, :hold_then_raise)
 
@@ -154,7 +154,7 @@ defmodule Mob.ThemeHostTest do
     script =
       @blocking_fake_nif <>
         ~S'''
-        key = {Mob.Theme, :nif_status}
+        key = {Mob.Nif.Probe, :status}
         :persistent_term.erase(key)
         :persistent_term.put(:mob311_mode, :hold_then_dark)
 
@@ -190,7 +190,7 @@ defmodule Mob.ThemeHostTest do
     end
     """)
 
-    :persistent_term.erase({Mob.Theme, :nif_status})
+    :persistent_term.erase({Mob.Nif.Probe, :status})
     :persistent_term.put(:mob479_scheme, :light)
     {:ok, watcher} = Mob.Theme.AdaptiveWatcher.start_link()
 
