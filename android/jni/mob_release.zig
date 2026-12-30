@@ -6,7 +6,7 @@
 //! --android` runs the `mix mob.deploy --native` build), so the launcher decides
 //! at runtime from the APK itself. A release APK is non-debuggable, and it has
 //! to be: `mix mob.deploy` pushes BEAMs with `run-as`, which only works on a
-//! debuggable app. mob_init_bridge exports MOB_RELEASE=1 for a non-debuggable
+//! debuggable app. mob_init_runtime exports MOB_RELEASE=1 for a non-debuggable
 //! app before the BEAM starts. Mob.Dist.release_mode?/0 then keeps
 //! distribution and EPMD off, and nifLoad leaves the test harness unbound.
 

@@ -30,6 +30,13 @@ captured by `mob_beam.zig` at BEAM boot) to reach a Context, then
 does the class + method lookups against Android's platform APIs
 directly.
 
+(Correction, 2026-12-29, MOB-638: `g_activity` is not captured at BEAM
+boot when a background entry point starts the process without an
+activity; it stays null until one attaches. The drain now reaches its
+Context through `g_app_context`, the application context
+`mob_init_runtime` captures in every process before the BEAM starts. See
+`2026-12-29-android-runtime-starts-per-process.md`.)
+
 ## Consequences
 
 **Why not the MobBridge template.** `MobBridge.kt` is app-owned and

@@ -341,6 +341,8 @@ pub export var Bridge: BridgeMethods = .{};
 // ── Externs from mob_beam.zig (Phase 6b iter 2) ──────────────────────────
 extern var g_jvm: ?*jni.JavaVM;
 extern var g_activity: jni.JObject;
+extern var g_app_context: jni.JObject;
+extern fn mob_runtime_mark_ready() callconv(.c) void;
 
 // ── get_jenv: attach the current thread if needed ────────────────────────
 // Returns the env pointer; *attached is set to 1 iff this call had to
@@ -2474,6 +2476,22 @@ pub export fn mob_set_startup_error(err: [*:0]const u8) callconv(.c) void {
     loge_nif("startup ERROR: {s}", .{err});
 }
 
+/// `_mob_bridge_init_context` — invoked once per process by mob_init_runtime
+/// (mob_beam.zig) with the application context, before any activity may
+/// exist. Calls MobBridge.initContext(Context) for the process-wide setup that
+/// needs no activity; a MobBridge generated before MOB-638 has none, and gets
+/// that setup from init(Activity) as before.
+pub export fn _mob_bridge_init_context(env: *jni.JNIEnv, context: jni.JObject) callconv(.c) void {
+    if (Bridge.cls == null) return;
+    const init_context = jni.getStaticMethodID(env, Bridge.cls, "initContext", "(Landroid/content/Context;)V");
+    if (init_context == null) {
+        jni.exceptionClear(env);
+        return;
+    }
+    env.*.CallStaticVoidMethod.?(env, Bridge.cls, init_context, context);
+    jni.exceptionClear(env);
+}
+
 /// `_mob_bridge_init_activity` — invoked by `mob_init_bridge` (mob_beam.zig)
 /// after the Activity global ref is set. Calls MobBridge.init(Activity)
 /// which wires the Kotlin side to the running activity.
@@ -2657,6 +2675,11 @@ export fn nif_safe_area(
 ) callconv(.c) erts.ERL_NIF_TERM {
     _ = argc;
     _ = argv;
+    // A background entry point started the BEAM and no activity has attached:
+    // MobBridge would answer zeros, which a screen would keep as its insets.
+    // `no_window` makes it a placeholder, re-read once the activity reports its
+    // size class on attaching (MOB-638).
+    if (g_activity == null) return erts.atom(env, "no_window");
     var attached: c_int = 0;
     const jenv = get_jenv(&attached) orelse return erts.atom(env, "error");
     var vals: [4]f32 = @splat(0);
@@ -4374,6 +4397,13 @@ const app_lifecycle_events = [_][:0]const u8{
 // whose MainActivity predates the lifecycle hook keeps the old answer.
 var g_app_active = std.atomic.Value(bool).init(true);
 
+/// mob_start_beam, starting the BEAM in a process that has no activity (a
+/// background entry point booted it, MOB-638): the app is not active until an
+/// activity's onResume says so.
+pub export fn mob_note_no_activity() callconv(.c) void {
+    g_app_active.store(false, .monotonic);
+}
+
 fn deviceSendAtom(comptime tag: [:0]const u8, atom_name: [*:0]const u8) void {
     if (!g_device_dispatcher_set) return;
     const env = erts.enif_alloc_env() orelse return;
@@ -5343,6 +5373,19 @@ export fn nif_device_foreground(
     return if (g_app_active.load(.monotonic)) erts.atom(env, "true") else erts.atom(env, "false");
 }
 
+// runtime_ready/0 — Mob.App.mark_ready/0: the app's on_start/0 ran, so a
+// background entry point waiting in MobRuntime.awaitReady can deliver (MOB-638).
+export fn nif_runtime_ready(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    _ = argv;
+    mob_runtime_mark_ready();
+    return erts.ok(env);
+}
+
 export fn nif_device_os_version(
     env: ?*erts.ErlNifEnv,
     argc: c_int,
@@ -5361,27 +5404,28 @@ export fn nif_device_app_version(
     _ = argc;
     _ = argv;
     const nil = erts.atom(env, "nil");
-    if (g_activity == null) return nil;
+    // The application context: there may be no activity (MOB-638).
+    const context = g_app_context orelse return nil;
     var attached: c_int = 0;
     const jenv = get_jenv(&attached) orelse return nil;
     defer detachIfAttached(attached);
 
-    const activity_cls = jni.getObjectClass(jenv, g_activity);
-    defer jni.deleteLocalRef(jenv, activity_cls);
-    const get_pm = jni.getMethodID(jenv, activity_cls, "getPackageManager", "()Landroid/content/pm/PackageManager;");
-    const get_name = jni.getMethodID(jenv, activity_cls, "getPackageName", "()Ljava/lang/String;");
+    const context_cls = jni.getObjectClass(jenv, context);
+    defer jni.deleteLocalRef(jenv, context_cls);
+    const get_pm = jni.getMethodID(jenv, context_cls, "getPackageManager", "()Landroid/content/pm/PackageManager;");
+    const get_name = jni.getMethodID(jenv, context_cls, "getPackageName", "()Ljava/lang/String;");
     if (get_pm == null or get_name == null) {
         jni.exceptionClear(jenv);
         return nil;
     }
 
-    const pm = jni.callObjectMethod(jenv, g_activity, get_pm);
+    const pm = jni.callObjectMethod(jenv, context, get_pm);
     if (pm == null) {
         jni.exceptionClear(jenv);
         return nil;
     }
     defer jni.deleteLocalRef(jenv, pm);
-    const pkg = jni.callObjectMethod(jenv, g_activity, get_name);
+    const pkg = jni.callObjectMethod(jenv, context, get_name);
     if (pkg == null) {
         jni.exceptionClear(jenv);
         return nil;
@@ -5958,26 +6002,26 @@ fn logMarkerFailureOnce(kind: MarkerFailure) void {
     jni.logWrite(jni.ANDROID_LOG_ERROR, "MobNIF", "{s}", .{msg});
 }
 
-// Get Application context from the global Activity captured at BEAM
-// boot. Returns null if the activity hasn't been captured yet (before
-// mob_init_bridge runs) or if the JNI lookup fails.
+// Get the Application context through the one mob_init_runtime captured
+// before the BEAM started, with or without an activity (MOB-638). Returns null
+// if the JNI lookup fails.
 //
 // **Ownership**: the returned JObject is a local ref. Caller must
 // `jni.deleteLocalRef` it before returning to Java, or the ref lives
 // until the current JNI stack frame unwinds.
 fn applicationContext(env: *jni.JNIEnv) ?jni.JObject {
-    if (g_activity == null) return null;
+    const context = g_app_context orelse return null;
 
-    const activity_cls = jni.getObjectClass(env, g_activity);
-    defer jni.deleteLocalRef(env, activity_cls);
+    const context_cls = jni.getObjectClass(env, context);
+    defer jni.deleteLocalRef(env, context_cls);
 
-    const get_app_ctx = jni.getMethodID(env, activity_cls, "getApplicationContext", "()Landroid/content/Context;");
+    const get_app_ctx = jni.getMethodID(env, context_cls, "getApplicationContext", "()Landroid/content/Context;");
     if (get_app_ctx == null) {
         jni.exceptionClear(env);
         return null;
     }
 
-    const app_ctx = jni.callObjectMethod(env, g_activity, get_app_ctx);
+    const app_ctx = jni.callObjectMethod(env, context, get_app_ctx);
     if (app_ctx == null) {
         jni.exceptionClear(env);
         return null;
@@ -6374,7 +6418,7 @@ fn nifLoad(env: ?*erts.ErlNifEnv, priv: *?*anyopaque, info: erts.ERL_NIF_TERM) c
     // contract as an app whose MobBridge predates the method. This is the
     // runtime counterpart of iOS's `#if !MOB_RELEASE` and gates the same set,
     // screenshot and native_stats included. A runtime gate because debug
-    // and release APKs link the same .so; mob_init_bridge sets MOB_RELEASE=1
+    // and release APKs link the same .so; mob_init_runtime sets MOB_RELEASE=1
     // for a non-debuggable app (mob_release.zig).
     if (release.harnessEnabled(jni.getenv("MOB_RELEASE"))) {
         cacheOptional(jenv, "uiTree", "()Ljava/lang/String;", &Bridge.ui_tree);
@@ -6654,6 +6698,7 @@ const nif_funcs = [_]erts.ErlNifFunc{
     // a small marker file; individually cheap, but chained JNI calls
     // through opaque Java collections can be tens of ms on a slow phone.
     .{ .name = "post_mortem_android_drain", .arity = 0, .fptr = nif_post_mortem_android_drain, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
+    .{ .name = "runtime_ready", .arity = 0, .fptr = nif_runtime_ready, .flags = 0 },
 };
 
 var mob_nif_entry: erts.ErlNifEntry = .{
