@@ -27,7 +27,11 @@ defmodule Mob.VendorUsbTest do
             {:permission_granted_json, nil, device},
             {:permission_denied_json, nil, device},
             {:opened_json, 7, device},
-            {:data, 7, <<1, 2, 3>>}
+            {:data, 7, <<1, 2, 3>>},
+            {:write_complete, 7, %{bytes: 3}},
+            {:error, nil, :unsupported},
+            {:closed, 7, :normal},
+            {:disconnected, 7, :detached}
           ] do
         send(screen, {:peripheral, :vendor_usb, tag, session, payload})
       end
@@ -37,6 +41,10 @@ defmodule Mob.VendorUsbTest do
       assert_receive {:screen_got, {:peripheral, :vendor_usb, :permission_denied, nil, %{}}}
       assert_receive {:screen_got, {:peripheral, :vendor_usb, :opened, 7, %{vendor_id: 0x04A9}}}
       assert_receive {:screen_got, {:peripheral, :vendor_usb, :data, 7, <<1, 2, 3>>}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :write_complete, 7, %{bytes: 3}}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :error, nil, :unsupported}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :closed, 7, :normal}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :disconnected, 7, :detached}}
       refute_received {:screen_got, _message}
     end
   end
