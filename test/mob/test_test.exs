@@ -634,3 +634,153 @@ defmodule Mob.TestSettleTest do
     assert Mob.Test.assigns(node()).taps == 1
   end
 end
+
+defmodule Mob.TestTapDisabledTest do
+  use ExUnit.Case, async: false
+
+  defmodule Kit do
+    # A composite whose only output is a disabled button tapping :archive.
+    def locked_button(props, _children, _ctx),
+      do: %{
+        type: :button,
+        props: %{text: "Archive", on_tap: props.on_tap, disabled: true},
+        children: []
+      }
+  end
+
+  defmodule SaveScreen do
+    use Mob.Screen
+
+    def mount(_params, _session, socket) do
+      {:ok,
+       socket
+       |> Mob.Socket.assign(saves: 0, locked: true)
+       |> Mob.List.put_renderer(:rows, &row/1)}
+    end
+
+    # A list row holding a disabled button that taps the screen with :row_save.
+    defp row(text) do
+      %{
+        type: :button,
+        props: %{text: text, on_tap: {self(), :row_save}, disabled: true},
+        children: []
+      }
+    end
+
+    def render(assigns) do
+      pid = self()
+
+      %{
+        type: :column,
+        props: %{},
+        children: [
+          %{
+            type: :button,
+            props: %{text: "Save", on_tap: {pid, :save}, disabled: assigns.locked},
+            children: []
+          },
+          %{type: :button, props: %{text: "Unlock", on_tap: {pid, :unlock}}, children: []},
+          %{
+            type: :button,
+            props: %{text: "Off", on_tap: {pid, :shared}, disabled: true},
+            children: []
+          },
+          %{type: :box, props: %{on_tap: {pid, :shared}}, children: []},
+          %{type: :demo_locked_button, props: %{on_tap: :archive}, children: []},
+          %{type: :text, props: %{text: "x", on_tap: {pid, :note}, disabled: true}, children: []},
+          # An anchored panel's on_tap is its outside-tap dismiss, never disabled.
+          %{type: :anchored, props: %{on_tap: {pid, :dismiss}, disabled: true}, children: []},
+          %{type: :list, props: %{id: :rows, items: ["Row"]}, children: []}
+        ]
+      }
+    end
+
+    def handle_info({:tap, :save}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 1))}
+
+    def handle_info({:tap, :unlock}, socket),
+      do: {:noreply, Mob.Socket.assign(socket, :locked, false)}
+
+    def handle_info({:tap, :shared}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 10))}
+
+    def handle_info({:tap, :archive}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 100))}
+
+    def handle_info({:tap, :note}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 1000))}
+
+    def handle_info({:tap, :dismiss}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 10_000))}
+
+    def handle_info({:tap, :row_save}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 100_000))}
+  end
+
+  defmodule StubNif do
+    def platform, do: :ios
+    def safe_area, do: {0.0, 0.0, 0.0, 0.0}
+    def take_launch_notification, do: :none
+    def take_launch_link, do: :none
+    def clear_taps, do: :ok
+    def set_transition(_), do: :ok
+    def register_tap(_), do: 0
+    def set_root(_), do: :ok
+  end
+
+  setup do
+    for name <- [Mob.Nav.Registry, Mob.Scenes, Mob.Sender, Mob.Listener] do
+      Mob.Test.ProcessHelpers.stop_if_running(name)
+    end
+
+    {:ok, _} = Mob.Test.ProcessHelpers.ensure_component_registry()
+    :ok = Mob.Composite.register(:demo_locked_button, {Kit, :locked_button})
+    on_exit(fn -> Mob.Composite.reset() end)
+    {:ok, router} = Mob.Router.start_root(SaveScreen, %{}, nif: StubNif)
+    on_exit(fn -> Mob.Test.ProcessHelpers.stop_root(router) end)
+    :ok
+  end
+
+  test "tap/2 on a disabled button sends nothing, and works once it is enabled" do
+    assert {:error, :disabled} = Mob.Test.tap(node(), :save)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 0
+
+    assert :ok = Mob.Test.tap(node(), :unlock)
+    Mob.Test.settle(node())
+
+    assert :ok = Mob.Test.tap(node(), :save)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 1
+  end
+
+  test "tap/2 sends a tag that an enabled node still carries" do
+    assert :ok = Mob.Test.tap(node(), :shared)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 10
+  end
+
+  test "tap/2 sees a disabled button a composite renders" do
+    assert {:error, :disabled} = Mob.Test.tap(node(), :archive)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 0
+  end
+
+  test "tap/2 sees a disabled button a list row renders" do
+    assert {:error, :disabled} = Mob.Test.tap(node(), :row_save)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 0
+  end
+
+  test "tap/2 treats any disabled tappable node as a button does" do
+    assert {:error, :disabled} = Mob.Test.tap(node(), :note)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 0
+  end
+
+  test "tap/2 still sends an anchored panel's dismiss" do
+    assert :ok = Mob.Test.tap(node(), :dismiss)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 10_000
+  end
+end

@@ -19,6 +19,22 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   state now carries over while a node keeps its handler, on Android and iOS; so
   does the payload's `seq`, which went back to 0 at each render. Needs a native
   rebuild.
+- **`<Button disabled={true}>` is disabled.** The prop was documented but
+  ignored, so the button looked enabled and its `on_tap` still fired. It is
+  now drawn at 38% opacity, sends nothing when tapped, and is announced as
+  dimmed by VoiceOver and TalkBack; turning `disabled` off again re-enables
+  it. iOS needs a native rebuild. Android needs a mob_new template newer than
+  0.7.0 (see mob_new's changelog for what an existing app copies); with an
+  older template the tap still fires.
+- **iOS no longer fires `on_tap` on a disabled column, row, wrap, text, icon
+  or canvas.** Android already ignored taps on them, and on a disabled box on
+  both platforms. Needs a native rebuild.
+- **`Mob.Test.tap/2` doesn't tap a disabled node.** When every node whose
+  `on_tap` carries the tag has `disabled: true`, it returns
+  `{:error, :disabled}` and the screen gets no message, as on a device.
+  It reads the screen's tree on the device first, so the app needs this mob;
+  an app on an older one gets the tap as before. `send_message/2` still
+  delivers a message unconditionally.
 
 ## [0.10.0] - 2026-12-31
 

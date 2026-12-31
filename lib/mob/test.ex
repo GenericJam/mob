@@ -397,14 +397,69 @@ defmodule Mob.Test do
   {:tap, %Mob.Event.Address{id: tag}}`, and `Mob.Event.Trace` subscribers see
   it.
 
+  A disabled node sends nothing on a device, so neither does this: when every
+  node in the screen's tree (composites and lists expanded) whose `on_tap`
+  sends `tag` to the screen has `disabled: true`, it returns
+  `{:error, :disabled}` and the screen gets no message. A tag no node carries
+  is sent, and so is an `:anchored` panel's `on_tap`, its outside-tap dismiss,
+  which `disabled` doesn't stop. The check renders the screen once on the
+  device before sending. A node running a mob without the check sends
+  unconditionally. To deliver the message regardless, use `send_message/2`.
+
       Mob.Test.tap(node, :save)
       Mob.Test.tap(node, :open_detail)
       Mob.Test.tap(node, :open_detail, scene: scene_id)   # several windows
   """
-  @spec tap(node(), atom(), [{:scene, Mob.Scene.id()}]) :: :ok
+  @spec tap(node(), atom(), [{:scene, Mob.Scene.id()}]) :: :ok | {:error, :disabled}
   def tap(node, tag, opts \\ []) do
-    send_to(node, {:tap, tag}, opts, "tap/2")
+    target = owner(node, opts, "tap/2")
+
+    # Asked on the device, so the tree is expanded with the mob it runs. On a
+    # mob without __tap_disabled__/2 the call is a badrpc and the tap is sent,
+    # as before; asking the router for :inspect directly would not be safe
+    # there, since an owner without that clause crashes on it.
+    case :rpc.call(node, __MODULE__, :__tap_disabled__, [target, tag]) do
+      true ->
+        {:error, :disabled}
+
+      _enabled_or_older_mob ->
+        :rpc.call(node, Process, :send, [target, {:tap, tag}, []])
+        :ok
+    end
   end
+
+  @doc false
+  # Runs on the device for tap/3. True when the current screen's tree, with
+  # composites and lists expanded, has a node tapping `tag` at the screen and
+  # every one of them is disabled: then no native tap could produce
+  # `{:tap, tag}` there. Components are not expanded; their taps go to their
+  # own process, not the screen. An :anchored node's on_tap is its outside-tap
+  # dismiss, which neither platform gates on `disabled`, so it is left out.
+  @spec __tap_disabled__(GenServer.server(), atom()) :: boolean()
+  def __tap_disabled__(owner, tag) do
+    screen = Mob.Router.get_screen_pid(owner)
+
+    case screen |> Mob.Screen.Server.expanded_tree() |> tap_targets(screen, tag, []) do
+      [] -> false
+      targets -> Enum.all?(targets, &(&1[:disabled] == true))
+    end
+  end
+
+  defp tap_targets(%{type: type, props: props} = tree_node, screen, tag, acc)
+       when is_map(props) do
+    acc =
+      case props[:on_tap] do
+        {^screen, ^tag} when type != :anchored -> [props | acc]
+        _other -> acc
+      end
+
+    tap_targets(Map.get(tree_node, :children), screen, tag, acc)
+  end
+
+  defp tap_targets(children, screen, tag, acc) when is_list(children),
+    do: Enum.reduce(children, acc, &tap_targets(&1, screen, tag, &2))
+
+  defp tap_targets(_leaf, _screen, _tag, acc), do: acc
 
   @doc """
   Block until the app has finished processing and the current frame is on

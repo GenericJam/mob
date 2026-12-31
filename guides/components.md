@@ -679,7 +679,7 @@ A tappable button. Has sensible defaults injected by the renderer (primary backg
 | `corner_radius` | number / token | Corner radius (default `:radius_md`) |
 | `fill_width` | boolean | Fill available width (default `true`) |
 | `weight` | float | Flex weight inside a `:row` or `:column` |
-| `disabled` | boolean | Not implemented on `:button` yet: the tap still fires on both platforms. Leave `on_tap` out to make a button inert |
+| `disabled` | boolean | `true` draws the button at 38% opacity and stops its taps: `on_tap` doesn't fire, screen readers announce it as dimmed, and `Mob.Test.tap/2` returns `{:error, :disabled}`. iOS needs a native rebuild; Android needs a mob_new template newer than 0.7.0 (older templates still fire the tap) |
 
 ```elixir
 save_tap   = {self(), :save}
