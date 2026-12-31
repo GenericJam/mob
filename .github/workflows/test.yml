@@ -12,16 +12,31 @@ concurrency:
 
 jobs:
   test:
-    name: Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}
+    name: Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}${{ matrix.prerelease && ' (pre-release, non-blocking)' || '' }}
     runs-on: ubuntu-latest
+    # The pre-release cell is a look-ahead: its failures (and new warnings,
+    # which --warnings-as-errors turns into failures) don't fail the run.
+    continue-on-error: ${{ matrix.prerelease }}
     env:
       MIX_ENV: test
     strategy:
       fail-fast: false
       matrix:
         include:
-          - elixir: '1.19'
-            otp: '28'
+          # Oldest supported: mob's floor (`elixir: "~> 1.20"`) on the oldest
+          # OTP Elixir 1.20 supports.
+          - elixir: '1.20.0'
+            otp: '27'
+            prerelease: false
+          # Matches the phone: the OTP the prebuilt device runtime ships
+          # (mob_dev's pins) and the Elixir .tool-versions pins. The phone runs
+          # the build machine's Elixir standard library.
+          - elixir: '1.20.5'
+            otp: '29.1.2'
+            prerelease: false
+          - elixir: '1.21.0-rc.0'
+            otp: '29'
+            prerelease: true
     steps:
       - uses: actions/checkout@v4
 
@@ -190,8 +205,8 @@ jobs:
 
       - uses: erlef/setup-beam@v1
         with:
-          elixir-version: '1.19'
-          otp-version: '28'
+          elixir-version: '1.20.5'
+          otp-version: '29.1.2'
 
       - name: Cache deps + _build (reuse test job's key)
         uses: actions/cache@v4
@@ -199,8 +214,8 @@ jobs:
           path: |
             deps
             _build
-          key: mix-${{ runner.os }}-1.19-28-${{ hashFiles('**/mix.lock') }}
-          restore-keys: mix-${{ runner.os }}-1.19-28-
+          key: mix-${{ runner.os }}-1.20.5-29.1.2-${{ hashFiles('**/mix.lock') }}
+          restore-keys: mix-${{ runner.os }}-1.20.5-29.1.2-
 
       - run: mix deps.get
       - run: mix deps.compile

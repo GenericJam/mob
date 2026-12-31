@@ -776,7 +776,7 @@ Run each check and read its output; an exit code alone proves nothing.
   fixed at build time, such as a trust root (mob_deliver's
   `:trusted_publish_key`).
 - **No compile-time `~r//` literals.** They compile to a call that OTP 28
-  removed, and the device runs OTP 28. Use `Regex.compile!/2` at runtime.
+  removed, and the device runs OTP 29. Use `Regex.compile!/2` at runtime.
 - **NIF `:module` is a C token** (`[a-z][a-z0-9_]*`), not an Elixir module.
 - **Names are global across plugins.** Screen routes, migration
   namespaces, supervised worker names, NIF modules, native view keys, plist
