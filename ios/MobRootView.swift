@@ -507,6 +507,14 @@ struct MobNodeView: View {
                 // tap the visible edge of the button and nothing happens.
                 // contentShape(Rectangle()) ensures the full padded area is
                 // hit-testable even when the background is .clear.
+                //
+                // `disabled` (MOB-588): .disabled stops the action and tells
+                // VoiceOver the button is dimmed, but the system only dims a
+                // label drawn in the tint colour, and this one sets its own
+                // colours, so the button is drawn at the 38% opacity Material
+                // uses for disabled content. The theme's own colours, so it
+                // reads on light and dark themes alike. A modifier value, not
+                // an if/else, so toggling `disabled` keeps the same view.
                 Button(action: { node.onTap?() }) {
                     Text(node.text ?? "")
                         .font(node.resolvedFont)
@@ -517,6 +525,8 @@ struct MobNodeView: View {
                         .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                         .contentShape(Rectangle())
                 }
+                .disabled(node.disabled)
+                .opacity(node.disabled ? 0.38 : 1)
                 .clipShape(RoundedRectangle(cornerRadius: node.cornerRadius))
                 .ifLet(node.accessibilityId) { view, id in
                     view.accessibilityIdentifier(id)

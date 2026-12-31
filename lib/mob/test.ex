@@ -397,14 +397,53 @@ defmodule Mob.Test do
   {:tap, %Mob.Event.Address{id: tag}}`, and `Mob.Event.Trace` subscribers see
   it.
 
+  A disabled control sends nothing on a device, so neither does this: when
+  every node in the current tree whose `on_tap` carries `tag` has
+  `disabled: true`, it returns `{:error, :disabled}` and the screen gets no
+  message. A tag no node in the tree carries is still sent. To deliver the
+  message regardless, use `send_message/2`.
+
       Mob.Test.tap(node, :save)
       Mob.Test.tap(node, :open_detail)
       Mob.Test.tap(node, :open_detail, scene: scene_id)   # several windows
   """
-  @spec tap(node(), atom(), [{:scene, Mob.Scene.id()}]) :: :ok
+  @spec tap(node(), atom(), [{:scene, Mob.Scene.id()}]) :: :ok | {:error, :disabled}
   def tap(node, tag, opts \\ []) do
-    send_to(node, {:tap, tag}, opts, "tap/2")
+    target = owner(node, opts, "tap/2")
+
+    if disabled_tap?(:rpc.call(node, GenServer, :call, [target, :inspect]), tag) do
+      {:error, :disabled}
+    else
+      :rpc.call(node, Process, :send, [target, {:tap, tag}, []])
+      :ok
+    end
   end
+
+  # True when the tree has a node tapping `tag` and every such node is
+  # disabled, which is when no native tap could produce `{:tap, tag}`.
+  defp disabled_tap?(%{tree: tree}, tag) do
+    case tap_targets(tree, tag, []) do
+      [] -> false
+      targets -> Enum.all?(targets, &(&1[:disabled] == true))
+    end
+  end
+
+  defp disabled_tap?(_no_tree, _tag), do: false
+
+  defp tap_targets(%{props: props} = tree_node, tag, acc) when is_map(props) do
+    acc =
+      case props[:on_tap] do
+        {_pid, ^tag} -> [props | acc]
+        _other -> acc
+      end
+
+    tap_targets(Map.get(tree_node, :children), tag, acc)
+  end
+
+  defp tap_targets(children, tag, acc) when is_list(children),
+    do: Enum.reduce(children, acc, &tap_targets(&1, tag, &2))
+
+  defp tap_targets(_leaf, _tag, acc), do: acc
 
   @doc """
   Block until the app has finished processing and the current frame is on

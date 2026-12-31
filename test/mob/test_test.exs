@@ -634,3 +634,87 @@ defmodule Mob.TestSettleTest do
     assert Mob.Test.assigns(node()).taps == 1
   end
 end
+
+defmodule Mob.TestTapDisabledTest do
+  use ExUnit.Case, async: false
+
+  defmodule SaveScreen do
+    use Mob.Screen
+
+    def mount(_params, _session, socket),
+      do: {:ok, Mob.Socket.assign(socket, saves: 0, locked: true)}
+
+    def render(assigns) do
+      pid = self()
+
+      %{
+        type: :column,
+        props: %{},
+        children: [
+          %{
+            type: :button,
+            props: %{text: "Save", on_tap: {pid, :save}, disabled: assigns.locked},
+            children: []
+          },
+          %{type: :button, props: %{text: "Unlock", on_tap: {pid, :unlock}}, children: []},
+          %{
+            type: :button,
+            props: %{text: "Off", on_tap: {pid, :shared}, disabled: true},
+            children: []
+          },
+          %{type: :box, props: %{on_tap: {pid, :shared}}, children: []}
+        ]
+      }
+    end
+
+    def handle_info({:tap, :save}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 1))}
+
+    def handle_info({:tap, :unlock}, socket),
+      do: {:noreply, Mob.Socket.assign(socket, :locked, false)}
+
+    def handle_info({:tap, :shared}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 10))}
+  end
+
+  defmodule StubNif do
+    def platform, do: :ios
+    def safe_area, do: {0.0, 0.0, 0.0, 0.0}
+    def take_launch_notification, do: :none
+    def take_launch_link, do: :none
+    def clear_taps, do: :ok
+    def set_transition(_), do: :ok
+    def register_tap(_), do: 0
+    def set_root(_), do: :ok
+  end
+
+  setup do
+    for name <- [Mob.Nav.Registry, Mob.Scenes, Mob.Sender, Mob.Listener] do
+      Mob.Test.ProcessHelpers.stop_if_running(name)
+    end
+
+    {:ok, _} = Mob.Test.ProcessHelpers.ensure_component_registry()
+    {:ok, router} = Mob.Router.start_root(SaveScreen, %{}, nif: StubNif)
+    on_exit(fn -> Mob.Test.ProcessHelpers.stop_root(router) end)
+    :ok
+  end
+
+  test "tap/2 on a disabled button sends nothing, and works once it is enabled" do
+    assert {:error, :disabled} = Mob.Test.tap(node(), :save)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 0
+
+    assert :ok = Mob.Test.tap(node(), :unlock)
+    Mob.Test.settle(node())
+
+    assert :ok = Mob.Test.tap(node(), :save)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 1
+  end
+
+  test "tap/2 sends a tag that an enabled node still carries" do
+    assert :ok = Mob.Test.tap(node(), :shared)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 10
+  end
+end
