@@ -19,7 +19,7 @@ defmodule Mob.VendorUsbTest do
 
   describe "a screen" do
     test "gets each USB event once, decoded, and keeps running" do
-      {:ok, screen} = Mob.Screen.start_link(UsbScreen, %{test: self()})
+      {:ok, router} = Mob.Screen.start_link(UsbScreen, %{test: self()})
       device = IO.iodata_to_binary(:json.encode(%{"vendor_id" => 0x04A9, "ref" => "usb/1"}))
 
       for {tag, session, payload} <- [
@@ -35,20 +35,24 @@ defmodule Mob.VendorUsbTest do
             {:closed, 7, :normal},
             {:disconnected, 7, :detached}
           ] do
-        send(screen, {:peripheral, :vendor_usb, tag, session, payload})
+        send(router, {:peripheral, :vendor_usb, tag, session, payload})
       end
 
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :devices, nil, [%{ref: "usb/1"}]}}
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :permission_granted, nil, %{}}}
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :permission_denied, nil, %{}}}
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :opened, 7, %{vendor_id: 0x04A9}}}
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :data, 7, <<1, 2, 3>>}}
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :write_complete, 7, %{bytes: 3}}}
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :control_complete, 7, <<1, 0x20>>}}
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :error, 7, :control_failed}}
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :error, nil, :unsupported}}
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :closed, 7, :normal}}
-      assert_receive {:screen_got, {:peripheral, :vendor_usb, :disconnected, 7, :detached}}
+      # Takes the same way as the messages above, so the screen has had them all
+      # once it answers. A screen stuck on one never does.
+      Mob.Screen.get_socket(router)
+
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :devices, nil, [%{ref: "usb/1"}]}}
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :permission_granted, nil, %{}}}
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :permission_denied, nil, %{}}}
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :opened, 7, %{vendor_id: 0x04A9}}}
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :data, 7, <<1, 2, 3>>}}
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :write_complete, 7, %{bytes: 3}}}
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :control_complete, 7, <<1, 0x20>>}}
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :error, 7, :control_failed}}
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :error, nil, :unsupported}}
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :closed, 7, :normal}}
+      assert_received {:screen_got, {:peripheral, :vendor_usb, :disconnected, 7, :detached}}
       refute_received {:screen_got, _message}
     end
   end
