@@ -1943,6 +1943,8 @@ typedef NS_ENUM(NSUInteger, MobPropKey) {
     MOB_PROP_align,
     MOB_PROP_allow,
     MOB_PROP_anchor,
+    MOB_PROP_autocapitalize,
+    MOB_PROP_autocorrect,
     MOB_PROP_autoplay,
     MOB_PROP_axis,
     MOB_PROP_background,
@@ -2048,6 +2050,7 @@ typedef NS_ENUM(NSUInteger, MobPropKey) {
     MOB_PROP_title,
     MOB_PROP_touch_moves,
     MOB_PROP_uniforms,
+    MOB_PROP_uppercase,
     MOB_PROP_url,
     MOB_PROP_value,
     MOB_PROP_weight,
@@ -2095,6 +2098,8 @@ static NSDictionary<NSString *, NSNumber *> *mob_prop_slots(void) {
           [MOB_PROP_align] = @"align",
           [MOB_PROP_allow] = @"allow",
           [MOB_PROP_anchor] = @"anchor",
+          [MOB_PROP_autocapitalize] = @"autocapitalize",
+          [MOB_PROP_autocorrect] = @"autocorrect",
           [MOB_PROP_autoplay] = @"autoplay",
           [MOB_PROP_axis] = @"axis",
           [MOB_PROP_background] = @"background",
@@ -2210,6 +2215,7 @@ static NSDictionary<NSString *, NSNumber *> *mob_prop_slots(void) {
           [MOB_PROP_title] = @"title",
           [MOB_PROP_touch_moves] = @"touch_moves",
           [MOB_PROP_uniforms] = @"uniforms",
+          [MOB_PROP_uppercase] = @"uppercase",
           [MOB_PROP_url] = @"url",
           [MOB_PROP_value] = @"value",
           [MOB_PROP_weight] = @"weight",
@@ -2519,6 +2525,18 @@ static MobNode *mob_node_from_dict(NSDictionary *dict) {
                 node.iconName =
                     [iconName isKindOfClass:[NSString class]] ? iconName : [iconName description];
         }
+
+        id uppercase = pv[MOB_PROP_uppercase];
+        if ([uppercase isKindOfClass:[NSNumber class]])
+            node.uppercase = [uppercase boolValue];
+
+        id autocapitalize = pv[MOB_PROP_autocapitalize];
+        if ([autocapitalize isKindOfClass:[NSString class]])
+            node.autocapitalizeNone = [autocapitalize isEqualToString:@"none"];
+
+        id autocorrect = pv[MOB_PROP_autocorrect];
+        if ([autocorrect isKindOfClass:[NSNumber class]])
+            node.autocorrectOff = ![autocorrect boolValue];
 
         id keyboardType = pv[MOB_PROP_keyboard];
         if ([keyboardType isKindOfClass:[NSString class]])

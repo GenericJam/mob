@@ -86,7 +86,10 @@ defmodule Mob.NativeLayoutWeightTest do
       |> Mob.Test.NativeSource.region("private struct MobToggle: View {", "\n}\n")
 
     assert toggle =~ ".ifLet(label.isEmpty ? () : nil) { view, _ in view.labelsHidden() }"
-    assert toggle =~ ".frame(maxWidth: label.isEmpty ? nil : .infinity, alignment: .leading)"
+    # A `width` fixes it instead, label still shown (as on Android).
+    assert toggle =~
+             ".frame(minWidth: width, maxWidth: width ?? (label.isEmpty ? nil : .infinity), alignment: .leading)"
+
     refute toggle =~ ".frame(maxWidth: .infinity, alignment: .leading)"
   end
 end

@@ -703,6 +703,9 @@ An editable text input. Has defaults injected by the renderer (`surface_raised` 
 | `on_compose` | `{pid, tag}` | iOS only: IME marked-text composition events. Delivers `{:compose, tag, %{phase: :began \| :updating \| :committed \| :cancelled, text: string}}` (see the [events guide](events.md#ime-composition-cjk--korean--vietnamese--accent-input)). Uses a single-line UIKit field, so `lines` is ignored. Android never sends `:compose`; its `on_change` fires for composing text too |
 | `secure` | boolean | Password masking. On Android this also overrides `keyboard` with `KeyboardType.Password` and omits the text from saved instance state; on iOS a secure field is single-line (`lines` is ignored) |
 | `keyboard` | `:default` / `:number` / `:decimal` / `:email` / `:phone` / `:url` (atom or string) | Keyboard variant (default `:default`; see the [styling guide](styling.md#input-props-text_field) for the native keyboard each maps to). Not aliased as `keyboard_type` — neither renderer reads `keyboard_type` |
+| `autocapitalize` | `:none` (atom or string) | Turns off automatic capitals on any keyboard (a search field). The `:email` and `:url` keyboards never capitalize |
+| `autocorrect` | boolean | `false` turns off autocorrect and its suggestions. The `:email` and `:url` keyboards never autocorrect |
+| `uppercase` | boolean | Uppercases what the user types or pastes, and opens the keyboard in caps (codes, plates). `max_length` counts the uppercased text. Text still being composed by the IME is uppercased once committed. A `value` set by the screen is shown as given. Implies `autocorrect: false` |
 | `return_key` | `:done` / `:next` / `:go` / `:search` / `:send` (atom or string) | Keyboard return / IME action label (default `:done`; on Android a multi-line field defaults to `ImeAction.Default`). Every value except `:next` dismisses the keyboard on submit; `:next` keeps it open (see the [styling guide](styling.md#input-props-text_field)) |
 | `text_content_type` | `:one_time_code` / `:username` / `:password` / `:email_address` / `:telephone_number` (atom or string) | iOS only: `UITextContentType` autofill hint for QuickType above the keyboard (unset or any other value gives no hint). Pair `:one_time_code` with `mob_sms`'s `MobSms.OneTimeCode.arm/2` for cross-platform SMS OTP autofill. Android ignores this prop |
 | `background` | color | Background color (default `:surface_raised`) |
@@ -717,6 +720,7 @@ An editable text input. Has defaults injected by the renderer (`surface_raised` 
 | `text_align` | `:left` / `:center` / `:right` (atom or string) | Alignment of the text and the placeholder (default `:left`) |
 | `disabled` / `enabled` | boolean | `disabled: true` or `enabled: false` makes the field read-only and dims its text to 38% |
 | `max_length` | integer | Rejects edits that would lengthen the text past this many UTF-16 units; a longer value set by the screen can still be shortened |
+| `accessibility_label` | string | The screen reader's name for the field (default: the placeholder) |
 | `lines` | integer | Above 1: a multi-line field this many rows tall; return inserts a newline and `on_submit` does not fire (unless an explicit `return_key` is set on Android). On iOS, `lines` is ignored when `secure: true`, `caret: "end"`, or `on_compose` is set |
 | `caret` | `"end"` / `:end` | Pins the insertion point to the end of the text wherever the field is tapped (segmented code inputs; hides selection handles on Android). On iOS a pinned field (as one with `on_compose`) is single-line: `lines` is ignored with it |
 | `underline` | boolean | Android only: Material's indicator line (default: on unless the field draws its own border) |
@@ -811,6 +815,7 @@ A boolean switch. Delivers `{:change, tag, value}` to `handle_info/2` where `val
 | `label` | string | Label text displayed beside the toggle, which then fills the row. Android reads `label`, iOS reads `text`: set both for a label on both platforms. Without a label the toggle is just the switch, at its own width |
 | `on_change` | `{pid, tag}` | Fires when toggled. Delivers `{:change, tag, bool}`. |
 | `color` | color | Android only: the checked thumb's color. iOS ignores it |
+| `width` | number | Fixed width in pt/dp: the label at the leading edge, the switch at the trailing one. Without a label, the switch sits at the leading edge |
 
 ```elixir
 toggle_change = {self(), :notifications_toggled}

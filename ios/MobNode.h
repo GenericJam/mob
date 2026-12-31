@@ -158,6 +158,11 @@ typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, C
 @property(nonatomic, strong, nullable) NSDictionary *stickyWhenScrolledPastConfig;
 
 // text_field
+// `uppercase: true`: user edits are uppercased (ios/MobTextEditRule.swift).
+@property(nonatomic) BOOL uppercase;
+// `autocapitalize: :none` and `autocorrect: false`: typed literally (a search).
+@property(nonatomic) BOOL autocapitalizeNone;
+@property(nonatomic) BOOL autocorrectOff;
 @property(nonatomic, copy, nullable) NSString *placeholder;
 @property(nonatomic, copy, nonnull)
     NSString *keyboardTypeStr; // "default","number","decimal","email","phone","url"

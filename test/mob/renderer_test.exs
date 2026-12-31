@@ -832,6 +832,29 @@ defmodule Mob.RendererTest do
       assert decoded["props"]["keyboard"] == "decimal"
     end
 
+    test "text input trait props reach the native side as the renderers read them" do
+      tree = %{
+        type: :text_field,
+        props: %{
+          value: "",
+          autocapitalize: :none,
+          autocorrect: false,
+          uppercase: true,
+          accessibility_label: "Promo code"
+        },
+        children: []
+      }
+
+      Renderer.render(tree, :android, MockNIF)
+      {:set_root, [json]} = Enum.find(MockNIF.calls(), fn {f, _} -> f == :set_root end)
+      props = :json.decode(json)["props"]
+      assert props["autocapitalize"] == "none"
+      # Booleans stay booleans: both renderers ignore a string "false".
+      assert props["autocorrect"] == false
+      assert props["uppercase"] == true
+      assert props["accessibility_label"] == "Promo code"
+    end
+
     test "return_key atom is serialised as string" do
       tree = %{type: :text_field, props: %{value: "", return_key: :next}, children: []}
       Renderer.render(tree, :android, MockNIF)

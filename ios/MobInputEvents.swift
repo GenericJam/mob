@@ -509,6 +509,100 @@ extension MobNode {
     }
 }
 
+// The text field's keyboard and input traits, computed once here for both the
+// SwiftUI field (MobTextField in MobRootView.swift) and the UIKit one below, so
+// the two cannot disagree.
+extension MobNode {
+    var uiKeyboardType: UIKeyboardType {
+        switch keyboardTypeStr {
+        case "number":  return .numberPad
+        case "decimal": return .decimalPad
+        case "email":   return .emailAddress
+        case "phone":   return .phonePad
+        case "url":     return .URL
+        default:        return .default
+        }
+    }
+
+    var uiReturnKeyType: UIReturnKeyType {
+        switch returnKeyStr {
+        case "next":   return .next
+        case "go":     return .go
+        case "search": return .search
+        case "send":   return .send
+        default:       return .done
+        }
+    }
+
+    var submitLabel: SubmitLabel {
+        switch returnKeyStr {
+        case "next":   return .next
+        case "go":     return .go
+        case "search": return .search
+        case "send":   return .send
+        default:       return .done
+        }
+    }
+
+    // Maps the `text_content_type` prop into UITextContentType. Only the values
+    // we've had a concrete ask for are enumerated; adding a case here + a native
+    // format test is trivial when a new value shows up. Empty string / unknown =
+    // nil (no hint, iOS's default heuristic).
+    //
+    // one_time_code: the flagship pairing. Set on a text field, iOS surfaces an
+    //   SMS-received code in the QuickType bar above the keyboard. Pairs with
+    //   mob_sms's SMS Retriever on Android for a cross-platform OTP flow.
+    var uiTextContentType: UITextContentType? {
+        switch textContentTypeStr {
+        case "one_time_code":  return .oneTimeCode
+        case "username":       return .username
+        case "password":       return .password
+        case "email_address":  return .emailAddress
+        case "telephone_number": return .telephoneNumber
+        default:               return nil
+        }
+    }
+
+    /// An address is typed literally: the email and url keyboards get neither
+    /// capitals nor autocorrect.
+    private var literalKeyboard: Bool { keyboardTypeStr == "email" || keyboardTypeStr == "url" }
+
+    /// `uppercase` wins over everything; `autocapitalize: :none` and the
+    /// literal keyboards turn capitals off; otherwise sentences, iOS's default.
+    var uiAutocapitalization: UITextAutocapitalizationType {
+        if uppercase { return .allCharacters }
+        return literalKeyboard || autocapitalizeNone ? .none : .sentences
+    }
+
+    var textInputAutocapitalization: TextInputAutocapitalization {
+        switch uiAutocapitalization {
+        case .allCharacters: return .characters
+        case .none:          return .never
+        default:             return .sentences
+        }
+    }
+
+    /// `autocorrect: false`, or a field whose text autocorrect would mangle.
+    var autocorrectionDisabled: Bool { uppercase || literalKeyboard || autocorrectOff }
+}
+
+extension UIResponder {
+    private static weak var mobFirstResponder: UIResponder?
+
+    /// Whether the focused text input holds IME marked text. SwiftUI's
+    /// TextField does not expose its markedTextRange, so this asks the first
+    /// responder, found by sending it an action.
+    static var mobFocusedInputIsComposing: Bool {
+        mobFirstResponder = nil
+        UIApplication.shared.sendAction(#selector(mobCaptureFirstResponder), to: nil, from: nil, for: nil)
+        return (mobFirstResponder as? UITextInput)?.markedTextRange != nil
+    }
+
+    @objc private func mobCaptureFirstResponder() {
+        UIResponder.mobFirstResponder = self
+    }
+}
+
 // SwiftUI's TextField does not expose UITextInput.markedTextRange or (before
 // iOS 18) the selection, and cannot reject an edit before it lands. Opt into a
 // UIKit-backed field for on_compose, `caret: "end"` and single-line
@@ -516,13 +610,6 @@ extension MobNode {
 struct MobComposingTextField: UIViewRepresentable {
     let node: MobNode
     let placeholder: String
-    let keyboardType: UIKeyboardType
-    let returnKeyType: UIReturnKeyType
-    // SwiftUI's .textContentType(_:) modifier does NOT propagate to a
-    // UITextField wrapped in a UIViewRepresentable — it only affects native
-    // SwiftUI TextField / SecureField. Callers must pass the hint in here
-    // and configure(_:) sets it directly on the UITextField. Nil = no hint.
-    let textContentType: UITextContentType?
     @Binding var text: String
     let isFocused: Bool
     let onBeginEditing: () -> Void
@@ -585,14 +672,19 @@ struct MobComposingTextField: UIViewRepresentable {
     }
 
     private func configure(_ field: UITextField) {
-        field.keyboardType = keyboardType
-        field.returnKeyType = returnKeyType
-        // UITextField.textContentType is optional; nil = no hint (system
-        // default heuristic). See the property comment above.
-        field.textContentType = textContentType
+        // SwiftUI's input-trait modifiers (.keyboardType, .textContentType, ...)
+        // do NOT propagate to a UITextField wrapped in a UIViewRepresentable, so
+        // the same traits are set on it here. A nil content type = no hint.
+        field.keyboardType = node.uiKeyboardType
+        field.returnKeyType = node.uiReturnKeyType
+        field.textContentType = node.uiTextContentType
         field.isSecureTextEntry = node.isSecure
-        field.autocorrectionType = .default
-        field.autocapitalizationType = .sentences
+        field.autocapitalizationType = node.uiAutocapitalization
+        // Spell-check underlines go with autocorrect.
+        field.autocorrectionType = node.autocorrectionDisabled ? .no : .default
+        field.spellCheckingType = node.autocorrectionDisabled ? .no : .default
+        // nil keeps UIKit's default, the placeholder, as the SwiftUI field does.
+        field.accessibilityLabel = node.accessibilityLabel
 
         // The same type and colour props the SwiftUI field takes through
         // modifiers, which do not reach a wrapped UIKit view (MOB-237). Not
@@ -631,6 +723,9 @@ struct MobComposingTextField: UIViewRepresentable {
         private var textBeforeComposition = ""
         private var lastFullText: String
         private var finalizedBeforeEnd = false
+        // Set while this coordinator inserts text MobTextEditRule already
+        // decided, so the delegate does not judge it a second time.
+        private var applyingRule = false
 
         init(parent: MobComposingTextField) {
             self.parent = parent
@@ -643,7 +738,15 @@ struct MobComposingTextField: UIViewRepresentable {
         }
 
         @objc func textDidChange(_ textField: UITextField) {
+            let base = lastFullText
+            let wasComposing = composing
             observeComposition(in: textField)
+            // Text that arrived without shouldChangeCharactersIn (dictation)
+            // gets the same rule; a committed composition got it in
+            // observeComposition.
+            if !wasComposing, textField.markedTextRange == nil {
+                applyRule(in: textField, over: base)
+            }
 
             let current = textField.text ?? ""
             lastFullText = current
@@ -665,14 +768,66 @@ struct MobComposingTextField: UIViewRepresentable {
             shouldChangeCharactersIn range: NSRange,
             replacementString string: String
         ) -> Bool {
-            // `max_length` rejects a lengthening edit outright, as on Android
-            // and the web, in UTF-16 units (NSString's). A value the BEAM set
-            // past the limit must still be deletable, so shortening passes.
-            let limit = parent.node.maxLength
-            guard limit > 0 else { return true }
-            let current = (textField.text ?? "") as NSString
-            let newLength = current.length - range.length + (string as NSString).length
-            return newLength <= limit || newLength <= current.length
+            // `uppercase` and `max_length` on the text this edit would produce,
+            // in one pass (MobTextEditRule): an over-long edit is rejected
+            // outright, as on Android and the web. Under IME marked text only
+            // the length is checked, since rewriting it would break the
+            // composition; textDidChange uppercases the commit. (A romaji
+            // keyboard's first letter starts no composition yet, so an
+            // uppercase field takes it as a Latin capital.)
+            let node = parent.node
+            guard !applyingRule, node.uppercase || node.maxLength > 0 else { return true }
+            let uppercase = node.uppercase && textField.markedTextRange == nil
+            let replacement = uppercase ? string.uppercased() : string
+            let current = textField.text ?? ""
+            let proposed = (current as NSString).replacingCharacters(in: range, with: replacement)
+            guard MobTextEditRule.accept(
+                proposed, over: current, uppercase: uppercase, maxLength: node.maxLength
+            ) != nil else { return false }
+            guard replacement != string,
+                  let start = textField.position(from: textField.beginningOfDocument, offset: range.location),
+                  let end = textField.position(from: start, offset: range.length),
+                  let textRange = textField.textRange(from: start, to: end)
+            else { return true }
+            // The uppercased text goes in through UITextInput instead, so it is
+            // undoable and leaves the caret after it. textDidChange reports it
+            // (again harmlessly if UIKit already did) and uppercases the rest.
+            insert(replacement, at: textRange, in: textField)
+            textDidChange(textField)
+            return false
+        }
+
+        // MobTextEditRule for text that bypassed the delegate, judged as one
+        // edit of `base`: uppercased, or `base` put back when over-long.
+        private func applyRule(in textField: UITextField, over base: String) {
+            let node = parent.node
+            guard !applyingRule, node.uppercase || node.maxLength > 0 else { return }
+            let proposed = textField.text ?? ""
+            let accepted = MobTextEditRule.accept(
+                proposed, over: base, uppercase: node.uppercase, maxLength: node.maxLength
+            ) ?? base
+            guard accepted != proposed else { return }
+            let caret = textField.selectedTextRange.map {
+                textField.offset(from: textField.beginningOfDocument, to: $0.end)
+            } ?? proposed.utf16.count
+            show(accepted, in: textField, caret: MobTextEditRule.caret(caret, in: proposed, accepted: accepted))
+        }
+
+        private func insert(_ text: String, at range: UITextRange, in textField: UITextField) {
+            applyingRule = true
+            textField.replace(range, withText: text)
+            applyingRule = false
+        }
+
+        // Replaces the whole text with what MobTextEditRule decided, undoably,
+        // the caret at the UTF-16 offset MobTextEditRule.caret gave.
+        private func show(_ text: String, in textField: UITextField, caret: Int) {
+            if let all = textField.textRange(from: textField.beginningOfDocument, to: textField.endOfDocument) {
+                insert(text, at: all, in: textField)
+            }
+            if let position = textField.position(from: textField.beginningOfDocument, offset: caret) {
+                textField.selectedTextRange = textField.textRange(from: position, to: position)
+            }
         }
 
         // `caret: "end"`: whatever a tap or drag selects, the insertion point
@@ -756,7 +911,6 @@ struct MobComposingTextField: UIViewRepresentable {
 
             let current = textField.text ?? ""
             let committedText = Self.insertedText(from: textBeforeComposition, to: current)
-            lastFullText = current
             if committedText.isEmpty {
                 parent.node.onCompose?("", "cancelled")
             } else {
@@ -764,8 +918,14 @@ struct MobComposingTextField: UIViewRepresentable {
             }
 
             composing = false
+            let base = textBeforeComposition
             lastMarkedText = ""
             textBeforeComposition = ""
+            // The commit is one edit of the text before the composition,
+            // whichever hook sees it end first.
+            applyRule(in: textField, over: base)
+            lastFullText = textField.text ?? ""
+            if parent.text != lastFullText { parent.text = lastFullText }
         }
 
         // Return only the graphemes introduced by the IME, rather than the

@@ -11,7 +11,7 @@ CC      ?= clang
 CFLAGS  ?= -fobjc-arc -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?= -framework Foundation
 
-BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test code_versions_release_test erts_dir_test touch_throttle_test hinge_gate_test event_drops_test log_cap_test weighted_stack_test fold_layout_test webview_lifecycle_test corner_clip_test arrangement_layout_test
+BINS := frame_registry_test dist_port_test dist_cookie_test stored_queue_test init_args_test node_host_test code_versions_test code_versions_release_test erts_dir_test touch_throttle_test hinge_gate_test event_drops_test log_cap_test weighted_stack_test fold_layout_test webview_lifecycle_test corner_clip_test arrangement_layout_test text_edit_rule_test
 
 .PHONY: run ios-nif clean
 run: $(BINS)
@@ -84,6 +84,11 @@ webview_lifecycle_test: webview_lifecycle_test.swift ../../ios/MobWebViewLifecyc
 # across a radius change.
 corner_clip_test: corner_clip_test.swift ../../ios/MobCornerClip.swift
 	xcrun swiftc -parse-as-library -O ../../ios/MobCornerClip.swift $< -o $@
+
+# The `uppercase` + `max_length` rule both iOS text fields apply to a user's
+# edit, from the shipped ios/MobTextEditRule.swift.
+text_edit_rule_test: text_edit_rule_test.swift ../../ios/MobTextEditRule.swift
+	xcrun swiftc -parse-as-library -O ../../ios/MobTextEditRule.swift $< -o $@
 
 clean:
 	rm -f $(BINS)
