@@ -61,6 +61,10 @@ defmodule Mob.UI do
     * `:width`, `:height` — fixed size in pt/dp
     * `:corner_radius` — rounded corners in pt/dp
     * `:placeholder_color` — shown until the picture has loaded
+    * `:grayscale` — `true` to draw the picture in shades of grey
+    * `:tint` — a color (theme token, palette atom or ARGB integer) multiplied
+      over the picture, after `:grayscale`: white leaves it as it is, black
+      blackens it. Use an opaque color.
     * `:zoomable` — `true` to let the user zoom the picture in place: pinch
       zooms (from 1× up to `:max_zoom`), a double tap zooms to
       `:double_tap_zoom` around the tapped point and a second one goes back to

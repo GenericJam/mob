@@ -158,6 +158,7 @@ defmodule Mob.NativeImageCacheTest do
                  "                    Image(uiImage: uiImage)\n" <>
                  "                        .resizable()\n" <>
                  "                        .aspectRatio(contentMode: contentMode)\n" <>
+                 "                        .mobImageColors(node)\n" <>
                  "                } else {\n" <>
                  "                    placeholder\n" <>
                  "                }"

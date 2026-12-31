@@ -271,6 +271,11 @@ typedef void (^MobTouchSink)(NSInteger phase, CGFloat x, CGFloat y, CGFloat w, C
 @property(nonatomic) CGFloat fixedHeight;                     // 0 = auto
 @property(nonatomic, strong, nullable) UIColor *placeholderColor;
 
+// `grayscale` and `tint` on :image: the picture in shades of grey, then
+// multiplied by the tint. nil = no tint.
+@property(nonatomic) BOOL imageGrayscale;
+@property(nonatomic, strong, nullable) UIColor *imageTint;
+
 // Zoomable image: pinch/double-tap zoom and pan, handled natively. The
 // picture fits its frame; maxZoom >= 1, doubleTapZoom is clamped into
 // 1...maxZoom at use.

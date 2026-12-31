@@ -32,19 +32,36 @@ struct MobZoomableImage: View {
     var body: some View {
         let src = node.src
         let maxZoom = max(1, node.maxZoom)
+        let picture = loaded?.src == src ? loaded : nil
         MobZoomableImageView(
             src: src,
             maxZoom: maxZoom,
             doubleTapZoom: min(max(1, node.doubleTapZoom), maxZoom),
-            placeholder: node.placeholderColor ?? UIColor.systemGray5,
-            imageSize: loaded?.src == src ? loaded?.size : nil,
+            imageSize: picture?.size,
             onLoad: { loaded = $0 }
         )
+        // mobImageColors with neutral values instead of branches: a branch
+        // changes the view's identity, which would rebuild the scroll view and
+        // lose the zoom. Never held back until `loaded`, which arrives after
+        // the picture is on screen: it would flash in its own colours first.
+        .grayscale(node.imageGrayscale ? 1 : 0)
+        .colorMultiply(node.imageTint.map { Color($0) } ?? .white)
+        // Outside the effects, so the placeholder keeps its own colour.
+        .background(picture == nil ? Color(node.placeholderColor ?? UIColor.systemGray5) : .clear)
         .frame(
             width: node.fixedWidth > 0 ? node.fixedWidth : nil,
             height: node.fixedHeight > 0 ? node.fixedHeight : nil
         )
         .clipShape(RoundedRectangle(cornerRadius: node.cornerRadius))
+    }
+}
+
+extension View {
+    /// `grayscale` and `tint` of a plain :image, for its loaded picture (not
+    /// the placeholder). Grey first, or the tint would lose its colour too.
+    func mobImageColors(_ node: MobNode) -> some View {
+        ifLet(node.imageGrayscale ? () : nil) { view, _ in view.grayscale(1) }
+            .ifLet(node.imageTint) { view, tint in view.colorMultiply(Color(tint)) }
     }
 }
 
@@ -57,9 +74,8 @@ private struct MobZoomableImageView: UIViewRepresentable {
     let src: String?
     let maxZoom: CGFloat
     let doubleTapZoom: CGFloat
-    let placeholder: UIColor
     let imageSize: CGSize?
-    let onLoad: (MobZoomableLoaded) -> Void
+    let onLoad: (MobZoomableLoaded?) -> Void
 
     func makeUIView(context: Context) -> MobZoomScrollView {
         MobZoomScrollView(frame: .zero)
@@ -69,7 +85,6 @@ private struct MobZoomableImageView: UIViewRepresentable {
         view.maximumZoomScale = maxZoom
         if view.zoomScale > maxZoom { view.setZoomScale(maxZoom, animated: false) }
         view.doubleTapZoom = doubleTapZoom
-        view.placeholder = placeholder
         // Deferred: a local file loads synchronously inside setSource, which
         // runs during this view update, and SwiftUI forbids state writes there.
         view.onLoad = { loaded in DispatchQueue.main.async { onLoad(loaded) } }
@@ -115,10 +130,8 @@ final class MobZoomScrollView: UIScrollView, UIScrollViewDelegate {
     private var fittedForSize: CGSize = .zero
 
     var doubleTapZoom: CGFloat = 2.5
-    var onLoad: ((MobZoomableLoaded) -> Void)?
-    var placeholder: UIColor = .systemGray5 {
-        didSet { if imageView.image == nil { backgroundColor = placeholder } }
-    }
+    // The picture now shown; nil when there is none, for the placeholder.
+    var onLoad: ((MobZoomableLoaded?) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -136,7 +149,7 @@ final class MobZoomScrollView: UIScrollView, UIScrollViewDelegate {
         contentInsetAdjustmentBehavior = .never
         decelerationRate = .fast
         clipsToBounds = true
-        backgroundColor = placeholder
+        backgroundColor = .clear
         panGestureRecognizer.isEnabled = false
         addSubview(imageView)
 
@@ -196,9 +209,12 @@ final class MobZoomScrollView: UIScrollView, UIScrollViewDelegate {
 
     private func show(_ image: UIImage?) {
         imageView.image = image
-        backgroundColor = image == nil ? placeholder : .clear
         fitContent()
-        if let image, let src { onLoad?(MobZoomableLoaded(src: src, size: image.size)) }
+        if let image, let src {
+            onLoad?(MobZoomableLoaded(src: src, size: image.size))
+        } else {
+            onLoad?(nil)
+        }
     }
 
     override func layoutSubviews() {

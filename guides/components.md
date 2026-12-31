@@ -752,9 +752,20 @@ A picture from an `http(s)` URL or a local file path. Also `Mob.UI.image/1`.
 | `width` / `height` | number | Fixed size in pt/dp |
 | `corner_radius` | number | Rounded corners in pt/dp |
 | `placeholder_color` | color | Shown until the picture loads (default system gray). iOS only |
+| `grayscale` | boolean | `true`: draw the picture in shades of grey |
+| `tint` | color | Multiplied over the picture, after `grayscale`: white leaves it as it is, black blackens it. Use an opaque color |
 | `zoomable` | boolean | `true`: the user can zoom the picture in place (below) |
 | `max_zoom` | number | Largest zoom for a zoomable image, ≥ 1 (default `4.0`) |
 | `double_tap_zoom` | number | Zoom a double tap goes to (default `2.5`, clamped to `max_zoom`) |
+
+`grayscale` and `tint` together draw the picture in shades of one color, for
+example for a night mode:
+
+```elixir
+~MOB(<Image src={assigns.photo_path} grayscale={true} tint={:red_500} />)
+```
+
+Both also work on a zoomable image.
 
 #### `zoomable: true`
 
@@ -781,8 +792,8 @@ viewport with `width`/`height`, or with the space its parent gives it (a
 ~MOB(<Image src={assigns.photo_path} zoomable={true} max_zoom={6.0} weight={1} />)
 ```
 
-Pass the flag and the numbers in braces: `zoomable="true"` and `max_zoom="6"`
-are strings, and iOS ignores a string there.
+Pass the flags and the numbers in braces: `zoomable="true"`, `grayscale="true"`
+and `max_zoom="6"` are strings, and iOS ignores a string there.
 
 ### `:divider`
 

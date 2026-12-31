@@ -164,6 +164,7 @@ design (named tokens, plugin defaults, precedence, fallback).
 | `color` | `:slider`, `:progress`, `:divider`; `:toggle` on Android only |
 | `border_color` | `:text_field`, `:box` (with `border_width`) |
 | `placeholder_color` | `:text_field`; `:image` on iOS only |
+| `tint` | `:image` |
 | `caret_color` | `:text_field` |
 | `scrim`, `drag_indicator_color` | `:sheet` |
 
@@ -237,6 +238,8 @@ iOS automatically shows a "Done" button in a keyboard toolbar above the keyboard
 | `height` | `.frame(height:)` | `Modifier.height()` | Fixed height in pt/dp |
 | `corner_radius` | `.clipShape(RoundedRectangle(cornerRadius:))` | `RoundedCornerShape` + clip | Applied after dimensions |
 | `placeholder_color` | `Color(argb)` shown while loading or on error | Not read | Defaults to system gray. iOS only |
+| `grayscale: true` | `.grayscale(1)` | `ColorFilter.colorMatrix`, saturation 0 | The picture in shades of grey |
+| `tint` | `.colorMultiply(Color(argb))` | `ColorFilter.colorMatrix`, scaled by the color | Multiplied over the picture, after `grayscale`. Use an opaque color |
 | `zoomable: true` | `UIScrollView` zooming a `UIImageView` | `graphicsLayer` scale/translation driven by `pointerInput` | Pinch, double-tap and pan zoom, all native; see [`:image`](components.md#image) |
 | `max_zoom` | `maximumZoomScale` | Zoom clamp | Default `4.0` |
 | `double_tap_zoom` | `zoom(to:animated:)` around the tap | Zoom about the tap point | Default `2.5`, clamped to `max_zoom` |

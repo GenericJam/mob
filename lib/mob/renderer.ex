@@ -23,6 +23,7 @@ defmodule Mob.Renderer do
   **Color props** (`:background`, `:text_color`, `:border_color`, `:color`,
   `:placeholder_color`, `:caret_color`): resolved via theme semantic tokens first, then the
   base palette. E.g. `:primary` → theme's primary → `:blue_500` → `0xFF2196F3`.
+  `:tint` is one on `:image` only; on any other node it passes through as given.
 
   **Spacing props** (`:padding`, `:padding_top`, etc., `:gap`, `:spacing`,
   `:run_spacing`): accept spacing
@@ -883,6 +884,14 @@ defmodule Mob.Renderer do
 
       {key, value} when type == :arrangement and key in [:style, :axes] ->
         [{Atom.to_string(key), Atom.to_string(value)}]
+
+      # Not in @color_props: outside :image, `tint` is a native view's or a
+      # plugin component's own prop, and an atom in it need not be a colour.
+      {:tint, nil} when type == :image ->
+        []
+
+      {:tint, tint} when type == :image ->
+        [{"tint", resolve_color(tint, ctx.colors)}]
 
       {:max_lines, nil} when type == :text ->
         []
