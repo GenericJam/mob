@@ -674,8 +674,9 @@ defmodule Mob.TestTapDisabledTest do
           },
           %{type: :box, props: %{on_tap: {pid, :shared}}, children: []},
           %{type: :demo_locked_button, props: %{on_tap: :archive}, children: []},
-          # iOS fires a text node's on_tap whatever `disabled` says.
-          %{type: :text, props: %{text: "x", on_tap: {pid, :note}, disabled: true}, children: []}
+          %{type: :text, props: %{text: "x", on_tap: {pid, :note}, disabled: true}, children: []},
+          # An anchored panel's on_tap is its outside-tap dismiss, never disabled.
+          %{type: :anchored, props: %{on_tap: {pid, :dismiss}, disabled: true}, children: []}
         ]
       }
     end
@@ -694,6 +695,9 @@ defmodule Mob.TestTapDisabledTest do
 
     def handle_info({:tap, :note}, socket),
       do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 1000))}
+
+    def handle_info({:tap, :dismiss}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 10_000))}
   end
 
   defmodule StubNif do
@@ -745,9 +749,15 @@ defmodule Mob.TestTapDisabledTest do
     assert Mob.Test.assigns(node()).saves == 0
   end
 
-  test "tap/2 sends to a disabled node type that iOS still fires" do
-    assert :ok = Mob.Test.tap(node(), :note)
+  test "tap/2 treats any disabled tappable node as a button does" do
+    assert {:error, :disabled} = Mob.Test.tap(node(), :note)
     Mob.Test.settle(node())
-    assert Mob.Test.assigns(node()).saves == 1000
+    assert Mob.Test.assigns(node()).saves == 0
+  end
+
+  test "tap/2 still sends an anchored panel's dismiss" do
+    assert :ok = Mob.Test.tap(node(), :dismiss)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 10_000
   end
 end

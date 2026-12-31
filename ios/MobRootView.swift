@@ -362,7 +362,7 @@ struct MobNodeView: View {
                 .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                 .modifier(MobCornerClip(radius: clipRadius))
                 .ifLet(node.onTap) { view, tap in
-                    view.contentShape(Rectangle()).onTapGesture { tap() }
+                    view.contentShape(Rectangle()).onTapGesture { if !node.disabled { tap() } }
                 }
                 .mobGestures(node)
 
@@ -432,7 +432,7 @@ struct MobNodeView: View {
                 .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                 .modifier(MobCornerClip(radius: clipRadius))
                 .ifLet(node.onTap) { view, tap in
-                    view.contentShape(Rectangle()).onTapGesture { tap() }
+                    view.contentShape(Rectangle()).onTapGesture { if !node.disabled { tap() } }
                 }
                 .mobGestures(node)
 
@@ -479,7 +479,7 @@ struct MobNodeView: View {
                     .padding(node.paddingEdgeInsets)
                     .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                     .ifLet(node.onTap) { view, tap in
-                        view.contentShape(Rectangle()).onTapGesture { tap() }
+                        view.contentShape(Rectangle()).onTapGesture { if !node.disabled { tap() } }
                     }
                     .mobGestures(node)
 
@@ -493,7 +493,7 @@ struct MobNodeView: View {
                     .padding(node.paddingEdgeInsets)
                     .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
                     .ifLet(node.onTap) { view, tap in
-                        view.contentShape(Rectangle()).onTapGesture { tap() }
+                        view.contentShape(Rectangle()).onTapGesture { if !node.disabled { tap() } }
                     }
                     .ifLet(node.text) { view, label in view.accessibilityLabel(label) }
                     .ifLet(node.accessibilityId) { view, id in view.accessibilityIdentifier(id) }
@@ -964,7 +964,7 @@ private struct MobWrap: View {
         .padding(node.paddingEdgeInsets)
         .background(node.backgroundColor.map { Color($0) } ?? Color.clear)
         .ifLet(node.onTap) { view, tap in
-            view.contentShape(Rectangle()).onTapGesture { tap() }
+            view.contentShape(Rectangle()).onTapGesture { if !node.disabled { tap() } }
         }
         .mobGestures(node)
     }
@@ -1327,12 +1327,12 @@ private struct MobCanvasView: View {
         if let tap = node.onTap, node.onDrag != nil {
             canvas
                 .contentShape(Rectangle())
-                .gesture(dragGesture.simultaneously(with: TapGesture().onEnded { tap() }))
+                .gesture(dragGesture.simultaneously(with: TapGesture().onEnded { if !node.disabled { tap() } }))
         } else if node.onDrag != nil {
             canvas.gesture(dragGesture)
         } else if let tap = node.onTap {
             // on_tap: delivered as {:tap, tag}, same as every other tappable node.
-            canvas.contentShape(Rectangle()).onTapGesture { tap() }
+            canvas.contentShape(Rectangle()).onTapGesture { if !node.disabled { tap() } }
         } else {
             canvas
         }

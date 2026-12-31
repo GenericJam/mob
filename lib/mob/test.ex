@@ -397,13 +397,13 @@ defmodule Mob.Test do
   {:tap, %Mob.Event.Address{id: tag}}`, and `Mob.Event.Trace` subscribers see
   it.
 
-  A disabled control sends nothing on a device, so neither does this: when
-  every `:button` or `:box` in the screen's tree (composites expanded) whose
-  `on_tap` carries `tag` has `disabled: true`, it returns `{:error, :disabled}`
-  and the screen gets no message. Those are the node types both platforms
-  disable; anything else, including a tag no such node carries, is sent. The
-  check renders the screen once on the device before sending, and a list's
-  item renderer isn't run for it. A node running a mob without the check sends
+  A disabled node sends nothing on a device, so neither does this: when every
+  node in the screen's tree (composites expanded) whose `on_tap` carries `tag`
+  has `disabled: true`, it returns `{:error, :disabled}` and the screen gets no
+  message. A tag no node carries is sent, and so is an `:anchored` panel's
+  `on_tap`, its outside-tap dismiss, which `disabled` doesn't stop. The check
+  renders the screen once on the device before sending, and a list's item
+  renderer isn't run for it. A node running a mob without the check sends
   unconditionally. To deliver the message regardless, use `send_message/2`.
 
       Mob.Test.tap(node, :save)
@@ -430,9 +430,10 @@ defmodule Mob.Test do
 
   @doc false
   # Runs on the device for tap/3. True when the current screen's tree, with
-  # composites expanded, has a :button or :box tapping `tag` and every one of
-  # them is disabled: then no native tap could produce `{:tap, tag}`. Other
-  # node types are left out because iOS fires their on_tap regardless.
+  # composites expanded, has a node tapping `tag` and every one of them is
+  # disabled: then no native tap could produce `{:tap, tag}`. An :anchored
+  # node's on_tap is its outside-tap dismiss, which neither platform gates on
+  # `disabled`, so it is left out.
   @spec __tap_disabled__(GenServer.server(), atom()) :: boolean()
   def __tap_disabled__(owner, tag) do
     with %{tree: tree} when is_map(tree) or is_list(tree) <- GenServer.call(owner, :inspect),
@@ -449,7 +450,7 @@ defmodule Mob.Test do
   defp tap_targets(%{type: type, props: props} = tree_node, tag, acc) when is_map(props) do
     acc =
       case props[:on_tap] do
-        {_pid, ^tag} when type in [:button, :box] -> [props | acc]
+        {_pid, ^tag} when type != :anchored -> [props | acc]
         _other -> acc
       end
 

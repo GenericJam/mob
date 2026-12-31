@@ -26,8 +26,11 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   it. iOS needs a native rebuild. Android needs a mob_new template newer than
   0.7.0 (see mob_new's changelog for what an existing app copies); with an
   older template the tap still fires.
-- **`Mob.Test.tap/2` doesn't tap a disabled control.** When every `:button`
-  or `:box` whose `on_tap` carries the tag has `disabled: true`, it returns
+- **iOS no longer fires `on_tap` on a disabled column, row, wrap, text, icon
+  or canvas.** Android already ignored taps on them, and on a disabled box on
+  both platforms. Needs a native rebuild.
+- **`Mob.Test.tap/2` doesn't tap a disabled node.** When every node whose
+  `on_tap` carries the tag has `disabled: true`, it returns
   `{:error, :disabled}` and the screen gets no message, as on a device.
   It reads the screen's tree on the device first, so the app needs this mob;
   an app on an older one gets the tap as before. `send_message/2` still
