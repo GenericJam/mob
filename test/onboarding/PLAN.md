@@ -34,17 +34,17 @@ Verify that a new user can go from zero to a running Mob app — on both iOS and
 
 | Dimension | Minimum | Maximum | Notes |
 |-----------|---------|---------|-------|
-| Elixir | 1.18.0 | 1.19.x (latest) | mob requires `~> 1.17`; keep min as 1.18 for forward safety |
-| OTP | 27.0 | 28.x (latest) | |
+| Elixir | 1.20.0 | 1.20.x (latest) | mob requires `~> 1.20` |
+| OTP | 27.0 | 29.x (latest) | OTP 29 matches the phone |
 | Hex | 2.0.0 | latest | |
 
 ### 2b. Package managers / environment types
 
 | Environment | Tool | Isolation mechanism |
 |-------------|------|---------------------|
-| `mise` | `mise use elixir@1.18.x` | `.mise.toml` in temp dir |
+| `mise` | `mise use elixir@1.20.x` | `.mise.toml` in temp dir |
 | `asdf` | `.tool-versions` file | `.tool-versions` in temp dir |
-| `homebrew` | `brew install elixir@1.18` | PATH manipulation |
+| `homebrew` | `brew install elixir@1.20` | PATH manipulation |
 | `nix` | `nix develop` with pinned flake | hermetic nix shell |
 
 The Nix environment is **highest priority** — it is the currently failing path and has distinct failure modes from all others (see §6).
@@ -71,11 +71,11 @@ Each cell is one independent test run. Priority order (most important first):
 
 | Run | Toolchain env | Elixir | OTP | iOS | Android |
 |-----|--------------|--------|-----|-----|---------|
-| A | nix | 1.18.x | 27 | ios-max | android-max |
-| B | mise | 1.19.x | 28 | ios-max | android-max |
-| C | mise | 1.18.x | 27 | ios-min | android-min |
-| D | asdf | 1.19.x | 28 | ios-max | android-max |
-| E | homebrew | 1.19.x | 28 | ios-max | — (Android only on Linux) |
+| A | nix | 1.20.x | 29 | ios-max | android-max |
+| B | mise | 1.20.x | 29 | ios-max | android-max |
+| C | mise | 1.20.0 | 27 | ios-min | android-min |
+| D | asdf | 1.20.x | 29 | ios-max | android-max |
+| E | homebrew | 1.20.x | 29 | ios-max | — (Android only on Linux) |
 
 Runs A and B must pass before a release. C validates minimum version support. D and E are regression guards.
 
@@ -195,7 +195,7 @@ The test is a single ExUnit suite (`test/onboarding/onboarding_test.exs`) that r
 ### Stage 0 — Prerequisite check
 
 ```
-assert_tool_present("elixir", min_version: "1.18.0")
+assert_tool_present("elixir", min_version: "1.20.0")
 assert_tool_present("mix")
 assert_tool_present("adb")         # Android only
 assert_tool_present("xcrun")       # iOS only
@@ -358,15 +358,15 @@ The Nix run uses a hermetic `flake.nix` that pins exact package versions:
 # test/onboarding/nix/flake.nix
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   };
   outputs = { self, nixpkgs }: {
     devShells.aarch64-darwin.default = let
       pkgs = nixpkgs.legacyPackages.aarch64-darwin;
     in pkgs.mkShell {
       buildInputs = [
-        pkgs.elixir_1_18
-        pkgs.erlang_27
+        pkgs.beam.packages.erlang_29.elixir_1_20
+        pkgs.beam.interpreters.erlang_29
         # Explicitly NOT including curl — forces :httpc / system curl usage
         pkgs.git
         pkgs.gnumake
@@ -395,7 +395,7 @@ assert_log_contains("OTP download", ~r/httpc|system curl/)
 # Verify Elixir path is current (not stale Nix store path)
 elixir_lib = :code.lib_dir(:elixir) |> Path.dirname()
 assert File.dir?(elixir_lib)
-assert String.contains?(elixir_lib, "elixir-1.18")
+assert String.contains?(elixir_lib, "elixir-1.20")
 ```
 
 ### 6c. Known Nix failure modes to detect
@@ -404,7 +404,7 @@ assert String.contains?(elixir_lib, "elixir-1.18")
 |---------|-----------|---------------|
 | Nix curl SSL error | OTP cache dir exists but empty / no `erts-*` | "OTP download failed. Try: `mix mob.install --use-system-curl`" |
 | Stale `elixir_lib` in mob.exs | `File.exists?(elixir_lib)` returns false | "elixir_lib path is stale — re-run `mix mob.install`" |
-| Old Elixir from Nix channel | `mix mob.doctor` Elixir version check fails | "Elixir 1.x found, 1.18+ required. Update your flake: `elixir_1_18`" |
+| Old Elixir from Nix channel | `mix mob.doctor` Elixir version check fails | "Elixir 1.x found, 1.20+ required. Update your flake: `elixir_1_20`" |
 | adb/xcrun not in Nix PATH | Stage 0 prerequisite check | "adb not found. Add `android-tools` to your Nix shell." |
 
 ---
@@ -433,7 +433,7 @@ test/onboarding/
 Run a specific environment:
 
 ```bash
-mix mob.onboarding_test --env nix --elixir 1.18 --otp 27 \
+mix mob.onboarding_test --env nix --elixir 1.20 --otp 29 \
                         --ios ios-min --android android-min
 ```
 
@@ -480,23 +480,23 @@ jobs:
         include:
           - run: A
             env: nix
-            elixir: "1.18"
-            otp: "27"
+            elixir: "1.20"
+            otp: "29"
             ios: ios-max
             android: android-max
             priority: critical
 
           - run: B
             env: mise
-            elixir: "1.19"
-            otp: "28"
+            elixir: "1.20"
+            otp: "29"
             ios: ios-max
             android: android-max
             priority: critical
 
           - run: C
             env: mise
-            elixir: "1.18"
+            elixir: "1.20.0"
             otp: "27"
             ios: ios-min
             android: android-min
@@ -504,8 +504,8 @@ jobs:
 
           - run: D
             env: asdf
-            elixir: "1.19"
-            otp: "28"
+            elixir: "1.20"
+            otp: "29"
             ios: ios-max
             android: android-max
             priority: standard
@@ -519,7 +519,7 @@ jobs:
         if: matrix.env == 'nix'
         uses: cachix/install-nix-action@v26
         with:
-          nix_path: nixpkgs=channel:nixos-24.05
+          nix_path: nixpkgs=channel:nixos-26.11
 
       - name: Install mise (non-Nix)
         if: matrix.env == 'mise'
@@ -568,7 +568,7 @@ jobs:
 Each step writes structured output to `$WORK_DIR/logs/<step>.log`. On failure, the runner prints:
 
 ```
-=== Onboarding Test FAILED — Run B (mise / Elixir 1.19 / OTP 28) ===
+=== Onboarding Test FAILED — Run B (mise / Elixir 1.20 / OTP 29) ===
 
 Failed at: Stage 3 — mix mob.install
 Duration:  47s

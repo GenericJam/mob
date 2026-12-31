@@ -21,12 +21,12 @@ covers this, and how to give an existing project its own iOS ID.
 
 - macOS
 - Xcode 26 or later (`xcode-select --install` for command-line tools)
-- Elixir 1.19 or later with Hex (`mix local.hex`). Erlang/OTP 29 with Elixir 1.20 matches the on-device runtime; `mix mob.doctor` fails below OTP 26.
+- Elixir 1.20 or later with Hex (`mix local.hex`), on Erlang/OTP 29 to match the phone (the phone runs the Elixir standard library from the machine you build on; Elixir 1.19 does not support OTP 29).
 - Zig 0.17.0 exactly: `mise install zig@0.17.0`
 - `mob_new` installed: `mix archive.install hex mob_new`
 
 A generated project's `.tool-versions` pins the versions Mob is tested with
-(Erlang 29.1.2, Elixir 1.20.0-otp-29, Java 17, Zig 0.17.0); `mise install` in
+(Erlang 29.1.2, Elixir 1.20.5-otp-29, Java 17, Zig 0.17.0); `mise install` in
 the project directory installs them.
 
 That's enough to run on the **iOS Simulator**. For a **physical iPhone**, you also need:
@@ -144,7 +144,7 @@ re-run `mix mob.provision` then deploy again.
 
 ### What you need
 
-- Elixir 1.19 or later with Hex (`mix local.hex`). Erlang/OTP 29 with Elixir 1.20 matches the on-device runtime; `mix mob.doctor` fails below OTP 26.
+- Elixir 1.20 or later with Hex (`mix local.hex`), on Erlang/OTP 29 to match the phone (the phone runs the Elixir standard library from the machine you build on; Elixir 1.19 does not support OTP 29).
 - Zig 0.17.0 exactly: `mise install zig@0.17.0`
 - `mob_new` installed: `mix archive.install hex mob_new`
 - Java 17–21 (`brew install --cask temurin` on macOS)
@@ -154,7 +154,7 @@ re-run `mix mob.provision` then deploy again.
   `sdkmanager --install "ndk;27.2.12479018"`
 
 A generated project's `.tool-versions` pins the versions Mob is tested with
-(Erlang 29.1.2, Elixir 1.20.0-otp-29, Java 17, Zig 0.17.0); `mise install` in
+(Erlang 29.1.2, Elixir 1.20.5-otp-29, Java 17, Zig 0.17.0); `mise install` in
 the project directory installs them.
 
 For a **physical Android device**: enable Developer Options and USB Debugging on the
@@ -610,7 +610,7 @@ each *would* land:
   * `ANDROID_HOME` — read from `android/local.properties` `sdk.dir`
 
 Quick recipe for a Nix user with Elixir from
-`pkgs.beam.packages.erlang_28.elixir_1_19`. Put this in `direnv` or
+`pkgs.beam.packages.erlang_29.elixir_1_20`. Put this in `direnv` or
 `shell.nix` so it loads on `cd`:
 
 ```sh

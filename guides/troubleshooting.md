@@ -53,8 +53,10 @@ Common issues encountered during development and how to resolve them.
 `no matching version found`, `invalid requirement`, or dependency resolution
 failures that look unrelated to your code.
 
-**Cause:** Mob requires Elixir 1.19 or later (`mob` and `mob_dev` declare
-`elixir: "~> 1.19"`). Older versions of Hex (pre-2.0)
+**Cause:** Mob requires Elixir 1.20 or later (`mob` declares
+`elixir: "~> 1.20"`), on Erlang/OTP 29 to match the phone: the phone runs the
+Elixir standard library from the machine you build on, and Elixir 1.19 does
+not support OTP 29. Older versions of Hex (pre-2.0)
 also have issues resolving some package requirements used by `mob_dev`.
 
 **Check:**
@@ -83,7 +85,7 @@ asdf install elixir latest && asdf global elixir latest
 # Homebrew
 brew upgrade elixir
 
-# Nix / nix-shell: update your shell.nix or flake.nix to use elixir_1_19
+# Nix / nix-shell: update your shell.nix or flake.nix to use elixir_1_20
 
 # Official installer: https://elixir-lang.org/install.html
 ```

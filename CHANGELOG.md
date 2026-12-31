@@ -10,6 +10,13 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Changed
+- **mob requires Elixir 1.20 or later** (`elixir: "~> 1.20"`, was `~> 1.19`).
+  The phone runs Erlang/OTP 29 and the Elixir standard library from the
+  machine you build on, and Elixir 1.19 doesn't support OTP 29. Build with
+  Elixir 1.20 on OTP 29 to match the phone; a generated project's
+  `.tool-versions` pins Elixir 1.20.5.
+
 ## [0.9.51] - 2026-12-31
 
 ### Added

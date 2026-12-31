@@ -5,7 +5,7 @@ defmodule Mob.MixProject do
     [
       app: :mob,
       version: "0.9.51",
-      elixir: "~> 1.19",
+      elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),
       compilers: compilers(Mix.env()) ++ Mix.compilers(),
@@ -281,7 +281,7 @@ defmodule Mob.MixProject do
       # deps.audit` (the app.start prefix starts the host app, which
       # transitively starts yaml_elixir via the runtime tree).
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
-      # Known Elixir 1.20-rc.4 dep warning (cosmetic, dev-only):
+      # Known Elixir 1.20 dep warning (cosmetic, dev-only):
       #   lib/mix_unused/filter.ex:61 — `_.._ inside match is deprecated`.
       # No upstream fix shipped yet (0.4.1 is latest, from 2024). Bump
       # this version + drop this comment once mix_unused ships a 1.20-clean
