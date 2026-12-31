@@ -30,6 +30,12 @@
 # hook is here to catch the 80% of breaks that the fast checks find.
 set -euo pipefail
 
+# Git runs hooks with GIT_DIR (and in a worktree GIT_INDEX_FILE etc.) set.
+# Anything the checks below run that calls git in another directory, such as
+# a test that does `git init` in a generated project, would then act on this
+# repo instead: `git init` re-initialised it as bare. Clear them.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
+
 # Suppress noisy OTP-28 regex warning so the hook output is clean.
 export ELIXIR_ERL_OPTIONS="-elixir ansi_enabled true"
 
