@@ -638,6 +638,16 @@ end
 defmodule Mob.TestTapDisabledTest do
   use ExUnit.Case, async: false
 
+  defmodule Kit do
+    # A composite whose only output is a disabled button tapping :archive.
+    def locked_button(props, _children, _ctx),
+      do: %{
+        type: :button,
+        props: %{text: "Archive", on_tap: props.on_tap, disabled: true},
+        children: []
+      }
+  end
+
   defmodule SaveScreen do
     use Mob.Screen
 
@@ -662,7 +672,10 @@ defmodule Mob.TestTapDisabledTest do
             props: %{text: "Off", on_tap: {pid, :shared}, disabled: true},
             children: []
           },
-          %{type: :box, props: %{on_tap: {pid, :shared}}, children: []}
+          %{type: :box, props: %{on_tap: {pid, :shared}}, children: []},
+          %{type: :demo_locked_button, props: %{on_tap: :archive}, children: []},
+          # iOS fires a text node's on_tap whatever `disabled` says.
+          %{type: :text, props: %{text: "x", on_tap: {pid, :note}, disabled: true}, children: []}
         ]
       }
     end
@@ -675,6 +688,12 @@ defmodule Mob.TestTapDisabledTest do
 
     def handle_info({:tap, :shared}, socket),
       do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 10))}
+
+    def handle_info({:tap, :archive}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 100))}
+
+    def handle_info({:tap, :note}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 1000))}
   end
 
   defmodule StubNif do
@@ -694,6 +713,8 @@ defmodule Mob.TestTapDisabledTest do
     end
 
     {:ok, _} = Mob.Test.ProcessHelpers.ensure_component_registry()
+    :ok = Mob.Composite.register(:demo_locked_button, {Kit, :locked_button})
+    on_exit(fn -> Mob.Composite.reset() end)
     {:ok, router} = Mob.Router.start_root(SaveScreen, %{}, nif: StubNif)
     on_exit(fn -> Mob.Test.ProcessHelpers.stop_root(router) end)
     :ok
@@ -716,5 +737,17 @@ defmodule Mob.TestTapDisabledTest do
     assert :ok = Mob.Test.tap(node(), :shared)
     Mob.Test.settle(node())
     assert Mob.Test.assigns(node()).saves == 10
+  end
+
+  test "tap/2 sees a disabled button a composite renders" do
+    assert {:error, :disabled} = Mob.Test.tap(node(), :archive)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 0
+  end
+
+  test "tap/2 sends to a disabled node type that iOS still fires" do
+    assert :ok = Mob.Test.tap(node(), :note)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 1000
   end
 end

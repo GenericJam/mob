@@ -398,10 +398,13 @@ defmodule Mob.Test do
   it.
 
   A disabled control sends nothing on a device, so neither does this: when
-  every node in the current tree whose `on_tap` carries `tag` has
-  `disabled: true`, it returns `{:error, :disabled}` and the screen gets no
-  message. A tag no node in the tree carries is still sent. To deliver the
-  message regardless, use `send_message/2`.
+  every `:button` or `:box` in the screen's tree (composites expanded) whose
+  `on_tap` carries `tag` has `disabled: true`, it returns `{:error, :disabled}`
+  and the screen gets no message. Those are the node types both platforms
+  disable; anything else, including a tag no such node carries, is sent. The
+  check renders the screen once on the device before sending, and a list's
+  item renderer isn't run for it. A node running a mob without the check sends
+  unconditionally. To deliver the message regardless, use `send_message/2`.
 
       Mob.Test.tap(node, :save)
       Mob.Test.tap(node, :open_detail)
@@ -411,29 +414,42 @@ defmodule Mob.Test do
   def tap(node, tag, opts \\ []) do
     target = owner(node, opts, "tap/2")
 
-    if disabled_tap?(:rpc.call(node, GenServer, :call, [target, :inspect]), tag) do
-      {:error, :disabled}
+    # Asked on the device, so the tree is expanded with the mob it runs. On a
+    # mob without __tap_disabled__/2 the call is a badrpc and the tap is sent,
+    # as before; asking the router for :inspect directly would not be safe
+    # there, since an owner without that clause crashes on it.
+    case :rpc.call(node, __MODULE__, :__tap_disabled__, [target, tag]) do
+      true ->
+        {:error, :disabled}
+
+      _enabled_or_older_mob ->
+        :rpc.call(node, Process, :send, [target, {:tap, tag}, []])
+        :ok
+    end
+  end
+
+  @doc false
+  # Runs on the device for tap/3. True when the current screen's tree, with
+  # composites expanded, has a :button or :box tapping `tag` and every one of
+  # them is disabled: then no native tap could produce `{:tap, tag}`. Other
+  # node types are left out because iOS fires their on_tap regardless.
+  @spec __tap_disabled__(GenServer.server(), atom()) :: boolean()
+  def __tap_disabled__(owner, tag) do
+    with %{tree: tree} when is_map(tree) or is_list(tree) <- GenServer.call(owner, :inspect),
+         screen when is_pid(screen) <- Mob.Router.get_screen_pid(owner) do
+      case tree |> Mob.Composite.expand(screen) |> tap_targets(tag, []) do
+        [] -> false
+        targets -> Enum.all?(targets, &(&1[:disabled] == true))
+      end
     else
-      :rpc.call(node, Process, :send, [target, {:tap, tag}, []])
-      :ok
+      _no_tree -> false
     end
   end
 
-  # True when the tree has a node tapping `tag` and every such node is
-  # disabled, which is when no native tap could produce `{:tap, tag}`.
-  defp disabled_tap?(%{tree: tree}, tag) do
-    case tap_targets(tree, tag, []) do
-      [] -> false
-      targets -> Enum.all?(targets, &(&1[:disabled] == true))
-    end
-  end
-
-  defp disabled_tap?(_no_tree, _tag), do: false
-
-  defp tap_targets(%{props: props} = tree_node, tag, acc) when is_map(props) do
+  defp tap_targets(%{type: type, props: props} = tree_node, tag, acc) when is_map(props) do
     acc =
       case props[:on_tap] do
-        {_pid, ^tag} -> [props | acc]
+        {_pid, ^tag} when type in [:button, :box] -> [props | acc]
         _other -> acc
       end
 
