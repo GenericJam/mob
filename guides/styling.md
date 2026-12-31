@@ -208,6 +208,12 @@ The prop name is `keyboard`, not `keyboard_type` — neither renderer reads
 | `text_content_type: :email_address` | `.textContentType(.emailAddress)` / `UITextContentType.emailAddress` | Not read |
 | `text_content_type: :telephone_number` | `.textContentType(.telephoneNumber)` / `UITextContentType.telephoneNumber` | Not read |
 | `on_compose` | UIKit `UITextField` marked-text observer (`lines` ignored) | Not read |
+| `autocapitalize: :none` (the only value) | `.textInputAutocapitalization(.never)` / `autocapitalizationType = .none`; unset keeps sentence capitals | `KeyboardCapitalization.None`; unset keeps Android's default |
+| `autocorrect: false` | `.autocorrectionDisabled()` / `autocorrectionType = .no` | `autoCorrectEnabled = false` |
+| `uppercase: true` | Caps keyboard, autocorrect off; typed, pasted and dictated text uppercased after the IME commits, before `max_length` | `KeyboardCapitalization.Characters`, autocorrect off; same rule in `onValueChange` |
+| `accessibility_label` | `.accessibilityLabel` (default: the placeholder) | `semantics { contentDescription }` |
+
+The `:email` and `:url` keyboards never autocapitalize or autocorrect.
 
 Unset or unrecognised `text_content_type` values pass `nil` on iOS (no hint).
 
@@ -336,6 +342,7 @@ screen or list with no `background` of its own sits on the page colour.
 | `value` | `isOn` binding initial value | `checked` state |
 | `on_change` | `.onChange(of: isOn)` → NIF | `onCheckedChange` → NIF |
 | `color` | Not applied | `SwitchDefaults.colors(checkedThumbColor:)` |
+| `width` | `.frame(minWidth:maxWidth:)` at that width, label at the leading edge, switch at the trailing one | Row width, same layout |
 
 ### `:slider`
 
