@@ -519,7 +519,7 @@ jobs:
         if: matrix.env == 'nix'
         uses: cachix/install-nix-action@v26
         with:
-          nix_path: nixpkgs=channel:nixos-24.05
+          nix_path: nixpkgs=channel:nixos-26.11
 
       - name: Install mise (non-Nix)
         if: matrix.env == 'mise'
