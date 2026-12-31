@@ -16,16 +16,24 @@ defmodule Mob.Storage.Android do
 
   `save_to_media_store/3` inserts a file into the Android media library
   so it appears in the Gallery, Music, or Files app. It is asynchronous —
-  the result arrives via `handle_info`:
+  the result arrives in the calling screen's `handle_info`:
 
       handle_info({:storage, :saved_to_library, path}, socket)
-      handle_info({:storage, :error, :save_to_library, reason}, socket)
+      handle_info({:storage, :error, reason}, socket)
 
-  `type` is `:image`, `:video`, or `:audio`. On API 29+ no permission is
-  needed for files the app created. On API 28 and below,
-  `WRITE_EXTERNAL_STORAGE` is required — add it via:
+  `reason` is `:save_failed` (the file can't be read, or the media library
+  refused it) or `:no_context` (Android had no app context to save with).
+  Note that the error has three elements, where
+  `Mob.Storage.Apple.save_to_photo_library/2` sends four:
+  `{:storage, :error, :save_to_library, reason}`. An app that saves on both
+  platforms matches both.
 
-      mix mob.enable media_store
+  Saves run one at a time and their results arrive in the order of the calls. A
+  long video takes a while to copy: don't write to the file until its result
+  has arrived.
+
+  Saving needs Android 10 (API 29) or later, and no permission there. On
+  Android 9 the result is `{:storage, :error, :save_failed}`.
   """
 
   @doc """
@@ -47,6 +55,13 @@ defmodule Mob.Storage.Android do
 
   `type` is `:image`, `:video`, or `:audio`. Defaults to `:auto`, which
   infers the type from the file extension.
+
+  The result arrives as a message (see "MediaStore" above). The call returns
+  before the file is copied, except in an app whose `MobBridge.kt` comes from an
+  older mob_new template and has no `mediaStoreSaves`: there the calling process
+  waits for the copy, and so do file IO, opening a screen and system back.
+
+  Android only: on iOS nothing is saved and no message is sent.
   """
   @spec save_to_media_store(Mob.Socket.t(), String.t(), atom()) :: Mob.Socket.t()
   def save_to_media_store(socket, path, type \\ :auto) do

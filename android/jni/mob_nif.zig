@@ -6695,7 +6695,9 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "storage_dir", .arity = 1, .fptr = nif_storage_dir, .flags = 0 },
     .{ .name = "storage_exclude_from_backup", .arity = 1, .fptr = nif_storage_exclude_from_backup, .flags = 0 },
     .{ .name = "storage_excluded_from_backup", .arity = 1, .fptr = nif_storage_excluded_from_backup, .flags = 0 },
-    .{ .name = "storage_save_to_media_store", .arity = 2, .fptr = nif_storage_save_to_media_store, .flags = 0 },
+    // Dirty: a MobBridge.kt without `mediaStoreSaves` (an older mob_new template)
+    // copies the whole file inside this call; one with it only opens the file.
+    .{ .name = "storage_save_to_media_store", .arity = 2, .fptr = nif_storage_save_to_media_store, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
     .{ .name = "storage_external_files_dir", .arity = 1, .fptr = nif_storage_external_files_dir, .flags = 0 },
     .{ .name = "storage_save_to_photo_library", .arity = 1, .fptr = nif_storage_save_to_photo_library, .flags = 0 },
     .{ .name = "alert_open", .arity = 6, .fptr = nif_alert_open, .flags = 0 },

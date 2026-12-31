@@ -1429,7 +1429,7 @@ Mob.Storage.Android.external_files_dir(:documents | :pictures | :music | :movies
 
 Mob.Storage.Android.save_to_media_store(socket, path, :auto | :image | :video | :audio)
 # Uses ContentValues + IS_PENDING pattern (API 29+, no permission needed for own files)
-# Result via handle_info: {:storage, :saved_to_library, path} | {:storage, :error, :save_to_library, reason}
+# Result via handle_info: {:storage, :saved_to_library, path} | {:storage, :error, :save_failed | :no_context}
 ```
 
 **`mix mob.enable` integration:** `file_sharing` feature adds `UIFileSharingEnabled` (iOS) and `FileProvider` (Android) to manifests. `photo_library` adds `NSPhotoLibraryAddUsageDescription` (iOS) / no permission needed (Android 29+).

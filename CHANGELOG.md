@@ -62,6 +62,23 @@ mob 0.10). There are no breaking API changes.
   Elixir 1.20 on OTP 29 to match the phone; a generated project's
   `.tool-versions` pins Elixir 1.20.5.
 
+### Fixed
+- **Saving to the Android media library no longer freezes the app.**
+  `Mob.Storage.Android.save_to_media_store/3` copied the whole file on the
+  BEAM's only scheduler (by default), so nothing else in the app ran until a
+  long video was copied. The call now uses a dirty IO scheduler, which helps
+  every app after a native rebuild, but there is only one: until the copy ends,
+  the calling screen, file IO, opening a screen and the system back gesture
+  still wait. With the template of the next mob_new none of them do, because the
+  copy runs on a thread of its own. An existing app copies the save functions
+  from it as mob_new's changelog describes; it must then leave a file it is
+  saving unchanged until the result has arrived.
+- **`Mob.Storage.Android` documents the error it really sends**,
+  `{:storage, :error, reason}` with `:save_failed` or `:no_context`, not the
+  four-element tuple that `Mob.Storage.Apple` sends. The messages have not
+  changed. The docs also no longer point to `mix mob.enable media_store`, which
+  does not exist, and say that saving needs Android 10.
+
 ## [0.9.51] - 2026-12-31
 
 ### Added
