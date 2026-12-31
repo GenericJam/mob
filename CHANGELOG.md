@@ -8,6 +8,18 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- **`throttle:` and `delta:` work on a screen that renders for each event.**
+  Every render built a new handler table that had forgotten when each handler
+  last sent something, so the next sample always went out. A screen that shows
+  what an `on_pinch`, `on_rotate`, `on_scroll`, `on_drag` or pointer handler
+  gave it got every sample, whatever it asked for, and rendered as often. The
+  state now carries over while a node keeps its handler, on Android and iOS; so
+  does the payload's `seq`, which went back to 0 at each render. Needs a native
+  rebuild.
+
 ## [0.10.0] - 2026-12-31
 
 A minor release because it requires Elixir 1.20. A three-part requirement

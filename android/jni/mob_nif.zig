@@ -42,6 +42,7 @@ const jni = @import("mob_zig.zig");
 const erts = @import("mob_erts.zig");
 const tap_handle_codec = @import("tap_handle_codec.zig");
 const touch_throttle = @import("touch_throttle.zig");
+const event_throttle = @import("event_throttle.zig");
 const event_drops = @import("event_drops.zig");
 const hinge_gate = @import("hinge_gate.zig");
 const fold_mapping = @import("fold_mapping.zig");
@@ -1164,6 +1165,7 @@ const TapHandle = extern struct {
     // rate", but a zeroed slot also means "never configured, use the default".
     // Mob.Event.Throttle documents `throttle: 0` and has a doctest for it, so
     // the one value a user reaches for was the one that could not be expressed.
+    // One of event_throttle.zig's values.
     throttle_configured: c_int,
     throttle_ms: c_int,
     debounce_ms: c_int,
@@ -1772,7 +1774,7 @@ pub export fn mob_set_throttle_config(
     erts.enif_mutex_lock(tap_mutex);
     defer erts.enif_mutex_unlock(tap_mutex);
     const h = resolveActiveTapLocked(handle) orelse return;
-    h.throttle_configured = 1;
+    h.throttle_configured = event_throttle.configured;
     h.throttle_ms = throttle_ms;
     h.debounce_ms = debounce_ms;
     h.delta_threshold = delta_threshold;
@@ -1792,35 +1794,12 @@ fn throttleCheck(handle: c_int, kind: event_drops.Kind, x: f64, y: f64, default_
         noteDrop(kind, event_drops.unresolved(handle), handle);
         return false;
     };
-    const due = throttleDueLocked(h, x, y, default_throttle_ms, default_delta);
+    // Decodes: resolveTapLocked just resolved it.
+    const current = tap_handle_codec.decode(handle).?.generation == tap_table_generations[tap_active];
+    const due = event_throttle.due(h, current, jni.nowNs(), x, y, default_throttle_ms, default_delta);
     erts.enif_mutex_unlock(tap_mutex);
     if (!due) event_drops.record(kind, .throttled);
     return due;
-}
-
-fn throttleDueLocked(h: *TapHandle, x: f64, y: f64, default_throttle_ms: i32, default_delta: f64) bool {
-    // An unconfigured slot takes the built-in default; a configured one takes
-    // what the app asked for, including 0 (raw) for either field.
-    const configured = h.throttle_configured != 0;
-    const throttle_ms: i32 = if (configured) h.throttle_ms else default_throttle_ms;
-    const delta_threshold: f64 = if (configured) h.delta_threshold else default_delta;
-
-    const now_ns = jni.nowNs();
-    const dx = x - h.last_x;
-    const dy = y - h.last_y;
-    const dist = @abs(dx) + @abs(dy);
-
-    if (h.last_emit_ns > 0 and throttle_ms > 0) {
-        const elapsed_ms = @divTrunc(now_ns - h.last_emit_ns, 1_000_000);
-        if (elapsed_ms < throttle_ms) return false;
-    }
-    if (h.last_emit_ns > 0 and dist < delta_threshold) return false;
-
-    h.last_emit_ns = now_ns;
-    h.last_x = x;
-    h.last_y = y;
-    h.seq +%= 1; // wrap on overflow; matches C's `++` on unsigned long long
-    return true;
 }
 
 inline fn isPhaseBoundary(phase: [*:0]const u8) bool {
@@ -2165,6 +2144,7 @@ export fn nif_set_root(
                         erts.enif_compare(prior.tag, current.tag) == 0)
                     {
                         current.identity_start_generation = prior.identity_start_generation;
+                        event_throttle.inherit(current, prior);
                     }
                 }
             }

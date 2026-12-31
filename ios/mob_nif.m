@@ -4482,8 +4482,17 @@ static ERL_NIF_TERM nif_set_root(ErlNifEnv *env, int argc, const ERL_NIF_TERM ar
         for (int slot = 0; slot < committed; slot++) {
             if (previous && slot < ts->handle_next && slot < prev_cap && previous[slot].tag_env &&
                 previous[slot].pid.pid == build[slot].pid.pid &&
-                enif_compare(previous[slot].tag, build[slot].tag) == 0)
+                enif_compare(previous[slot].tag, build[slot].tag) == 0) {
                 build[slot].identity_start_generation = previous[slot].identity_start_generation;
+                // When this handler last sent an event, and what. Starting over
+                // would let the next sample through, so a screen that renders in
+                // response to an event would never be rate-limited. The config
+                // itself was already set on this slot by the deserialiser.
+                build[slot].last_emit_ns = previous[slot].last_emit_ns;
+                build[slot].last_x = previous[slot].last_x;
+                build[slot].last_y = previous[slot].last_y;
+                build[slot].seq = previous[slot].seq;
+            }
         }
     }
     // Snapshot now, log after the mutex is released. NSLog writes synchronously
