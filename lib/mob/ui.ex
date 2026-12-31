@@ -102,13 +102,17 @@ defmodule Mob.UI do
   origin `:allow` doesn't cover; generated Android apps need mob_new 0.6.33's
   `MobBridge.kt`, `MobWebViewLifecycle.kt` and `build.gradle` for this.
 
+  On iOS, media marked `playsinline` (a YouTube embed: `playsinline=1`) plays
+  inline instead of fullscreen; media starts only after a user gesture.
+
   Props:
     * `:url` — URL to load (required)
     * `:allow` — list of URL-prefix strings, or a comma-separated string, that
       navigation is permitted to. `nil` and `""` allow every URL; an empty list
       blocks every URL. On iOS this applies to the initial load, later
       navigation (iframes included, so an embedded player needs its prefix
-      listed, e.g. `"https://www.youtube-nocookie.com/embed/"`), and
+      listed to load the player frame, e.g.
+      `"https://www.youtube-nocookie.com/embed/"`), and
       re-renders. Generated Android apps need the regenerated
       `MobBridge.kt` and `MobWebViewLifecycle.kt` from mob_new 0.6.25 to
       enforce the initial URL and updated `:allow` values; older generated
