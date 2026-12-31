@@ -1,10 +1,10 @@
 {
-  description = "Mob onboarding test environment — Nix path (pins Elixir 1.18 / OTP 27)";
+  description = "Mob onboarding test environment — Nix path (pins Elixir 1.20 / OTP 29)";
 
   inputs = {
-    # Pin to a specific nixpkgs commit that provides elixir_1_18 + erlang_27.
+    # Pin to a nixpkgs release that provides Elixir 1.20 + Erlang/OTP 29.
     # Update this hash after verifying a newer commit still passes the tests.
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -17,8 +17,8 @@
           name = "mob-onboarding-nix";
 
           buildInputs = [
-            pkgs.elixir_1_18   # 1.18.x built against OTP 27
-            pkgs.erlang_27
+            pkgs.beam.packages.erlang_29.elixir_1_20   # 1.20.x built against OTP 29
+            pkgs.beam.interpreters.erlang_29
             pkgs.git
             pkgs.gnumake
             pkgs.coreutils

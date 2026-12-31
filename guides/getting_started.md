@@ -610,7 +610,7 @@ each *would* land:
   * `ANDROID_HOME` — read from `android/local.properties` `sdk.dir`
 
 Quick recipe for a Nix user with Elixir from
-`pkgs.beam.packages.erlang_28.elixir_1_19`. Put this in `direnv` or
+`pkgs.beam.packages.erlang_29.elixir_1_20`. Put this in `direnv` or
 `shell.nix` so it loads on `cd`:
 
 ```sh
