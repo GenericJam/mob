@@ -8,14 +8,22 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
-## [Unreleased]
+## [0.10.0] - 2026-12-31
+
+A minor release because it requires Elixir 1.20. A three-part requirement
+such as `{:mob, "~> 0.9.51"}`, which mob_new 0.6.x generated, doesn't pick it
+up, so an app on Elixir 1.19 stays on 0.9.x; a two-part `{:mob, "~> 0.9"}`
+does, so an app still on Elixir 1.19 should pin `~> 0.9.51`. To upgrade, move
+to Elixir 1.20, then change the deps to `{:mob, "~> 0.10.0"}` and
+`{:mob_dev, "~> 0.8.0", only: :dev, runtime: false}` (mob_dev 0.8 requires
+mob 0.10). There are no breaking API changes.
 
 ### Added
 - **`<Image>` takes `grayscale` and `tint`**, also with `zoomable`.
   `grayscale={true}` draws the picture in shades of grey; `tint` is a color
   (theme token, palette atom or ARGB integer) multiplied over it. Together they
   draw a photo in shades of one color, for example for a night mode. iOS needs
-  a native rebuild. Android needs mob_new 0.6.38's template: an existing
+  a native rebuild. Android needs mob_new 0.7.0's template: an existing
   app copies `MobImageColor.kt` and the image code in `MobBridge.kt` from it;
   older templates ignore both props.
 

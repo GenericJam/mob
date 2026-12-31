@@ -32,7 +32,7 @@ Add to `mix.exs`:
 
 ```elixir
 def deps do
-  [{:mob, "~> 0.9"}]
+  [{:mob, "~> 0.10"}]
 end
 ```
 
