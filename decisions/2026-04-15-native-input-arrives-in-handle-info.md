@@ -47,8 +47,10 @@ message shape, not a new callback.
 - It differs from LiveView. `guides/coming_from_liveview.md` maps the two.
 - The default `handle_info/2` ignores messages it doesn't know, so a mistyped tag
   does nothing, and the screen's code hears nothing about it. The framework still
-  records the tap: its receipt reads `:inert` (`Mob.Agent.Receipt`).
+  records the tap: on a screen that renders, its receipt reads `:inert`
+  (`Mob.Agent.Receipt`).
   `handle_event/3` raises when unhandled.
-- Exceptions since: `handle_async/3` (`2026-10-09-screen-async-tasks.md`) and
-  `handle_back/1` (`2026-12-04-handle-back-callback.md`), which the router calls
-  because it needs an answer.
+- Exceptions since: `handle_async/3` (`2026-10-09-screen-async-tasks.md`), which
+  `Mob.Screen.Server` calls when a task's result arrives, and `handle_back/1`
+  (`2026-12-04-handle-back-callback.md`), which the router calls because it needs
+  an answer.
