@@ -8,7 +8,7 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ---
 
-## [Unreleased]
+## [0.10.1] - 2026-12-31
 
 ### Fixed
 - **`throttle:` and `delta:` work on a screen that renders for each event.**
@@ -23,9 +23,9 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   ignored, so the button looked enabled and its `on_tap` still fired. It is
   now drawn at 38% opacity, sends nothing when tapped, and is announced as
   dimmed by VoiceOver and TalkBack; turning `disabled` off again re-enables
-  it. iOS needs a native rebuild. Android needs a mob_new template newer than
-  0.7.0 (see mob_new's changelog for what an existing app copies); with an
-  older template the tap still fires.
+  it. iOS needs a native rebuild. Android needs mob_new 0.7.1's template (see
+  mob_new's changelog for what an existing app copies); with an older
+  template the tap still fires.
 - **iOS no longer fires `on_tap` on a disabled column, row, wrap, text, icon
   or canvas.** Android already ignored taps on them, and on a disabled box on
   both platforms. Needs a native rebuild.
