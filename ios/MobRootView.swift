@@ -1835,7 +1835,9 @@ private struct MobWKWebView: UIViewRepresentable {
         context.coordinator.sceneId = sceneId
         let config = WKWebViewConfiguration()
         // Media plays where the page puts it (an inline embed stays in its
-        // card, as on Android) and only when the user starts it.
+        // card, as on Android) instead of jumping to fullscreen. Requiring a
+        // user tap to start (`.all`) is already the iOS default; it is set
+        // here so the behaviour is explicit.
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.userContentController.add(context.coordinator, name: "mob")
@@ -1911,12 +1913,6 @@ private struct MobWKWebView: UIViewRepresentable {
                      decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = action.request.url?.absoluteString else {
-                decisionHandler(.allow); return
-            }
-            // `allow` governs the page and new windows, not the page's own
-            // iframes (an embed provider's player). A nil target frame is
-            // target=_blank or window.open, which stays checked.
-            if let target = action.targetFrame, !target.isMainFrame {
                 decisionHandler(.allow); return
             }
             if lifecycle.request.allows(url) {

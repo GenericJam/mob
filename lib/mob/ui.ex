@@ -107,7 +107,9 @@ defmodule Mob.UI do
     * `:allow` — list of URL-prefix strings, or a comma-separated string, that
       navigation is permitted to. `nil` and `""` allow every URL; an empty list
       blocks every URL. On iOS this applies to the initial load, later
-      navigation, and re-renders. Generated Android apps need the regenerated
+      navigation (iframes included, so an embedded player needs its prefix
+      listed, e.g. `"https://www.youtube-nocookie.com/embed/"`), and
+      re-renders. Generated Android apps need the regenerated
       `MobBridge.kt` and `MobWebViewLifecycle.kt` from mob_new 0.6.25 to
       enforce the initial URL and updated `:allow` values; older generated
       bridges check only later navigation against the value captured at mount.
