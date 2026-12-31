@@ -319,20 +319,25 @@ defmodule Mob.Dist do
   def stop do
     if Node.alive?() do
       Enum.each(Node.list(), &Node.disconnect/1)
-      :net_kernel.stop()
-      await_not_alive(@stop_wait_ms)
+      # A node started with -name/-sname on the command line (every iOS dev
+      # build) can't be stopped: :net_kernel.stop/0 returns
+      # {:error, :not_allowed} and the node stays up, so only wait when the
+      # stop actually happened.
+      if :net_kernel.stop() == :ok do
+        await_not_alive(System.monotonic_time(:millisecond) + @stop_wait_ms)
+      end
     end
 
     :ok
   end
 
-  # :net_kernel.stop/0 returns before the runtime drops the node name, so
-  # Node.alive?/0 can still be true for a moment, and a Node.start/2 straight
-  # after would see the old node.
-  defp await_not_alive(remaining_ms) do
-    if Node.alive?() and remaining_ms > 0 do
+  # Guards against Node.alive?/0 still being true right after a successful
+  # :net_kernel.stop/0, which would make a Node.start/2 straight after see the
+  # old node.
+  defp await_not_alive(deadline_ms) do
+    if Node.alive?() and System.monotonic_time(:millisecond) < deadline_ms do
       Process.sleep(5)
-      await_not_alive(remaining_ms - 5)
+      await_not_alive(deadline_ms)
     end
   end
 

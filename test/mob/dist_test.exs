@@ -36,6 +36,13 @@ defmodule Mob.DistTest do
     port
   end
 
+  # Runs Mob.Dist.stop/0 on the peer; returns its result and how long it took.
+  defp stop_on_peer(peer) do
+    started = System.monotonic_time(:millisecond)
+    result = :peer.call(peer, Mob.Dist, :stop, [], 2_000)
+    {result, System.monotonic_time(:millisecond) - started}
+  end
+
   describe "stop/0" do
     test "returns :ok when distribution is not running" do
       if not Node.alive?() do
@@ -48,8 +55,10 @@ defmodule Mob.DistTest do
       unless was_alive, do: ensure_distributed(:"mob_dist_test@127.0.0.1")
 
       assert Node.alive?()
+      started = System.monotonic_time(:millisecond)
       assert Mob.Dist.stop() == :ok
       assert not Node.alive?()
+      assert System.monotonic_time(:millisecond) - started < 1_000
     end
 
     test "is idempotent — calling stop/0 twice is safe" do
@@ -57,6 +66,32 @@ defmodule Mob.DistTest do
 
       assert Mob.Dist.stop() == :ok
       assert Mob.Dist.stop() == :ok
+    end
+
+    # A node started with -name on the command line (every iOS dev build)
+    # refuses :net_kernel.stop/0 with {:error, :not_allowed} and stays up;
+    # stop/0 must return at once instead of waiting for it to go down.
+    #
+    # The peer is driven over stdio rather than distribution: stop/0
+    # disconnects every node, which would cut a dist-controlled peer loose.
+    test "returns at once and leaves the node up when distribution came from the command line" do
+      {:ok, peer, _node} =
+        :peer.start_link(%{
+          name: :peer.random_name(~c"mob_dist_cli"),
+          host: ~c"127.0.0.1",
+          longnames: true,
+          connection: :standard_io
+        })
+
+      try do
+        :ok = :peer.call(peer, :code, :add_paths, [:code.get_path()])
+
+        assert {:ok, elapsed} = stop_on_peer(peer)
+        assert elapsed < 1_000, "stop/0 took #{elapsed} ms on a node it cannot stop"
+        assert :peer.call(peer, Node, :alive?, []) == true
+      after
+        :peer.stop(peer)
+      end
     end
 
     test "disconnects connected nodes before stopping" do
