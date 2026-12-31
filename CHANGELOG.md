@@ -19,6 +19,14 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   prefix (e.g. `https://www.youtube-nocookie.com/embed/`) to use its player.
   Needs a native rebuild. (thanks @xtian, #317)
 
+### Fixed
+- **`Mob.Dist.stop/0` waits for the distribution it stopped to go down.**
+  It now waits up to 5 s for `Node.alive?/0` to turn false, so a `Node.start/2`
+  straight after cannot find the old node still up. A node whose distribution
+  came from the command line (`-name`/`-sname`, as in iOS development builds)
+  cannot be stopped; there `stop/0` still returns at once and leaves the node
+  running. (thanks @xtian, #316)
+
 ## [0.9.50] - 2026-12-31
 
 ### Fixed

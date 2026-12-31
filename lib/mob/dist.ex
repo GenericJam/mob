@@ -70,6 +70,7 @@ defmodule Mob.Dist do
   """
 
   @default_delay 3_000
+  @stop_wait_ms 5_000
   @legacy_cookie :mob_secret
   @cookie_file "mob_dist_cookie"
 
@@ -318,10 +319,26 @@ defmodule Mob.Dist do
   def stop do
     if Node.alive?() do
       Enum.each(Node.list(), &Node.disconnect/1)
-      :net_kernel.stop()
+      # A node started with -name/-sname on the command line (every iOS dev
+      # build) can't be stopped: :net_kernel.stop/0 returns
+      # {:error, :not_allowed} and the node stays up, so only wait when the
+      # stop actually happened.
+      if :net_kernel.stop() == :ok do
+        await_not_alive(System.monotonic_time(:millisecond) + @stop_wait_ms)
+      end
     end
 
     :ok
+  end
+
+  # Guards against Node.alive?/0 still being true right after a successful
+  # :net_kernel.stop/0, which would make a Node.start/2 straight after see the
+  # old node.
+  defp await_not_alive(deadline_ms) do
+    if Node.alive?() and System.monotonic_time(:millisecond) < deadline_ms do
+      Process.sleep(5)
+      await_not_alive(deadline_ms)
+    end
   end
 
   @doc false
