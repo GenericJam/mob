@@ -327,6 +327,7 @@ pub const BridgeMethods = extern struct {
     vendor_usb_request_permission: jni.JMethodID = null,
     vendor_usb_open: jni.JMethodID = null,
     vendor_usb_bulk_write: jni.JMethodID = null,
+    vendor_usb_control_transfer: jni.JMethodID = null,
     vendor_usb_start_reading: jni.JMethodID = null,
     vendor_usb_stop_reading: jni.JMethodID = null,
     vendor_usb_close: jni.JMethodID = null,
@@ -3640,7 +3641,7 @@ fn sendAlertAnswer(pid: *erts.ErlNifPid, comptime tag: [:0]const u8, id: jni.JLo
 
 // ── Mob.Peripheral.VendorUsb delivery functions ──────────────────────────
 //
-// Six typed delivery functions, called from beam_jni.c's
+// Typed delivery functions, called from beam_jni.c's
 // Java_..._MobBridge_nativeDeliverVendorUsb* thunks when Kotlin-side USB
 // events fire (enumeration result, permission grant/deny, device opened,
 // inbound chunk, write completion, lifecycle events). They build a
@@ -3730,6 +3731,14 @@ pub export fn mob_deliver_vendor_usb_opened(jpid: jni.JLong, session: c_int, dev
 }
 
 pub export fn mob_deliver_vendor_usb_data(jpid: jni.JLong, session: c_int, bytes: ?[*]const u8, nbytes: usize) callconv(.c) void {
+    deliverVendorUsbBytes(jpid, "data", session, bytes, nbytes);
+}
+
+pub export fn mob_deliver_vendor_usb_control_complete(jpid: jni.JLong, session: c_int, bytes: ?[*]const u8, nbytes: usize) callconv(.c) void {
+    deliverVendorUsbBytes(jpid, "control_complete", session, bytes, nbytes);
+}
+
+fn deliverVendorUsbBytes(jpid: jni.JLong, tag: [*:0]const u8, session: c_int, bytes: ?[*]const u8, nbytes: usize) void {
     var pid = pidFromLong(jpid);
     const env = erts.enif_alloc_env() orelse return;
     defer erts.enif_free_env(env);
@@ -3743,7 +3752,7 @@ pub export fn mob_deliver_vendor_usb_data(jpid: jni.JLong, session: c_int, bytes
     const msg = erts.makeTuple(env, .{
         erts.atom(env, "peripheral"),
         erts.atom(env, "vendor_usb"),
-        erts.atom(env, "data"),
+        erts.enif_make_atom(env, tag),
         vendorUsbSessionTerm(env, session),
         erts.enif_make_binary(env, &db),
     });
@@ -5511,9 +5520,15 @@ export fn nif_device_lock_orientation(
 // mob_deliver_vendor_usb_* exports above, which Kotlin invokes from its
 // USB receiver / reader thread through the beam_jni.c thunks.
 //
-// bulk_write is marked DIRTY_IO in the NIF table because it does a
-// blocking copy of up to 16 KiB into a Java byte[] + a synchronous
-// Kotlin static call that ends up in UsbDeviceConnection.bulkTransfer.
+// bulk_write and control_transfer copy their bytes into a Java byte[] and
+// return; Kotlin queues the transfer on the session's own thread. Only
+// stop_reading waits, for the reads still with the kernel to come back, so
+// it alone runs on a dirty IO scheduler.
+
+/// Mob.VendorUsb checks payload sizes before calling; these bounds keep a
+/// direct :mob_nif call from overflowing the jsize below.
+const vendor_usb_max_write_bytes = 16 * 1024;
+const vendor_usb_max_control_bytes = 4096;
 
 /// Sentinel-style guard: if `method` is null (MobBridge.kt doesn't have
 /// the matching vendor_usb_* @JvmStatic), send a single
@@ -5592,6 +5607,7 @@ export fn nif_vendor_usb_bulk_write(
     var session: c_int = 0;
     if (erts.enif_get_int(env, argv[0], &session) == 0) return erts.badarg(env);
     const bin = getBinOrIolist(env, argv[1]) orelse return erts.badarg(env);
+    if (bin.size > vendor_usb_max_write_bytes) return erts.badarg(env);
     var timeout_ms: c_int = 1000;
     if (erts.enif_get_int(env, argv[2], &timeout_ms) == 0) return erts.badarg(env);
 
@@ -5625,6 +5641,50 @@ export fn nif_vendor_usb_bulk_write(
         );
         jni.deleteLocalRef(jenv, jbytes);
     }
+    return erts.ok(env);
+}
+
+export fn nif_vendor_usb_control_transfer(
+    env: ?*erts.ErlNifEnv,
+    argc: c_int,
+    argv: [*]const erts.ERL_NIF_TERM,
+) callconv(.c) erts.ERL_NIF_TERM {
+    _ = argc;
+    if (Bridge.vendor_usb_control_transfer == null) return vendorUsbUnsupported(env);
+    // session, request type, request, value, index, then length and timeout
+    // on the other side of the data.
+    var ints: [7]c_int = undefined;
+    for ([_]usize{ 0, 1, 2, 3, 4, 6, 7 }, 0..) |arg, i| {
+        if (erts.enif_get_int(env, argv[arg], &ints[i]) == 0) return erts.badarg(env);
+    }
+    const bin = getBinOrIolist(env, argv[5]) orelse return erts.badarg(env);
+    if (bin.size > vendor_usb_max_control_bytes) return erts.badarg(env);
+
+    var pid: erts.ErlNifPid = undefined;
+    _ = erts.enif_self(env, &pid);
+
+    var attached: c_int = 0;
+    const jenv = get_jenv(&attached) orelse return erts.atom(env, "error");
+    defer detachIfAttached(attached);
+
+    const size: jni.JSize = @intCast(bin.size);
+    const jbytes = jni.newByteArray(jenv, size) orelse return erts.atom(env, "error");
+    defer jni.deleteLocalRef(jenv, jbytes);
+    jni.setByteArrayRegion(jenv, jbytes, 0, size, @ptrCast(bin.data));
+    jenv.*.CallStaticVoidMethod.?(
+        jenv,
+        Bridge.cls,
+        Bridge.vendor_usb_control_transfer,
+        pidToJlong(pid),
+        @as(jni.JInt, ints[0]),
+        @as(jni.JInt, ints[1]),
+        @as(jni.JInt, ints[2]),
+        @as(jni.JInt, ints[3]),
+        @as(jni.JInt, ints[4]),
+        jbytes,
+        @as(jni.JInt, ints[5]),
+        @as(jni.JInt, ints[6]),
+    );
     return erts.ok(env);
 }
 
@@ -6395,6 +6455,7 @@ fn nifLoad(env: ?*erts.ErlNifEnv, priv: *?*anyopaque, info: erts.ERL_NIF_TERM) c
     cacheOptional(jenv, "vendor_usb_request_permission", "(JLjava/lang/String;)V", &Bridge.vendor_usb_request_permission);
     cacheOptional(jenv, "vendor_usb_open", "(JLjava/lang/String;)V", &Bridge.vendor_usb_open);
     cacheOptional(jenv, "vendor_usb_bulk_write", "(JI[BI)V", &Bridge.vendor_usb_bulk_write);
+    cacheOptional(jenv, "vendor_usb_control_transfer", "(JIIIII[BII)V", &Bridge.vendor_usb_control_transfer);
     cacheOptional(jenv, "vendor_usb_start_reading", "(JII)V", &Bridge.vendor_usb_start_reading);
     cacheOptional(jenv, "vendor_usb_stop_reading", "(I)V", &Bridge.vendor_usb_stop_reading);
     cacheOptional(jenv, "vendor_usb_close", "(I)V", &Bridge.vendor_usb_close);
@@ -6687,9 +6748,10 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "vendor_usb_list_devices", .arity = 1, .fptr = nif_vendor_usb_list_devices, .flags = 0 },
     .{ .name = "vendor_usb_request_permission", .arity = 1, .fptr = nif_vendor_usb_request_permission, .flags = 0 },
     .{ .name = "vendor_usb_open", .arity = 1, .fptr = nif_vendor_usb_open, .flags = 0 },
-    .{ .name = "vendor_usb_bulk_write", .arity = 3, .fptr = nif_vendor_usb_bulk_write, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
+    .{ .name = "vendor_usb_bulk_write", .arity = 3, .fptr = nif_vendor_usb_bulk_write, .flags = 0 },
+    .{ .name = "vendor_usb_control_transfer", .arity = 8, .fptr = nif_vendor_usb_control_transfer, .flags = 0 },
     .{ .name = "vendor_usb_start_reading", .arity = 2, .fptr = nif_vendor_usb_start_reading, .flags = 0 },
-    .{ .name = "vendor_usb_stop_reading", .arity = 1, .fptr = nif_vendor_usb_stop_reading, .flags = 0 },
+    .{ .name = "vendor_usb_stop_reading", .arity = 1, .fptr = nif_vendor_usb_stop_reading, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
     .{ .name = "vendor_usb_close", .arity = 1, .fptr = nif_vendor_usb_close, .flags = 0 },
     // ── Mob.Bt (Bluetooth Classic) — extracted to the mob_bluetooth plugin ──
     // ── Mob.DNS (in-process IPv4 resolver via Bionic getaddrinfo) ────────

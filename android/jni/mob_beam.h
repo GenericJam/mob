@@ -187,6 +187,8 @@ void mob_deliver_vendor_usb_permission(jlong pid, int granted, const char *devic
 void mob_deliver_vendor_usb_opened(jlong pid, int session, const char *device_json);
 void mob_deliver_vendor_usb_data(jlong pid, int session, const uint8_t *bytes, size_t nbytes);
 void mob_deliver_vendor_usb_write_complete(jlong pid, int session, int bytes_written);
+void mob_deliver_vendor_usb_control_complete(jlong pid, int session, const uint8_t *bytes,
+                                             size_t nbytes);
 void mob_deliver_vendor_usb_event(jlong pid, int session,
                                   const char *tag,     // "closed" | "disconnected" | "error"
                                   const char *reason); // atom-safe ASCII or NULL

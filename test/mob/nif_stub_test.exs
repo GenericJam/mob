@@ -116,8 +116,9 @@ defmodule Mob.NifStubTest do
         ~r/^#{Regex.escape(name_str)}\(\)\s*->\s*erlang:nif_error\(not_loaded\)\.$/m
       else
         # Match `name(_A1, _A2, ...)` with exactly `arity` underscore-prefixed args.
+        # erlfmt wraps long argument lists over several lines.
         args = Enum.map(1..arity, fn _ -> "_[A-Za-z0-9_]*" end) |> Enum.join(",\\s*")
-        ~r/^#{Regex.escape(name_str)}\(#{args}\)\s*->\s*erlang:nif_error\(not_loaded\)\.$/m
+        ~r/^#{Regex.escape(name_str)}\(\s*#{args}\s*\)\s*->\s*erlang:nif_error\(not_loaded\)\.$/m
       end
 
     Regex.match?(pattern, src)

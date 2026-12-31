@@ -145,6 +145,7 @@
     vendor_usb_request_permission/1,
     vendor_usb_open/1,
     vendor_usb_bulk_write/3,
+    vendor_usb_control_transfer/8,
     vendor_usb_start_reading/2,
     vendor_usb_stop_reading/1,
     vendor_usb_close/1,
@@ -328,6 +329,7 @@
     vendor_usb_request_permission/1,
     vendor_usb_open/1,
     vendor_usb_bulk_write/3,
+    vendor_usb_control_transfer/8,
     vendor_usb_start_reading/2,
     vendor_usb_stop_reading/1,
     vendor_usb_close/1,
@@ -585,6 +587,10 @@ vendor_usb_list_devices(_FilterJson) -> erlang:nif_error(not_loaded).
 vendor_usb_request_permission(_Ref) -> erlang:nif_error(not_loaded).
 vendor_usb_open(_OptsJson) -> erlang:nif_error(not_loaded).
 vendor_usb_bulk_write(_Session, _Bytes, _TimeoutMs) -> erlang:nif_error(not_loaded).
+vendor_usb_control_transfer(
+    _Session, _RequestType, _Request, _Value, _Index, _Data, _Length, _TimeoutMs
+) ->
+    erlang:nif_error(not_loaded).
 vendor_usb_start_reading(_Session, _ChunkBytes) -> erlang:nif_error(not_loaded).
 vendor_usb_stop_reading(_Session) -> erlang:nif_error(not_loaded).
 vendor_usb_close(_Session) -> erlang:nif_error(not_loaded).

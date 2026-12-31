@@ -10,6 +10,18 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Added
+- **`Mob.VendorUsb.control_transfer/5`** makes USB control transfers, for
+  example the class request that resets a camera that stopped answering. Up
+  to 4 KiB each way. Options out of range, or `:data`/`:length` that don't
+  match the direction, answer `:invalid_control_transfer` (oversized `:data`
+  `:payload_too_large`) without reaching the device.
+  Needs the Android template of the next mob_new: an existing app copies
+  `MobBridge.kt`, the new `MobUsbSession.kt` and `beam_jni.c` from it (under
+  `android/app/src/main/`). Apps on an older template get `:unsupported`.
+- **`Mob.VendorUsb.normalize_message/1` is documented**, for processes other
+  than screens that use USB.
+
 ### Changed
 - **iOS web views can play media inline.** A `<video playsinline>` (or a
   YouTube embed with `playsinline=1`) now plays where the page puts it, as on
@@ -18,6 +30,15 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   checking iframe navigations against `allow`, so list an embed provider's
   prefix (e.g. `https://www.youtube-nocookie.com/embed/`) to use its player.
   Needs a native rebuild. (thanks @xtian, #317)
+- `Mob.VendorUsb.start_reading/3` reads up to 16 KiB per message by default
+  instead of 4 KiB.
+- `Mob.VendorUsb.bulk_write/4` refuses `:timeout_ms` outside `1..60_000` with
+  an `:invalid_timeout` error event. `0` meant "wait forever" to Android, which
+  now that a session's transfers run one at a time would hold up every later
+  one and `close/2`.
+- `Mob.VendorUsb.stop_reading/2` runs on a dirty IO scheduler. With the next
+  mob_new's template it returns once the last reads are back, so no `:data`
+  follows it; `bulk_write/4`, which never waited, is no longer dirty.
 
 ### Fixed
 - **`Mob.Dist.stop/0` waits for the distribution it stopped to go down.**
