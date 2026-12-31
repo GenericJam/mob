@@ -152,7 +152,7 @@ and orthogonal — composition over a fat component library.
 | Bluetooth Low Energy (BLE) | 🟡 | ✓ | ✓ | `MobBluetooth.Le` (`mob_bluetooth` plugin) — GATT **peripheral** role (advertise + notify + receive writes), iOS + Android. iOS can also scan (`MobBluetooth.ble_scan/2`); connecting to peripherals (BLE central) is a future addition |
 | NFC | ✅ | ✓ | ✓ | `mob_nfc` plugin — read/write NDEF tags, raw tag UIDs (CoreNFC / `NfcAdapter`); tag emulation (HCE) is Android-only |
 | WiFi info / scanning | ❌ | — | — | Plugin candidate; OS restrictions apply |
-| USB host | ✅ | n/a | ✓ | `Mob.VendorUsb` — bulk read/write, custom devices |
+| USB host | ✅ | n/a | ✓ | `Mob.VendorUsb` — bulk read/write, control transfers, custom devices |
 | WebSocket client | 🟡 | n/a | n/a | Use Elixir libs directly (e.g. `:gun`) |
 | HTTP client | 🟡 | n/a | n/a | Use Elixir libs (`:req`, `:finch`) |
 | File upload progress | ❌ | — | — | Plugin candidate |

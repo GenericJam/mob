@@ -10734,7 +10734,7 @@ static void mob_adopt_frame_ids(NSSet<NSString *> *liveIds) {
 // ── Mob.Peripheral.VendorUsb (iOS stubs) ──────────────────────────────────────
 //
 // iOS exposes no public USB-host API equivalent to Android's UsbManager.
-// All seven NIFs below send {:peripheral, :vendor_usb, :error, nil, :unsupported}
+// The NIFs below send {:peripheral, :vendor_usb, :error, nil, :unsupported}
 // back to the caller and return :ok. Cross-platform screens see the error
 // event and degrade gracefully via Mob.Peripheral.capabilities/0.
 
@@ -10777,6 +10777,16 @@ static ERL_NIF_TERM nif_vendor_usb_open(ErlNifEnv *env, int argc, const ERL_NIF_
 }
 
 static ERL_NIF_TERM nif_vendor_usb_bulk_write(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+    (void)argc;
+    (void)argv;
+    ErlNifPid pid;
+    enif_self(env, &pid);
+    send_vendor_usb_unsupported(pid);
+    return enif_make_atom(env, "ok");
+}
+
+static ERL_NIF_TERM nif_vendor_usb_control_transfer(ErlNifEnv *env, int argc,
+                                                    const ERL_NIF_TERM argv[]) {
     (void)argc;
     (void)argv;
     ErlNifPid pid;
@@ -11292,6 +11302,7 @@ static ErlNifFunc nif_funcs[] = {
     {"vendor_usb_request_permission", 1, nif_vendor_usb_request_permission, 0},
     {"vendor_usb_open", 1, nif_vendor_usb_open, 0},
     {"vendor_usb_bulk_write", 3, nif_vendor_usb_bulk_write, 0},
+    {"vendor_usb_control_transfer", 8, nif_vendor_usb_control_transfer, 0},
     {"vendor_usb_start_reading", 2, nif_vendor_usb_start_reading, 0},
     {"vendor_usb_stop_reading", 1, nif_vendor_usb_stop_reading, 0},
     {"vendor_usb_close", 1, nif_vendor_usb_close, 0},

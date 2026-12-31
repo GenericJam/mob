@@ -22,6 +22,8 @@ defmodule Mob.VendorUsb do
                             {:peripheral, :vendor_usb, :error, nil, reason}
   bulk_write/4            → {:peripheral, :vendor_usb, :write_complete, session, %{bytes: n}}
                             (or :error for failures)
+  control_transfer/5      → {:peripheral, :vendor_usb, :control_complete, session, binary}
+                            (or :error for failures)
   start_reading/3         → {:peripheral, :vendor_usb, :data, session, binary}
                             (delivered repeatedly; use stop_reading/2 to halt)
   stop_reading/2
@@ -81,6 +83,24 @@ defmodule Mob.VendorUsb do
         end
       end
 
+  ## From a process that isn't a screen
+
+  Events go to the process that made the call. A `Mob.Screen` gets them as
+  documented here. Any other process, say a `GenServer` that owns the session,
+  gets the device records still encoded and passes each event through
+  `normalize_message/1` first:
+
+      def handle_info({:peripheral, :vendor_usb, _, _, _} = event, state) do
+        event |> Mob.VendorUsb.normalize_message() |> handle_usb(state)
+      end
+
+  The calls only pass the socket through, so such a process gives them `nil`.
+
+  ## Order
+
+  Writes and control transfers of a session run one after another, in the order
+  they were called. `close/2` waits for the ones before it.
+
   ## Framing is your problem
 
   This module is byte-level. USB bulk endpoints do *not* preserve message
@@ -129,7 +149,7 @@ defmodule Mob.VendorUsb do
   `{:error, :payload_too_large}`. Read chunks are bounded by the USB max
   packet size for the endpoint (typically 64 B Full Speed, 512 B High
   Speed); the native read loop coalesces packets into BEAM-side binaries
-  bounded by `:read_chunk_bytes` (default 4 KiB).
+  bounded by `:read_chunk_bytes` (16 KiB at most).
   """
 
   @type device :: %{
@@ -140,6 +160,8 @@ defmodule Mob.VendorUsb do
           serial: String.t() | nil,
           ref: String.t()
         }
+
+  @type event :: {:peripheral, :vendor_usb, atom(), session() | nil, term()}
 
   @type session :: integer()
 
@@ -253,21 +275,65 @@ defmodule Mob.VendorUsb do
   end
 
   @doc """
+  Make a control transfer on endpoint 0, for example to reset the device's
+  protocol state or to read its status.
+
+  `request_type` and `request` are the first two bytes of the USB setup packet.
+  Bit 7 of `request_type` gives the direction: set, the device sends `:length`
+  bytes; clear, it receives `:data`.
+
+  Options:
+    * `:value`, `:index` — the setup packet's other fields (default `0`)
+    * `:data` — bytes to send (default none)
+    * `:length` — most bytes to receive (default `0`)
+    * `:timeout_ms` — default `1000`
+
+  Result:
+    * `{:peripheral, :vendor_usb, :control_complete, session, binary}` with the
+      bytes received, `""` when sending
+    * `{:peripheral, :vendor_usb, :error, session, :control_failed}`
+
+  Resetting a still image (PTP) device that stopped answering:
+
+      VendorUsb.control_transfer(socket, session, 0x21, 0x66)
+  """
+  @spec control_transfer(Mob.Socket.t(), session(), 0..255, 0..255, keyword()) :: Mob.Socket.t()
+  def control_transfer(socket, session, request_type, request, opts \\ [])
+      when is_integer(session) and request_type in 0..255 and request in 0..255 do
+    :mob_nif.vendor_usb_control_transfer(
+      session,
+      request_type,
+      request,
+      Keyword.get(opts, :value, 0),
+      Keyword.get(opts, :index, 0),
+      opts |> Keyword.get(:data, "") |> IO.iodata_to_binary(),
+      Keyword.get(opts, :length, 0),
+      Keyword.get(opts, :timeout_ms, 1000)
+    )
+
+    socket
+  end
+
+  @doc """
   Start a continuous read loop on the bulk IN endpoint.
 
   After this call, every chunk read native-side is delivered as
   `{:peripheral, :vendor_usb, :data, session, binary}` to the calling
   process. Stop with `stop_reading/2`.
 
+  Several reads are always waiting for the device, so it never has to wait for
+  the app, and a pause in the middle of a transfer loses nothing.
+
   Options:
-    * `:read_chunk_bytes` — soft cap on per-message coalescing (default
-      `4096`). Smaller values reduce latency; larger reduce overhead.
+    * `:read_chunk_bytes` — most bytes per message, up to `16384` (the
+      default), rounded up to whole packets. A message is shorter when the
+      device ends a transfer.
 
   Idempotent: calling twice is a no-op.
   """
   @spec start_reading(Mob.Socket.t(), session(), keyword()) :: Mob.Socket.t()
   def start_reading(socket, session, opts \\ []) when is_integer(session) do
-    chunk = Keyword.get(opts, :read_chunk_bytes, 4096)
+    chunk = Keyword.get(opts, :read_chunk_bytes, 16 * 1024)
     :mob_nif.vendor_usb_start_reading(session, chunk)
     socket
   end
@@ -299,8 +365,13 @@ defmodule Mob.VendorUsb do
   # screen's `handle_info/2` runs, so user code only sees the public event
   # shape documented at the top of this module.
 
-  @doc false
-  @spec normalize_message(term()) :: term()
+  @doc """
+  Decodes an event into the shape documented in this module.
+
+  For processes other than screens; a `Mob.Screen` does this itself. Returns
+  events that need no decoding, and any other term, unchanged.
+  """
+  @spec normalize_message(event() | term()) :: event() | term()
   def normalize_message({:peripheral, :vendor_usb, :devices_json, _, json})
       when is_binary(json) do
     devices = json |> :json.decode() |> Enum.map(&device_from_map/1)
