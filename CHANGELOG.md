@@ -87,6 +87,15 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   cannot be stopped; there `stop/0` still returns at once and leaves the node
   running. (thanks @xtian, #316)
 
+### Documentation
+- **Events guide: `on_pinch` and `on_rotate`.** The guide documented both for
+  every platform, but Android apps never sent them: the generated
+  `MobBridge.kt` didn't read the props. mob_new 0.6.37 does, through the
+  senders mob already exported. The guide now says which fingers the gesture
+  takes, what `scale`, `degrees` and `velocity` mean, and what an existing
+  Android app has to update. The photo viewer example, which put an `on_drag`
+  on an image (only a canvas has one), uses `zoomable: true`.
+
 ## [0.9.50] - 2026-12-31
 
 ### Fixed
