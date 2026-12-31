@@ -32,6 +32,10 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   Needs a native rebuild. (thanks @xtian, #317)
 - `Mob.VendorUsb.start_reading/3` reads up to 16 KiB per message by default
   instead of 4 KiB.
+- `Mob.VendorUsb.bulk_write/4` refuses `:timeout_ms` outside `1..60_000` with
+  an `:invalid_timeout` error event. `0` meant "wait forever" to Android, which
+  now that a session's transfers run one at a time would hold up every later
+  one and `close/2`.
 - `Mob.VendorUsb.stop_reading/2` runs on a dirty IO scheduler. With the next
   mob_new's template it returns once the last reads are back, so no `:data`
   follows it; `bulk_write/4`, which never waited, is no longer dirty.

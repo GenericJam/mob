@@ -123,6 +123,17 @@ defmodule Mob.VendorUsbTest do
     end
   end
 
+  describe "bulk_write/4 — timeout" do
+    test "0, which would wait forever, and anything out of 1..60_000 answer :invalid_timeout" do
+      socket = Mob.Socket.new(UsbScreen)
+
+      for bad <- [0, -1, 60_001, :infinity] do
+        assert VendorUsb.bulk_write(socket, 7, <<1>>, timeout_ms: bad) == socket
+        assert_received {:peripheral, :vendor_usb, :error, 7, :invalid_timeout}
+      end
+    end
+  end
+
   describe "normalize_message/1 — devices_json" do
     test "decodes a list of device records" do
       json =

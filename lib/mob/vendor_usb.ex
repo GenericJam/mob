@@ -173,10 +173,11 @@ defmodule Mob.VendorUsb do
   @max_write_bytes 16 * 1024
 
   # Linux's usbfs, which Android's controlTransfer goes through, refuses a
-  # control transfer whose data stage is longer than a memory page: 4 KiB on
-  # most phones. The protocol's own limit (wLength) is 65535.
+  # control transfer whose data stage is longer than a memory page, 4 KiB or
+  # more. The protocol's own limit (wLength) is 65535.
   @max_control_bytes 4096
-  @max_control_timeout_ms 60_000
+  # Android takes 0 as "wait forever".
+  @max_timeout_ms 60_000
 
   @doc """
   Enumerate connected USB devices.
@@ -260,15 +261,21 @@ defmodule Mob.VendorUsb do
   before the NIF returns. Maximum size: #{@max_write_bytes} bytes.
 
   Options:
-    * `:timeout_ms` — write timeout (default `1000`)
+    * `:timeout_ms` — write timeout, `1..#{@max_timeout_ms}` (default `1000`).
+      `0`, which Android takes as "wait forever", is refused: writes and
+      control transfers of a session run one at a time, so it would hold up
+      every later one, and `close/2`.
 
   Result:
     * `{:peripheral, :vendor_usb, :write_complete, session, %{bytes: n}}`
-    * `{:peripheral, :vendor_usb, :error, session, reason}`
+    * `{:peripheral, :vendor_usb, :error, session, reason}` — among them
+      `:payload_too_large` and `:invalid_timeout`, sent before anything
+      reaches the device
   """
   @spec bulk_write(Mob.Socket.t(), session(), iodata(), keyword()) :: Mob.Socket.t()
   def bulk_write(socket, session, data, opts \\ []) when is_integer(session) do
     bin = IO.iodata_to_binary(data)
+    timeout = Keyword.get(opts, :timeout_ms, 1000)
 
     cond do
       byte_size(bin) == 0 ->
@@ -278,8 +285,11 @@ defmodule Mob.VendorUsb do
         send(self(), {:peripheral, :vendor_usb, :error, session, :payload_too_large})
         socket
 
+      timeout not in 1..@max_timeout_ms ->
+        send(self(), {:peripheral, :vendor_usb, :error, session, :invalid_timeout})
+        socket
+
       true ->
-        timeout = Keyword.get(opts, :timeout_ms, 1000)
         :mob_nif.vendor_usb_bulk_write(session, bin, timeout)
         socket
     end
@@ -301,13 +311,12 @@ defmodule Mob.VendorUsb do
     * `:length` — most bytes to receive, `1..#{@max_control_bytes}`. Required
       for transfers from the device, which send no `:data`; must stay `0`
       (the default) for transfers to it.
-    * `:timeout_ms` — `1..#{@max_control_timeout_ms}` (default `1000`). `0`,
-      which Android takes as "wait forever", is refused: the transfer would
-      hold up every later write and control transfer of the session, and
-      `close/2`.
+    * `:timeout_ms` — `1..#{@max_timeout_ms}` (default `1000`), as for
+      `bulk_write/4`.
 
-  #{@max_control_bytes} bytes is what Android can move in one control transfer
-  on every phone: the kernel refuses a longer data stage than a memory page.
+  #{@max_control_bytes} bytes is a cap that holds on every phone: the kernel
+  refuses a longer data stage than a memory page, and pages are 4 KiB or
+  larger.
 
   Results go to the calling process, like those of `bulk_write/4`:
     * `{:peripheral, :vendor_usb, :control_complete, session, binary}` with the
@@ -365,7 +374,7 @@ defmodule Mob.VendorUsb do
       value not in 0..0xFFFF or index not in 0..0xFFFF ->
         :invalid_control_transfer
 
-      timeout not in 1..@max_control_timeout_ms ->
+      timeout not in 1..@max_timeout_ms ->
         :invalid_control_transfer
 
       receives? and (data != "" or length not in 1..@max_control_bytes) ->
@@ -390,7 +399,9 @@ defmodule Mob.VendorUsb do
   process. Stop with `stop_reading/2`.
 
   Several reads are always waiting for the device, so it never has to wait for
-  the app, and a pause in the middle of a transfer loses nothing.
+  the app, and a pause in the middle of a transfer loses nothing. Empty reads
+  (zero-length packets, or a stalled endpoint failing each read) don't stop
+  the loop; a long run of them slows it to about 100 reads a second.
 
   Options:
     * `:read_chunk_bytes` — most bytes per message, up to `16384` (the
@@ -425,7 +436,8 @@ defmodule Mob.VendorUsb do
 
   Writes and control transfers called before it run first, in order, then the
   read loop stops. Emits `{:peripheral, :vendor_usb, :closed, session, :ok}`
-  after their results, as the session's last event.
+  after their results, as the session's last event. Calls made after it
+  answer `{:peripheral, :vendor_usb, :error, session, :no_session}`.
   """
   @spec close(Mob.Socket.t(), session()) :: Mob.Socket.t()
   def close(socket, session) when is_integer(session) do
