@@ -1835,8 +1835,8 @@ private struct MobWKWebView: UIViewRepresentable {
         context.coordinator.sceneId = sceneId
         let config = WKWebViewConfiguration()
         // Media plays where the page puts it (an inline embed stays in its
-        // card, as on Android) instead of jumping to fullscreen. Requiring a
-        // user tap to start (`.all`) is already the iOS default; it is set
+        // card, as on Android) instead of jumping to fullscreen, when the page
+        // asks for it (`playsinline`). Requiring a user gesture to start (`.all`) is already the iOS default; it is set
         // here so the behaviour is explicit.
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all

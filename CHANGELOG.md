@@ -11,9 +11,10 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 ## [Unreleased]
 
 ### Changed
-- **iOS web views play media inline.** A `<video>` or embedded player now
-  plays where the page puts it, as on Android, instead of jumping to
-  fullscreen; media still starts only when the user taps it. iOS keeps
+- **iOS web views can play media inline.** A `<video playsinline>` (or a
+  YouTube embed with `playsinline=1`) now plays where the page puts it, as on
+  Android, instead of jumping to fullscreen; media still starts only after a
+  user gesture. iOS keeps
   checking iframe navigations against `allow`, so list an embed provider's
   prefix (e.g. `https://www.youtube-nocookie.com/embed/`) to use its player.
   Needs a native rebuild. (thanks @xtian, #317)

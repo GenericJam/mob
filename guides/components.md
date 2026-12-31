@@ -1056,10 +1056,11 @@ Embeds a native web view. Communicates bidirectionally with JS via the `window.m
 > URL. Images, scripts, API calls, and other subresources fetched by an allowed
 > document are never filtered on either platform.
 >
-> **Media plays inline.** On iOS a `<video>` or embedded player plays inside
-> the web view where the page lays it out (as on Android) rather than jumping
-> to fullscreen, and media only starts after the user taps it. Needs a
-> native rebuild.
+> **Media can play inline.** On iOS a `<video playsinline>` plays inside the
+> web view where the page lays it out (as on Android) rather than jumping to
+> fullscreen; on iPhone a `<video>` without `playsinline`, or a YouTube embed
+> without `playsinline=1` in its URL, still goes fullscreen. Media starts only
+> after a user gesture. Needs a native rebuild.
 >
 > **Only the main frame's page can message the screen.** `window.mob.send`
 > exists only in the main frame, and on both platforms a message an iframe
