@@ -10,6 +10,15 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+### Added
+- **`<Image>` takes `grayscale` and `tint`**, also with `zoomable`.
+  `grayscale={true}` draws the picture in shades of grey; `tint` is a color
+  (theme token, palette atom or ARGB integer) multiplied over it. Together they
+  draw a photo in shades of one color, for example for a night mode. iOS needs
+  a native rebuild. Android needs mob_new 0.6.38's template: an existing
+  app copies `MobImageColor.kt` and the image code in `MobBridge.kt` from it;
+  older templates ignore both props.
+
 ### Changed
 - **mob requires Elixir 1.20 or later** (`elixir: "~> 1.20"`, was `~> 1.19`).
   The phone runs Erlang/OTP 29 and the Elixir standard library from the

@@ -979,6 +979,51 @@ defmodule Mob.RendererTest do
       assert decoded["props"]["placeholder_color"] == 0xFFEEEEEE
     end
 
+    test "an image's grayscale and tint reach the renderer as a boolean and a color" do
+      # :primary goes through the theme, :gray_200 only through the palette.
+      for platform <- [:ios, :android],
+          {tint, argb} <- [
+            {:primary, 0xFF2196F3},
+            {:gray_200, 0xFFEEEEEE},
+            {0xFFC2200E, 0xFFC2200E}
+          ],
+          node <- [
+            ~MOB(<Image src="/p.jpg" zoomable={true} grayscale={true} tint={tint} />),
+            Mob.UI.image(src: "/p.jpg", zoomable: true, grayscale: true, tint: tint)
+          ] do
+        props = rendered_props(node, platform)
+        assert props["grayscale"] == true
+        assert props["tint"] == argb, inspect({platform, tint})
+      end
+    end
+
+    test "an image's nil tint is dropped, without a warning" do
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          props = rendered_props(Mob.UI.image(src: "/p.jpg", tint: nil), :android)
+          refute Map.has_key?(props, "tint")
+        end)
+
+      assert log == ""
+    end
+
+    test "tint on anything but an image is the author's own prop" do
+      # A native view's `tint: :primary` may name a mode of its own, and a
+      # canvas op resolves only its `color`.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          for type <- [:native_view, :box], tint <- [:primary, :warm] do
+            node = %{type: type, props: %{tint: tint}, children: []}
+            assert rendered_props(node, :android)["tint"] == Atom.to_string(tint)
+          end
+
+          canvas = %{type: :canvas, props: %{draw: [%{op: :rect, tint: :primary}]}, children: []}
+          assert [%{"tint" => "primary"}] = rendered_props(canvas, :android)["draw"]
+        end)
+
+      assert log == ""
+    end
+
     test "caret_color atom is resolved to ARGB integer" do
       tree = %{type: :text_field, props: %{caret_color: :gray_200}, children: []}
       Renderer.render(tree, :ios, MockNIF)

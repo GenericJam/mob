@@ -2076,6 +2076,9 @@ typedef NS_ENUM(NSUInteger, MobPropKey) {
     // draw-time clip (MOB-536)
     MOB_PROP_clip_height,
     MOB_PROP_clip_width,
+    // image colours
+    MOB_PROP_grayscale,
+    MOB_PROP_tint,
     MOB_PROP__COUNT
 };
 
@@ -2226,7 +2229,9 @@ static NSDictionary<NSString *, NSNumber *> *mob_prop_slots(void) {
           [MOB_PROP_max_zoom] = @"max_zoom",
           [MOB_PROP_zoomable] = @"zoomable",
           [MOB_PROP_clip_height] = @"clip_height",
-          [MOB_PROP_clip_width] = @"clip_width"};
+          [MOB_PROP_clip_width] = @"clip_width",
+          [MOB_PROP_grayscale] = @"grayscale",
+          [MOB_PROP_tint] = @"tint"};
       NSMutableDictionary *m = [NSMutableDictionary dictionaryWithCapacity:MOB_PROP__COUNT];
       for (NSUInteger i = 0; i < MOB_PROP__COUNT; i++) {
           // A gap means an enum entry with no name: that prop would never
@@ -2831,6 +2836,15 @@ static MobNode *mob_node_from_dict(NSDictionary *dict) {
         id contentMode = pv[MOB_PROP_content_mode];
         if ([contentMode isKindOfClass:[NSString class]])
             node.contentModeStr = contentMode;
+
+        id grayscale = pv[MOB_PROP_grayscale];
+        if ([grayscale isKindOfClass:[NSNumber class]])
+            node.imageGrayscale = [grayscale boolValue];
+        // Numbers only: a colour name the renderer could not resolve arrives as
+        // a string, which reads as 0 and would multiply the picture away.
+        id tint = pv[MOB_PROP_tint];
+        if ([tint isKindOfClass:[NSNumber class]])
+            node.imageTint = color_from_argb((long)[tint longLongValue]);
 
         id zoomable = pv[MOB_PROP_zoomable];
         if ([zoomable isKindOfClass:[NSNumber class]])

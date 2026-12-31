@@ -2944,7 +2944,7 @@ private struct MobImage: View {
                     AsyncImage(url: url) { phase in
                         switch phase {
                         case .success(let image):
-                            image.resizable().aspectRatio(contentMode: contentMode)
+                            image.resizable().aspectRatio(contentMode: contentMode).mobImageColors(node)
                         default:
                             placeholder
                         }
@@ -2953,6 +2953,7 @@ private struct MobImage: View {
                     Image(uiImage: uiImage)
                         .resizable()
                         .aspectRatio(contentMode: contentMode)
+                        .mobImageColors(node)
                 } else {
                     placeholder
                 }

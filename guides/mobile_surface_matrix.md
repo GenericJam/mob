@@ -46,7 +46,7 @@ and orthogonal — composition over a fat component library.
 | `<Wrap>` | ✅ | ✓ | ✓ | Measured wrapping layout for chips, tags, and pills |
 | `<Text>` | ✅ | ✓ | ✓ | Font, color, size, weight, align, line height, letter spacing |
 | `<Button>` | ✅ | ✓ | ✓ | Tap handler, text, background, fill width |
-| `<Image>` | ✅ | ✓ | ✓ | Local + remote (Coil on Android, AsyncImage on iOS) |
+| `<Image>` | ✅ | ✓ | ✓ | Local + remote (Coil on Android, AsyncImage on iOS). `grayscale` and `tint` are not yet verified on an iOS device |
 | `<TextField>` | ✅ | ✓ | ✓ | Keyboard type, return key, placeholder, change events |
 | `<Toggle>` | ✅ | ✓ | ✓ | Boolean switch |
 | `<Slider>` | ✅ | ✓ | ✓ | Min/max/value, change events |
