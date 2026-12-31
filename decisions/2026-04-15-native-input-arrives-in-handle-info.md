@@ -27,8 +27,12 @@ and people coming from LiveView expect that here, and propose changing it.
 ## Decision
 
 Everything native tells a screen is a message to the screen's process, handled in
-`handle_info/2`: taps, text changes, gestures, device results, notifications and
-app lifecycle. `handle_event/3` is for `Mob.Screen.dispatch/3`, mostly in tests.
+the screen's `handle_info/2`: taps, text changes, gestures, device results,
+notifications and app lifecycle. On a screen, `handle_event/3` is for
+`Mob.Screen.dispatch/3`, mostly in tests.
+
+This is about screens. A native component's events go to its own process,
+`Mob.ComponentServer`, which calls the component's `handle_event/3`.
 
 ### Why
 
@@ -42,7 +46,9 @@ message shape, not a new callback.
 - One place to look, and one path to protect, for everything a screen hears.
 - It differs from LiveView. `guides/coming_from_liveview.md` maps the two.
 - The default `handle_info/2` ignores messages it doesn't know, so a mistyped tag
-  does nothing and says nothing. `handle_event/3` raises when unhandled.
+  does nothing, and the screen's code hears nothing about it. The framework still
+  records the tap: its receipt reads `:inert` (`Mob.Agent.Receipt`).
+  `handle_event/3` raises when unhandled.
 - Exceptions since: `handle_async/3` (`2026-10-09-screen-async-tasks.md`) and
   `handle_back/1` (`2026-12-04-handle-back-callback.md`), which the router calls
   because it needs an answer.
