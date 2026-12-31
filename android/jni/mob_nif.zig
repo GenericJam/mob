@@ -5520,9 +5520,15 @@ export fn nif_device_lock_orientation(
 // mob_deliver_vendor_usb_* exports above, which Kotlin invokes from its
 // USB receiver / reader thread through the beam_jni.c thunks.
 //
-// bulk_write is marked DIRTY_IO in the NIF table because it does a
-// blocking copy of up to 16 KiB into a Java byte[] + a synchronous
-// Kotlin static call that ends up in UsbDeviceConnection.bulkTransfer.
+// bulk_write and control_transfer copy their bytes into a Java byte[] and
+// return; Kotlin queues the transfer on the session's own thread. Only
+// stop_reading waits, for the reads still with the kernel to come back, so
+// it alone runs on a dirty IO scheduler.
+
+/// Mob.VendorUsb checks payload sizes before calling; these bounds keep a
+/// direct :mob_nif call from overflowing the jsize below.
+const vendor_usb_max_write_bytes = 16 * 1024;
+const vendor_usb_max_control_bytes = 4096;
 
 /// Sentinel-style guard: if `method` is null (MobBridge.kt doesn't have
 /// the matching vendor_usb_* @JvmStatic), send a single
@@ -5601,6 +5607,7 @@ export fn nif_vendor_usb_bulk_write(
     var session: c_int = 0;
     if (erts.enif_get_int(env, argv[0], &session) == 0) return erts.badarg(env);
     const bin = getBinOrIolist(env, argv[1]) orelse return erts.badarg(env);
+    if (bin.size > vendor_usb_max_write_bytes) return erts.badarg(env);
     var timeout_ms: c_int = 1000;
     if (erts.enif_get_int(env, argv[2], &timeout_ms) == 0) return erts.badarg(env);
 
@@ -5651,6 +5658,7 @@ export fn nif_vendor_usb_control_transfer(
         if (erts.enif_get_int(env, argv[arg], &ints[i]) == 0) return erts.badarg(env);
     }
     const bin = getBinOrIolist(env, argv[5]) orelse return erts.badarg(env);
+    if (bin.size > vendor_usb_max_control_bytes) return erts.badarg(env);
 
     var pid: erts.ErlNifPid = undefined;
     _ = erts.enif_self(env, &pid);
@@ -6740,10 +6748,10 @@ const nif_funcs = [_]erts.ErlNifFunc{
     .{ .name = "vendor_usb_list_devices", .arity = 1, .fptr = nif_vendor_usb_list_devices, .flags = 0 },
     .{ .name = "vendor_usb_request_permission", .arity = 1, .fptr = nif_vendor_usb_request_permission, .flags = 0 },
     .{ .name = "vendor_usb_open", .arity = 1, .fptr = nif_vendor_usb_open, .flags = 0 },
-    .{ .name = "vendor_usb_bulk_write", .arity = 3, .fptr = nif_vendor_usb_bulk_write, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
+    .{ .name = "vendor_usb_bulk_write", .arity = 3, .fptr = nif_vendor_usb_bulk_write, .flags = 0 },
     .{ .name = "vendor_usb_control_transfer", .arity = 8, .fptr = nif_vendor_usb_control_transfer, .flags = 0 },
     .{ .name = "vendor_usb_start_reading", .arity = 2, .fptr = nif_vendor_usb_start_reading, .flags = 0 },
-    .{ .name = "vendor_usb_stop_reading", .arity = 1, .fptr = nif_vendor_usb_stop_reading, .flags = 0 },
+    .{ .name = "vendor_usb_stop_reading", .arity = 1, .fptr = nif_vendor_usb_stop_reading, .flags = erts.ERL_NIF_DIRTY_JOB_IO_BOUND },
     .{ .name = "vendor_usb_close", .arity = 1, .fptr = nif_vendor_usb_close, .flags = 0 },
     // ── Mob.Bt (Bluetooth Classic) — extracted to the mob_bluetooth plugin ──
     // ── Mob.DNS (in-process IPv4 resolver via Bionic getaddrinfo) ────────

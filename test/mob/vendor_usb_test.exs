@@ -29,6 +29,8 @@ defmodule Mob.VendorUsbTest do
             {:opened_json, 7, device},
             {:data, 7, <<1, 2, 3>>},
             {:write_complete, 7, %{bytes: 3}},
+            {:control_complete, 7, <<0x01, 0x20>>},
+            {:error, 7, :control_failed},
             {:error, nil, :unsupported},
             {:closed, 7, :normal},
             {:disconnected, 7, :detached}
@@ -42,10 +44,82 @@ defmodule Mob.VendorUsbTest do
       assert_receive {:screen_got, {:peripheral, :vendor_usb, :opened, 7, %{vendor_id: 0x04A9}}}
       assert_receive {:screen_got, {:peripheral, :vendor_usb, :data, 7, <<1, 2, 3>>}}
       assert_receive {:screen_got, {:peripheral, :vendor_usb, :write_complete, 7, %{bytes: 3}}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :control_complete, 7, <<1, 0x20>>}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :error, 7, :control_failed}}
       assert_receive {:screen_got, {:peripheral, :vendor_usb, :error, nil, :unsupported}}
       assert_receive {:screen_got, {:peripheral, :vendor_usb, :closed, 7, :normal}}
       assert_receive {:screen_got, {:peripheral, :vendor_usb, :disconnected, 7, :detached}}
       refute_received {:screen_got, _message}
+    end
+  end
+
+  # The host has no NIF library, so :mob_nif doesn't load: a control transfer
+  # that passes the checks raises UndefinedFunctionError calling it, one that
+  # fails them answers instead.
+  defp control(request_type, opts) do
+    socket = Mob.Socket.new(UsbScreen)
+    assert VendorUsb.control_transfer(socket, 7, request_type, 0x01, opts) == socket
+    assert_received {:peripheral, :vendor_usb, :error, 7, reason}
+    refute_received {:peripheral, :vendor_usb, _, _, _}
+    reason
+  end
+
+  defp reaches_device?(request_type, opts) do
+    VendorUsb.control_transfer(Mob.Socket.new(UsbScreen), 7, request_type, 0x01, opts)
+    refute_received {:peripheral, :vendor_usb, _, _, _}
+    false
+  rescue
+    e in UndefinedFunctionError ->
+      {e.module, e.function, e.arity} == {:mob_nif, :vendor_usb_control_transfer, 8}
+  end
+
+  describe "control_transfer/5 — checks before the device sees anything" do
+    test "valid transfers in either direction reach the device" do
+      assert reaches_device?(0x21, [])
+      assert reaches_device?(0x21, value: 0xFFFF, index: 0xFFFF, data: List.duplicate(1, 4096))
+      assert reaches_device?(0xA1, length: 1)
+      assert reaches_device?(0xC0, length: 4096, timeout_ms: 60_000)
+      assert reaches_device?(0x21, timeout_ms: 1)
+    end
+
+    test "value and index stay within 16 bits" do
+      for {key, bad} <- [value: -1, value: 0x10000, index: -1, index: 0x10000, value: "1"] do
+        assert control(0x21, [{key, bad}]) == :invalid_control_transfer
+      end
+    end
+
+    test "the timeout is 1..60_000 ms; 0 would wait forever" do
+      for bad <- [0, -1, 60_001, 1.5] do
+        assert control(0x21, timeout_ms: bad) == :invalid_control_transfer
+      end
+    end
+
+    test "a transfer from the device takes a length and no data" do
+      assert control(0x80, []) == :invalid_control_transfer
+      assert control(0x80, length: 0) == :invalid_control_transfer
+      assert control(0x80, length: 4097) == :invalid_control_transfer
+      assert control(0x80, length: 2, data: <<1>>) == :invalid_control_transfer
+    end
+
+    test "a transfer to the device takes data and no length" do
+      assert control(0x00, length: 2) == :invalid_control_transfer
+      assert control(0x00, length: 2, data: <<1, 2>>) == :invalid_control_transfer
+    end
+
+    test "data over 4 KiB is too large" do
+      assert control(0x40, data: :binary.copy(<<0>>, 4097)) == :payload_too_large
+    end
+
+    test "request_type and request are bytes" do
+      socket = Mob.Socket.new(UsbScreen)
+
+      assert_raise FunctionClauseError, fn ->
+        VendorUsb.control_transfer(socket, 7, 0x100, 0x01)
+      end
+
+      assert_raise FunctionClauseError, fn ->
+        VendorUsb.control_transfer(socket, 7, 0x21, -1)
+      end
     end
   end
 
