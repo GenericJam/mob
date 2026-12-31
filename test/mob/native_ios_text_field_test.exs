@@ -45,7 +45,8 @@ defmodule Mob.NativeIOSTextFieldTest do
       )
       |> NativeSource.code_only(:objc)
 
-    for prop <- ~w(caret caret_color enabled lines max_length) do
+    for prop <-
+          ~w(caret caret_color enabled lines max_length uppercase autocapitalize autocorrect) do
       assert slots =~ ~s|[MOB_PROP_#{prop}] = @"#{prop}"|
     end
 
@@ -85,23 +86,53 @@ defmodule Mob.NativeIOSTextFieldTest do
     assert field =~ ".lineLimit(node.textFieldLines, reservesSpace: true)"
   end
 
-  test "SwiftUI max_length rejects only a lengthening user edit, silently" do
+  test "both fields decide uppercase and max_length in one pass, not under marked text" do
     field = text_field()
-    # Gated on focus, not on `newValue != initialText`: a user edit that
-    # happens to equal the BEAM's over-limit value must still be rejected.
-    assert field =~ "if node.maxLength > 0, focused,"
-    assert field =~ "newValue.utf16.count > node.maxLength"
-    assert field =~ "newValue.utf16.count > oldValue.utf16.count"
-
+    # A value the screen set is deduplicated before the rule: never
+    # uppercased, capped or echoed back as on_change.
     assert field =~
-             ~r/newValue\.utf16\.count > oldValue\.utf16\.count \{\s*text = oldValue\s*return/
+             ~r/guard newValue != lastSentText else \{ return \}\s*let composing = UIResponder\.mobFocusedInputIsComposing/
+
+    # Length on every change, marked text or not; uppercase only outside it.
+    assert field =~
+             ~r/MobTextEditRule\.accept\(\s*newValue, over: oldValue, uppercase: node\.uppercase && !composing, maxLength: node\.maxLength\s*\) else \{\s*text = oldValue\s*return/
+
+    # A composition committed unchanged sends no onChange; blur uppercases it.
+    assert field =~ "uppercasePending = node.uppercase && composing"
+    assert field =~ ~r/if uppercasePending, let upper = MobTextEditRule\.accept\(/
+
+    uikit = uikit_field()
+    assert uikit =~ "let uppercase = node.uppercase && textField.markedTextRange == nil"
+    # Undoable: through UITextInput, not a `text` assignment.
+    assert uikit =~ "textField.replace(range, withText: text)"
+    refute uikit =~ "textField.text = text"
+    # Dictation and committed compositions get the same rule, max_length alone too.
+    assert uikit =~ "guard !applyingRule, node.uppercase || node.maxLength > 0 else { return }"
+    # A commit is judged against the text before the composition, whichever
+    # hook (editingChanged or didChangeSelection) sees it end.
+    assert uikit =~
+             ~r/let base = textBeforeComposition\s*lastMarkedText = ""\s*textBeforeComposition = ""\s*applyRule\(in: textField, over: base\)/
+  end
+
+  test "both fields take their input traits from one MobNode extension" do
+    field = text_field()
+    uikit = uikit_field()
+    assert field =~ ".textInputAutocapitalization(node.textInputAutocapitalization)"
+    assert field =~ ".autocorrectionDisabled(node.autocorrectionDisabled)"
+    assert uikit =~ "field.autocapitalizationType = node.uiAutocapitalization"
+    assert uikit =~ "field.autocorrectionType = node.autocorrectionDisabled ? .no : .default"
+    # The email and url keyboards both type literally, in either field.
+    assert @input_swift =~
+             ~s|private var literalKeyboard: Bool { keyboardTypeStr == "email" \|\| keyboardTypeStr == "url" }|
   end
 
   test "caret: end routes to the UIKit field, which pins the caret" do
     # Single-line max_length too: a SwiftUI rollback can leave the rejected
     # character on screen (seen on the simulator: max 5 accepted "123458").
+    assert text_field() =~ "let singleLine = node.textFieldLines <= 1 || node.isSecure"
+
     assert text_field() =~
-             "if node.onCompose != nil || node.caretAtEnd || (node.maxLength > 0 && node.textFieldLines <= 1) {"
+             "if node.onCompose != nil || node.caretAtEnd || ((node.maxLength > 0 || node.uppercase) && singleLine) {"
 
     uikit = uikit_field()
     assert uikit =~ "guard parent.node.caretAtEnd, textField.markedTextRange == nil"
@@ -131,7 +162,6 @@ defmodule Mob.NativeIOSTextFieldTest do
     assert uikit =~ "field.tintColor = node.caretColor ?? node.textColor"
     assert uikit =~ "field.isEnabled = !node.disabled"
     assert uikit =~ "[.foregroundColor: placeholderColor, .font: font, .kern: node.letterSpacing]"
-    assert uikit =~ "return newLength <= limit || newLength <= current.length"
     # A number pad has no return key; without the accessory Done a pinned
     # OTP or capped numeric field could never be dismissed.
     assert uikit =~ "field.inputAccessoryView = toolbar"

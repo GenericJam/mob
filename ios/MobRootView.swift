@@ -1948,6 +1948,8 @@ private struct MobTextField: View {
     // Return/Done can deliver blur in the same final-event transaction. Skip
     // the ensuing focus observer so blur remains exactly-once.
     @State private var finalizedBeforeBlur = false
+    // An edit made under marked text, not yet uppercased (see onChange(of: text)).
+    @State private var uppercasePending = false
 
     private var focused: Bool { isFocused || uikitFocused }
 
@@ -1962,56 +1964,6 @@ private struct MobTextField: View {
         self.initialText = initialText
         _text = State(initialValue: initialText)
         _lastSentText = State(initialValue: initialText)
-    }
-
-    private var keyboardType: UIKeyboardType {
-        switch node.keyboardTypeStr {
-        case "number":  return .numberPad
-        case "decimal": return .decimalPad
-        case "email":   return .emailAddress
-        case "phone":   return .phonePad
-        case "url":     return .URL
-        default:        return .default
-        }
-    }
-
-    private var submitLabel: SubmitLabel {
-        switch node.returnKeyStr {
-        case "next":   return .next
-        case "go":     return .go
-        case "search": return .search
-        case "send":   return .send
-        default:       return .done
-        }
-    }
-
-    private var returnKeyType: UIReturnKeyType {
-        switch node.returnKeyStr {
-        case "next":   return .next
-        case "go":     return .go
-        case "search": return .search
-        case "send":   return .send
-        default:       return .done
-        }
-    }
-
-    // Maps the `text_content_type` prop into UITextContentType. Only the values
-    // we've had a concrete ask for are enumerated; adding a case here + a native
-    // format test is trivial when a new value shows up. Empty string / unknown =
-    // nil (no hint, iOS's default heuristic).
-    //
-    // one_time_code: the flagship pairing. Set on a text field, iOS surfaces an
-    //   SMS-received code in the QuickType bar above the keyboard. Pairs with
-    //   mob_sms's SMS Retriever on Android for a cross-platform OTP flow.
-    private var textContentType: UITextContentType? {
-        switch node.textContentTypeStr {
-        case "one_time_code":  return .oneTimeCode
-        case "username":       return .username
-        case "password":       return .password
-        case "email_address":  return .emailAddress
-        case "telephone_number": return .telephoneNumber
-        default:               return nil
-        }
     }
 
     // The placeholder in the theme's placeholder_color. A plain-string title
@@ -2038,15 +1990,15 @@ private struct MobTextField: View {
     @ViewBuilder
     private var field: some View {
         // `caret: "end"` needs the UIKit field (no SwiftUI selection before
-        // iOS 18; this targets 17), and so does a single-line `max_length`: a
-        // SwiftUI rollback in onChange can leave the extra character on screen.
-        if node.onCompose != nil || node.caretAtEnd || (node.maxLength > 0 && node.textFieldLines <= 1) {
+        // iOS 18; this targets 17), and so does a single-line `max_length` or
+        // `uppercase`: a SwiftUI rollback can leave the extra character on
+        // screen, and only UIKit shows when a composition ends.
+        // A secure field is single-line whatever `lines` says.
+        let singleLine = node.textFieldLines <= 1 || node.isSecure
+        if node.onCompose != nil || node.caretAtEnd || ((node.maxLength > 0 || node.uppercase) && singleLine) {
             MobComposingTextField(
                 node: node,
                 placeholder: placeholder,
-                keyboardType: keyboardType,
-                returnKeyType: returnKeyType,
-                textContentType: textContentType,
                 text: $text,
                 isFocused: uikitFocused,
                 onBeginEditing: {
@@ -2088,12 +2040,14 @@ private struct MobTextField: View {
             .tint(caretColor)
             .multilineTextAlignment(node.textAlignEnum)
             .disabled(node.disabled)
-            .keyboardType(keyboardType)
-            .textContentType(textContentType)
-            .textInputAutocapitalization(node.uppercase ? .characters : (node.keyboardTypeStr == "email" || node.keyboardTypeStr == "url" || node.autocapitalizeNone) ? .never : nil)
-            .autocorrectionDisabled(node.uppercase || node.keyboardTypeStr == "email" || node.keyboardTypeStr == "url" || node.autocorrectOff)
-            .ifLet(node.accessibilityLabel) { view, label in view.accessibilityLabel(label) }
-            .submitLabel(submitLabel)
+            // Traits shared with the UIKit field (MobNode extension, MobInputEvents.swift).
+            .keyboardType(node.uiKeyboardType)
+            .textContentType(node.uiTextContentType)
+            .textInputAutocapitalization(node.textInputAutocapitalization)
+            .autocorrectionDisabled(node.autocorrectionDisabled)
+            // One modifier whatever the label: swapping views mid-edit drops focus.
+            .accessibilityLabel(node.accessibilityLabel ?? placeholder)
+            .submitLabel(node.submitLabel)
             .onSubmit {
                 let changed = text != lastSentText
                 if changed { lastSentText = text }
@@ -2108,29 +2062,27 @@ private struct MobTextField: View {
             // last delivered value so the UIKit field's final pre-blur flush
             // is exactly-once even if editingChanged races it.
             .onChange(of: text) { oldValue, newValue in
-                // Rewriting `text` re-enters this handler, which reports the uppercased value.
-                if node.uppercase {
-                    let value = newValue.uppercased()
-                    if value != newValue {
-                        text = value
-                        return
-                    }
-                }
-                // Multi-line `max_length` (single-line is the UIKit field's):
-                // reject a lengthening user edit, as the UIKit delegate does.
                 // Programmatic re-seeds set lastSentText before writing text,
                 // so deduplication—not current focus—is what distinguishes
-                // them. A final user edit can be observed after focus ends.
-                if node.maxLength > 0, focused,
-                   newValue.utf16.count > node.maxLength,
-                   newValue.utf16.count > oldValue.utf16.count {
+                // them: a value the screen set is not uppercased, capped or
+                // echoed. A final user edit can be observed after focus ends.
+                guard newValue != lastSentText else { return }
+                // Multi-line `uppercase` and `max_length` (single-line is the
+                // UIKit field's), in one pass. Under IME marked text only the
+                // length is checked, every change, so no commit gets past it;
+                // uppercasing waits for the next edit or blur.
+                let composing = UIResponder.mobFocusedInputIsComposing
+                guard let value = MobTextEditRule.accept(
+                    newValue, over: oldValue, uppercase: node.uppercase && !composing, maxLength: node.maxLength
+                ) else {
                     text = oldValue
                     return
                 }
-                if newValue != lastSentText {
-                    lastSentText = newValue
-                    node.onChangeStr?(newValue)
-                }
+                uppercasePending = node.uppercase && composing
+                // Delivered first, so the rewrite's own onChange is deduplicated.
+                lastSentText = value
+                node.onChangeStr?(value)
+                if value != newValue { text = value }
             }
             // SwiftUI-backed fields report focus here. The UIKit-backed field
             // reports begin/final-text/end from one delegate turn above.
@@ -2140,6 +2092,11 @@ private struct MobTextField: View {
                 } else if finalizedBeforeBlur {
                     finalizedBeforeBlur = false
                 } else {
+                    // A composition committed unchanged sent no onChange, so
+                    // was never uppercased (kept as is if that crosses max_length).
+                    if uppercasePending, let upper = MobTextEditRule.accept(
+                        text, over: text, uppercase: true, maxLength: node.maxLength) { text = upper }
+                    uppercasePending = false
                     let changed = text != lastSentText
                     if changed { lastSentText = text }
                     node.onFinalizeText?(text, changed, false, true)
@@ -2216,6 +2173,7 @@ private struct MobToggle: View {
 
     var body: some View {
         let label = node.text ?? ""
+        let width = node.fixedWidth > 0 ? CGFloat(node.fixedWidth) : nil
         Toggle(label, isOn: $isOn)
             // Report only what the user did. A re-seed assigns the BEAM's own
             // value, so it compares equal and stays silent; a tap never does.
@@ -2256,14 +2214,9 @@ private struct MobToggle: View {
             // No label (MOB-569): only the switch, hugging it. The stock Toggle
             // keeps its label + spacer layout even for "", so it filled the row.
             .ifLet(label.isEmpty ? () : nil) { view, _ in view.labelsHidden() }
-            // A `width` sizes the toggle; without it the Toggle is greedy, and
-            // a row beside a text label gave the label only half the width.
-            .ifLet(node.fixedWidth > 0 ? CGFloat(node.fixedWidth) : nil) { view, width in
-                view.labelsHidden().frame(width: width, alignment: .trailing)
-            }
-            .ifLet(node.fixedWidth > 0 ? nil : ()) { view, _ in
-                view.frame(maxWidth: label.isEmpty ? nil : .infinity, alignment: .leading)
-            }
+            // `width` fixes the toggle's width, label leading and switch
+            // trailing, as on Android; a labelled toggle otherwise fills the row.
+            .frame(minWidth: width, maxWidth: width ?? (label.isEmpty ? nil : .infinity), alignment: .leading)
             // issues.md #8: SwiftUI's Toggle("Label", …) initializer does
             // not propagate the label string into the underlying control's
             // accessibilityLabel — the AX tree exposes the visual Text as
