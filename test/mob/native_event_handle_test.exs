@@ -428,15 +428,15 @@ defmodule Mob.NativeEventHandleTest do
 
     assert @ios_source =~ "h->throttle_configured ? h->throttle_ms : default_throttle_ms"
     assert @ios_source =~ "h->throttle_configured ? h->delta_threshold : default_delta"
-    assert @android_source =~ "const configured = h.throttle_configured != 0;"
-    refute @android_source =~ "if (h.throttle_ms != 0) h.throttle_ms else"
+    # Android's rule is android/jni/event_throttle.zig, with its own `zig test`s.
+    assert @android_source =~ "event_throttle.due(h, "
   end
 
   test "nothing between register_tap and the swap clobbers the throttle fields" do
     # The build-table lookup above is only safe because of an ordering that is
     # invisible at a glance: clear_taps zeroes the building table at the TOP of
     # the frame, register_tap writes only routing fields, and the swap loop
-    # copies only identity_start_generation. A reasonable-looking "zero the slot
+    # leaves the config alone. A reasonable-looking "zero the slot
     # before writing it" tidy-up in register_tap silently reverts MOB-134.
     register_body =
       @ios_source
@@ -449,7 +449,7 @@ defmodule Mob.NativeEventHandleTest do
     refute register_body =~ "delta_threshold"
     refute register_body =~ "last_emit_ns"
 
-    # …and the swap copies identity only.
+    # …and the swap doesn't replace the new config with the last render's.
     # Bounded by the for-loop's own closing brace pair. A looser boundary runs
     # off the end of nif_set_root and swallows the rest of the file, which then
     # trivially contains "throttle".
@@ -462,6 +462,20 @@ defmodule Mob.NativeEventHandleTest do
 
     assert swap_body =~ "identity_start_generation"
     refute swap_body =~ "throttle"
+    refute swap_body =~ "delta_threshold"
+  end
+
+  test "a render doesn't restart an unchanged handler's throttle" do
+    # Each render builds a new table. When the slot there forgot its last event,
+    # a screen that renders in response to one was never throttled.
+    for field <- ~w(last_emit_ns last_x last_y seq) do
+      assert @ios_source =~ "build[slot].#{field} = previous[slot].#{field};"
+    end
+
+    [_, set_root] = String.split(@android_source, "export fn nif_set_root(", parts: 2)
+
+    assert set_root =~
+             ~r/current\.identity_start_generation = prior\.identity_start_generation;\s+event_throttle\.inherit\(current, prior\);/
   end
 
   test "grown slots and reused slots agree on the leading/trailing default" do
