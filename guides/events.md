@@ -127,19 +127,25 @@ def handle_info({:pinch, :zoom, %{scale: scale, phase: phase}}, socket), do: ...
 def handle_info({:rotate, :turn, %{degrees: degrees, phase: phase}}, socket), do: ...
 ```
 
-Two fingers on the node give one `:began`, a throttled run of `:dragging` and
-one `:ended`, per prop. A pinch begins once the scale has changed by 1 %, a
-rotation after 1°, so one gesture can send either or both. Any node type takes
-them, except `native_view` on Android.
+Two fingers on the node give a `:began`, a throttled run of `:dragging` and an
+`:ended`, per prop. A pinch begins once the scale has changed by 1 %, a
+rotation after 1° (SwiftUI's defaults, which Android copies), so one gesture
+can send either, both or, if the fingers hardly move, nothing. Don't wait for
+`:ended` to clean up: a gesture the system cancels, or one cut off as below,
+stops without it. Any node type takes these props, except `native_view` on
+Android.
 
 On Android one finger still taps the node or scrolls its parent, and two
 belong to the gesture until both are up: they don't scroll, tap or long-press
 anything. The exception is a list that is still flinging when the first finger
 lands, which keeps scrolling under the pinch. A gesture during which the app
 navigates, or a render drops the prop, stops without an `:ended`, and the next
-screen gets nothing from it. Existing Android apps need the
-`MobBridge.kt`, `MobTwoFingerGesture.kt` and `beam_jni.c` of mob_new 0.6.37 or
-later; before that Android never sent these events.
+screen gets nothing from it.
+
+On Android these events need the template of mob_new 0.6.38 or later; before
+that Android never sent them. An existing app copies the pieces listed under
+"Upgrading" for 0.6.38 in mob_new's changelog, which also names the older
+bridge changes they build on.
 
 For a picture the user zooms in place, use the image's
 [`zoomable: true`](components.md#image) instead: it follows the fingers without
@@ -160,7 +166,6 @@ Override the throttle when you need higher fidelity:
 ```elixir
 scroll(on_scroll: {self(), :feed, throttle: 16})         # 60 Hz
 scroll(on_scroll: {self(), :feed, throttle: 0})          # raw firing rate (escape hatch)
-scroll(on_scroll: {self(), :feed, debounce: 200})        # only after stillness
 scroll(on_scroll: {self(), :feed, throttle: 50, delta: 8})  # 20 Hz + 8px deadzone
 ```
 
@@ -290,13 +295,14 @@ on_scroll: {pid, tag, opts}
 - `throttle: ms` — minimum interval between emissions. Default 33 ms (≈ 30 Hz)
   for scroll, 16 ms (60 Hz) for drag/pinch/rotate, 33 ms for pointer move.
   `0` disables throttling.
-- `debounce: ms` — only emit after `ms` ms of no events. Default 0 (off).
 - `delta: number` — minimum change in x or y (or scale, or degrees) to trigger
   an emit. Default 1 px for scroll/drag, 0.01 (1 %) for pinch, 1° for rotate,
   4 px for pointer.
-- `leading: bool` — emit the first event of a burst. Default `true`.
-- `trailing: bool` — emit the final event after debounce window expires.
-  Default `true` for most events; `false` for `pointer_move`.
+
+`debounce: ms`, `leading: bool` and `trailing: bool` are accepted and checked,
+but neither platform acts on them yet: with `debounce: 200` events still
+arrive at the default throttle. To act once a scroll has come to rest, use
+`on_scroll_settled`.
 
 **Phase-boundary events always fire**, regardless of throttle. So
 `{:scroll, tag, %{phase: :began}}` and `{:scroll, tag, %{phase: :ended}}` are

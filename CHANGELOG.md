@@ -26,6 +26,18 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   Elixir 1.20 on OTP 29 to match the phone; a generated project's
   `.tool-versions` pins Elixir 1.20.5.
 
+### Documentation
+- **Events guide: `on_pinch` and `on_rotate`.** The guide documented both for
+  every platform, but Android apps never sent them: the generated
+  `MobBridge.kt` didn't read the props. mob_new 0.6.38 does, through the
+  senders mob already exported. The guide now says which fingers the gesture
+  takes, what `scale`, `degrees` and `velocity` mean, and what an existing
+  Android app has to update. The photo viewer example, which put an `on_drag`
+  on an image (only a canvas has one), uses `zoomable: true`.
+- **`debounce`, `leading` and `trailing` do nothing yet**, and the events guide
+  and `Mob.Event.Throttle` no longer claim they do. They are parsed and passed
+  on, but neither platform reads them.
+
 ## [0.9.51] - 2026-12-31
 
 ### Added
@@ -86,15 +98,6 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
   came from the command line (`-name`/`-sname`, as in iOS development builds)
   cannot be stopped; there `stop/0` still returns at once and leaves the node
   running. (thanks @xtian, #316)
-
-### Documentation
-- **Events guide: `on_pinch` and `on_rotate`.** The guide documented both for
-  every platform, but Android apps never sent them: the generated
-  `MobBridge.kt` didn't read the props. mob_new 0.6.37 does, through the
-  senders mob already exported. The guide now says which fingers the gesture
-  takes, what `scale`, `degrees` and `velocity` mean, and what an existing
-  Android app has to update. The photo viewer example, which put an `on_drag`
-  on an image (only a canvas has one), uses `zoomable: true`.
 
 ## [0.9.50] - 2026-12-31
 
