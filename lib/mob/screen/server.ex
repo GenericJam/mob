@@ -641,8 +641,15 @@ defmodule Mob.Screen.Server do
   end
 
   # A few Peripheral.* events carry JSON-encoded device records; the
-  # transport's own module knows how to decode them.
-  defp do_handle_info({:peripheral, :vendor_usb, _tag, _session, _payload} = msg, state) do
+  # transport's own module knows how to decode them. Only those tags: the
+  # decoded message comes back through here.
+  defp do_handle_info({:peripheral, :vendor_usb, tag, _session, _payload} = msg, state)
+       when tag in [
+              :devices_json,
+              :permission_granted_json,
+              :permission_denied_json,
+              :opened_json
+            ] do
     do_handle_info(Mob.VendorUsb.normalize_message(msg), state)
   end
 

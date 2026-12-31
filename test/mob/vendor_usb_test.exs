@@ -3,6 +3,52 @@ defmodule Mob.VendorUsbTest do
 
   alias Mob.VendorUsb
 
+  defmodule UsbScreen do
+    use Mob.Screen
+
+    def mount(%{test: test}, _session, socket),
+      do: {:ok, Mob.Socket.assign(socket, :test, test)}
+
+    def render(_assigns), do: %{type: :column, props: %{}, children: []}
+
+    def handle_info(message, socket) do
+      send(socket.assigns.test, {:screen_got, message})
+      {:noreply, socket}
+    end
+  end
+
+  describe "a screen" do
+    test "gets each USB event once, decoded, and keeps running" do
+      {:ok, screen} = Mob.Screen.start_link(UsbScreen, %{test: self()})
+      device = IO.iodata_to_binary(:json.encode(%{"vendor_id" => 0x04A9, "ref" => "usb/1"}))
+
+      for {tag, session, payload} <- [
+            {:devices_json, nil, "[#{device}]"},
+            {:permission_granted_json, nil, device},
+            {:permission_denied_json, nil, device},
+            {:opened_json, 7, device},
+            {:data, 7, <<1, 2, 3>>},
+            {:write_complete, 7, %{bytes: 3}},
+            {:error, nil, :unsupported},
+            {:closed, 7, :normal},
+            {:disconnected, 7, :detached}
+          ] do
+        send(screen, {:peripheral, :vendor_usb, tag, session, payload})
+      end
+
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :devices, nil, [%{ref: "usb/1"}]}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :permission_granted, nil, %{}}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :permission_denied, nil, %{}}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :opened, 7, %{vendor_id: 0x04A9}}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :data, 7, <<1, 2, 3>>}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :write_complete, 7, %{bytes: 3}}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :error, nil, :unsupported}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :closed, 7, :normal}}
+      assert_receive {:screen_got, {:peripheral, :vendor_usb, :disconnected, 7, :detached}}
+      refute_received {:screen_got, _message}
+    end
+  end
+
   describe "normalize_message/1 — devices_json" do
     test "decodes a list of device records" do
       json =
