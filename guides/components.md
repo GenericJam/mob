@@ -1046,13 +1046,21 @@ Embeds a native web view. Communicates bidirectionally with JS via the `window.m
 > those apps, although it blocks subsequent navigation from that page.
 >
 > This is a navigation filter, not a network sandbox. iOS checks the initial
-> URL and every main-frame and iframe navigation, including form submissions.
+> URL and every main-frame and iframe navigation, including form submissions,
+> so on iOS an embedded player in an iframe needs its origin or prefix in
+> `allow` too, e.g. `"https://www.youtube-nocookie.com/embed/"`.
 > Android checks the initial URL and the main-frame navigations Android
 > WebView reports to its client: links, script navigation, and redirects. It
 > does not report POST form submissions or HTTP(S) iframe navigations, so on
 > Android an allowed page can still submit a form to, or frame, an unlisted
 > URL. Images, scripts, API calls, and other subresources fetched by an allowed
 > document are never filtered on either platform.
+>
+> **Media can play inline.** On iOS a `<video playsinline>` plays inside the
+> web view where the page lays it out (as on Android) rather than jumping to
+> fullscreen; on iPhone a `<video>` without `playsinline`, or a YouTube embed
+> without `playsinline=1` in its URL, still goes fullscreen. Media starts only
+> after a user gesture. Needs a native rebuild.
 >
 > **Only the main frame's page can message the screen.** `window.mob.send`
 > exists only in the main frame, and on both platforms a message an iframe

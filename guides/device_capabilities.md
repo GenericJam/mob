@@ -710,7 +710,11 @@ navigation prefixes; `nil`/`""` allow all and `[]` blocks all), `:show_url`
 `:height`. Changing `:url` or `:allow` tears down the prior native view before
 loading a replacement; an identical permitted re-render retains the page. The
 allow list does not filter document subresources, and on Android it does not
-cover POST form submissions or HTTP(S) iframe navigations.
+cover POST form submissions or HTTP(S) iframe navigations. iOS does check
+iframes, so an embedded player needs its origin or prefix in `:allow`, e.g.
+`"https://www.youtube-nocookie.com/embed/"`. On iOS media marked `playsinline` (a
+YouTube embed: `playsinline=1`) plays inline in the web view instead of
+fullscreen, and media starts only after a user gesture.
 
 Only the main frame's page can send `{:webview, :message, data}`, on both
 platforms. A message from an iframe, of any origin, is dropped (a same-origin
