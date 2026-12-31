@@ -10,6 +10,8 @@ Full module documentation: [hexdocs.pm/mob](https://hexdocs.pm/mob).
 
 ## [Unreleased]
 
+## [0.9.50] - 2026-12-31
+
 ### Fixed
 - **A screen no longer locks up when it uses `Mob.VendorUsb`.** The first USB
   event to reach a screen (the answer to `list_devices/2`, in practice) was
