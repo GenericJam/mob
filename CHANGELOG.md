@@ -69,7 +69,7 @@ mob 0.10). There are no breaking API changes.
   long video was copied. The call now uses a dirty IO scheduler, which helps
   every app after a native rebuild, but there is only one: until the copy ends,
   the calling screen, file IO, opening a screen and the system back gesture
-  still wait. With the template of the next mob_new none of them do, because the
+  still wait. With the template of mob_new 0.6.38 none of them do, because the
   copy runs on a thread of its own. An existing app copies the save functions
   from it as mob_new's changelog describes; it must then leave a file it is
   saving unchanged until the result has arrived.
