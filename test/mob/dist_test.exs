@@ -55,10 +55,15 @@ defmodule Mob.DistTest do
       unless was_alive, do: ensure_distributed(:"mob_dist_test@127.0.0.1")
 
       assert Node.alive?()
+      name = node()
       started = System.monotonic_time(:millisecond)
       assert Mob.Dist.stop() == :ok
       assert not Node.alive?()
       assert System.monotonic_time(:millisecond) - started < 1_000
+
+      # The same name can be started again straight away.
+      assert {:ok, _} = Node.start(name, :longnames)
+      assert Mob.Dist.stop() == :ok
     end
 
     test "is idempotent — calling stop/0 twice is safe" do
