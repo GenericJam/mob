@@ -398,12 +398,12 @@ defmodule Mob.Test do
   it.
 
   A disabled node sends nothing on a device, so neither does this: when every
-  node in the screen's tree (composites expanded) whose `on_tap` carries `tag`
-  has `disabled: true`, it returns `{:error, :disabled}` and the screen gets no
-  message. A tag no node carries is sent, and so is an `:anchored` panel's
-  `on_tap`, its outside-tap dismiss, which `disabled` doesn't stop. The check
-  renders the screen once on the device before sending, and a list's item
-  renderer isn't run for it. A node running a mob without the check sends
+  node in the screen's tree (composites and lists expanded) whose `on_tap`
+  sends `tag` to the screen has `disabled: true`, it returns
+  `{:error, :disabled}` and the screen gets no message. A tag no node carries
+  is sent, and so is an `:anchored` panel's `on_tap`, its outside-tap dismiss,
+  which `disabled` doesn't stop. The check renders the screen once on the
+  device before sending. A node running a mob without the check sends
   unconditionally. To deliver the message regardless, use `send_message/2`.
 
       Mob.Test.tap(node, :save)
@@ -430,37 +430,36 @@ defmodule Mob.Test do
 
   @doc false
   # Runs on the device for tap/3. True when the current screen's tree, with
-  # composites expanded, has a node tapping `tag` and every one of them is
-  # disabled: then no native tap could produce `{:tap, tag}`. An :anchored
-  # node's on_tap is its outside-tap dismiss, which neither platform gates on
-  # `disabled`, so it is left out.
+  # composites and lists expanded, has a node tapping `tag` at the screen and
+  # every one of them is disabled: then no native tap could produce
+  # `{:tap, tag}` there. Components are not expanded; their taps go to their
+  # own process, not the screen. An :anchored node's on_tap is its outside-tap
+  # dismiss, which neither platform gates on `disabled`, so it is left out.
   @spec __tap_disabled__(GenServer.server(), atom()) :: boolean()
   def __tap_disabled__(owner, tag) do
-    with %{tree: tree} when is_map(tree) or is_list(tree) <- GenServer.call(owner, :inspect),
-         screen when is_pid(screen) <- Mob.Router.get_screen_pid(owner) do
-      case tree |> Mob.Composite.expand(screen) |> tap_targets(tag, []) do
-        [] -> false
-        targets -> Enum.all?(targets, &(&1[:disabled] == true))
-      end
-    else
-      _no_tree -> false
+    screen = Mob.Router.get_screen_pid(owner)
+
+    case screen |> Mob.Screen.Server.expanded_tree() |> tap_targets(screen, tag, []) do
+      [] -> false
+      targets -> Enum.all?(targets, &(&1[:disabled] == true))
     end
   end
 
-  defp tap_targets(%{type: type, props: props} = tree_node, tag, acc) when is_map(props) do
+  defp tap_targets(%{type: type, props: props} = tree_node, screen, tag, acc)
+       when is_map(props) do
     acc =
       case props[:on_tap] do
-        {_pid, ^tag} when type != :anchored -> [props | acc]
+        {^screen, ^tag} when type != :anchored -> [props | acc]
         _other -> acc
       end
 
-    tap_targets(Map.get(tree_node, :children), tag, acc)
+    tap_targets(Map.get(tree_node, :children), screen, tag, acc)
   end
 
-  defp tap_targets(children, tag, acc) when is_list(children),
-    do: Enum.reduce(children, acc, &tap_targets(&1, tag, &2))
+  defp tap_targets(children, screen, tag, acc) when is_list(children),
+    do: Enum.reduce(children, acc, &tap_targets(&1, screen, tag, &2))
 
-  defp tap_targets(_leaf, _tag, acc), do: acc
+  defp tap_targets(_leaf, _screen, _tag, acc), do: acc
 
   @doc """
   Block until the app has finished processing and the current frame is on

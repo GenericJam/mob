@@ -651,8 +651,21 @@ defmodule Mob.TestTapDisabledTest do
   defmodule SaveScreen do
     use Mob.Screen
 
-    def mount(_params, _session, socket),
-      do: {:ok, Mob.Socket.assign(socket, saves: 0, locked: true)}
+    def mount(_params, _session, socket) do
+      {:ok,
+       socket
+       |> Mob.Socket.assign(saves: 0, locked: true)
+       |> Mob.List.put_renderer(:rows, &row/1)}
+    end
+
+    # A list row holding a disabled button that taps the screen with :row_save.
+    defp row(text) do
+      %{
+        type: :button,
+        props: %{text: text, on_tap: {self(), :row_save}, disabled: true},
+        children: []
+      }
+    end
 
     def render(assigns) do
       pid = self()
@@ -676,7 +689,8 @@ defmodule Mob.TestTapDisabledTest do
           %{type: :demo_locked_button, props: %{on_tap: :archive}, children: []},
           %{type: :text, props: %{text: "x", on_tap: {pid, :note}, disabled: true}, children: []},
           # An anchored panel's on_tap is its outside-tap dismiss, never disabled.
-          %{type: :anchored, props: %{on_tap: {pid, :dismiss}, disabled: true}, children: []}
+          %{type: :anchored, props: %{on_tap: {pid, :dismiss}, disabled: true}, children: []},
+          %{type: :list, props: %{id: :rows, items: ["Row"]}, children: []}
         ]
       }
     end
@@ -698,6 +712,9 @@ defmodule Mob.TestTapDisabledTest do
 
     def handle_info({:tap, :dismiss}, socket),
       do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 10_000))}
+
+    def handle_info({:tap, :row_save}, socket),
+      do: {:noreply, Mob.Socket.update(socket, :saves, &(&1 + 100_000))}
   end
 
   defmodule StubNif do
@@ -745,6 +762,12 @@ defmodule Mob.TestTapDisabledTest do
 
   test "tap/2 sees a disabled button a composite renders" do
     assert {:error, :disabled} = Mob.Test.tap(node(), :archive)
+    Mob.Test.settle(node())
+    assert Mob.Test.assigns(node()).saves == 0
+  end
+
+  test "tap/2 sees a disabled button a list row renders" do
+    assert {:error, :disabled} = Mob.Test.tap(node(), :row_save)
     Mob.Test.settle(node())
     assert Mob.Test.assigns(node()).saves == 0
   end

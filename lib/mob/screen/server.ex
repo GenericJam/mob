@@ -119,6 +119,13 @@ defmodule Mob.Screen.Server do
   @spec tree(pid()) :: map()
   def tree(pid), do: GenServer.call(pid, :get_tree)
 
+  @doc false
+  # The tree with composites and lists expanded, as painted but before
+  # components: what `Mob.Test.tap/3` checks for disabled targets. Expanded
+  # here because list renderers and composites call self() for tap targets.
+  @spec expanded_tree(pid()) :: map() | [map()]
+  def expanded_tree(pid), do: GenServer.call(pid, :get_expanded_tree)
+
   @doc "Paint this screen, with the given navigation transition."
   @spec render(pid(), atom()) :: :ok
   def render(pid, transition \\ :none), do: GenServer.cast(pid, {:render, transition})
@@ -343,6 +350,17 @@ defmodule Mob.Screen.Server do
 
   defp do_handle_call(:get_tree, _from, state) do
     {:reply, state.module.render(state.socket.assigns), state}
+  end
+
+  defp do_handle_call(:get_expanded_tree, _from, state) do
+    list_renderers = Map.get(state.socket.__mob__, :list_renderers, %{})
+
+    tree =
+      state.module.render(state.socket.assigns)
+      |> Mob.Composite.expand(self())
+      |> Mob.List.expand(list_renderers, self())
+
+    {:reply, tree, state}
   end
 
   defp do_handle_call({:render_sync, transition}, _from, state) do
