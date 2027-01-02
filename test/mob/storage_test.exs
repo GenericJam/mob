@@ -10,6 +10,32 @@ defmodule Mob.StorageTest do
     %{dir: dir}
   end
 
+  defmodule SaveScreen do
+    use Mob.Screen
+
+    def mount(%{test: test}, _session, socket),
+      do: {:ok, Mob.Socket.assign(socket, :test, test)}
+
+    def render(_assigns), do: %{type: :column, props: %{}, children: []}
+
+    def handle_info(message, socket) do
+      send(socket.assigns.test, {:screen_got, message})
+      {:noreply, socket}
+    end
+  end
+
+  # What MobBridge.kt sends for save_to_media_store/3 (nativeDeliverFileResult,
+  # nativeDeliverAtom3) and what the docs promise a screen gets for it.
+  test "a screen gets Android's media store results as documented" do
+    {:ok, screen} = Mob.Screen.start_link(SaveScreen, %{test: self()})
+
+    send(screen, {:mob_file_result, "storage", "saved_to_library", ~s([{"path":"/tmp/a.mp4"}])})
+    send(screen, {:storage, :error, :save_failed})
+
+    assert_receive {:screen_got, {:storage, :saved_to_library, "/tmp/a.mp4"}}, 2_000
+    assert_receive {:screen_got, {:storage, :error, :save_failed}}, 2_000
+  end
+
   # ── extension/1 ─────────────────────────────────────────────────────────────
 
   describe "extension/1" do
