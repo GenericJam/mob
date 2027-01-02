@@ -24,6 +24,11 @@ Two halves:
   before the call returns, so an app that deletes it straight after the call,
   which worked while the copy was synchronous, still saves it. One that
   rewrites the file before the result arrives does not get that protection.
+  Each waiting save holds a descriptor, so at most 64 wait with their file
+  open; a call beyond that waits until the oldest save is done, as every call
+  did before. Rejecting it instead would fail a loop that saves a few hundred
+  photos; opening later would break the delete-after-call promise. Android 9
+  is answered before the file is opened.
 - mob: the Android NIF is `ERL_NIF_DIRTY_JOB_IO_BOUND`, for apps whose bridge
   still copies inside the call. iOS's is a stub that returns
   `{:error, :not_supported}` and stays on a normal scheduler.
@@ -40,7 +45,8 @@ the app's bridge, which mob can't see.
   `webview_can_go_back`). Screens already open keep handling events and
   rendering, unless they do one of those things.
 - With a newer bridge each save pays for one hop to the dirty scheduler, and
-  can wait there behind another dirty IO job.
+  can wait there behind another dirty IO job. It waits for a copy only when
+  64 saves are already waiting.
 - The results are unchanged: `{:storage, :saved_to_library, path}` or
   `{:storage, :error, reason}`. The docs promised Apple's four-element error;
   they were corrected rather than the message, which apps already match.

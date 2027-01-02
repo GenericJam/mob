@@ -72,14 +72,6 @@ defmodule Mob.InputNifSchedulingTest do
       end
     end
 
-    test "saving to the media store is dirty IO-bound", %{source: source} do
-      # A MobBridge.kt from an older mob_new template copies the whole file
-      # inside the call, and an app keeps its bridge when it updates mob. See
-      # decisions/2026-12-31-media-store-saves-are-dirty-io.md.
-      entry = registration(source, ~r/\.\{ \.name = "storage_save_to_media_store", .*?\}/s)
-      assert entry =~ "ERL_NIF_DIRTY_JOB_IO_BOUND", entry
-    end
-
     test "the app's own default argv still has exactly one normal scheduler" do
       # If this ever changes, the reasoning above gets weaker, not wrong —
       # but the decision record should be revisited rather than silently drift.

@@ -57,9 +57,11 @@ defmodule Mob.Storage.Android do
   infers the type from the file extension.
 
   The result arrives as a message (see "MediaStore" above). The call returns
-  before the file is copied, except in an app whose `MobBridge.kt` comes from an
-  older mob_new template and has no `mediaStoreSaves`: there the calling process
-  waits for the copy, and so do file IO, opening a screen and system back.
+  before the file is copied, unless 64 saves are already waiting (each holds its
+  file open): then it waits until the oldest is done. In an app whose
+  `MobBridge.kt` comes from a mob_new template older than 0.7.2 and has no
+  `mediaStoreSaves`, the calling process always waits for the copy, and so do
+  file IO, opening a screen and system back.
 
   Android only: on iOS nothing is saved and no message is sent.
   """
