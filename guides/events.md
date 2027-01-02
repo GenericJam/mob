@@ -117,6 +117,40 @@ touch-down, with no slop or double-tap wait, and like press in/out it
 observes without consuming. See the components guide, "Per-finger touch", and
 `Mob.Event.Touch`.
 
+### Pinch and rotate
+
+```elixir
+box(on_pinch: {self(), :zoom}, on_rotate: {self(), :turn})
+box(on_pinch: {self(), :zoom, throttle: 33, delta: 0.05})
+
+def handle_info({:pinch, :zoom, %{scale: scale, phase: phase}}, socket), do: ...
+def handle_info({:rotate, :turn, %{degrees: degrees, phase: phase}}, socket), do: ...
+```
+
+Two fingers on the node give a `:began`, a throttled run of `:dragging` and an
+`:ended`, per prop. A pinch begins once the scale has changed by 1 %, a
+rotation after 1° (SwiftUI's defaults, which Android copies), so one gesture
+can send either, both or, if the fingers hardly move, nothing. Don't wait for
+`:ended` to clean up: a gesture the system cancels, or one cut off as below,
+stops without it. Any node type takes these props, except `native_view` on
+Android.
+
+On Android one finger still taps the node or scrolls its parent, and two
+belong to the gesture until both are up: they don't scroll, tap or long-press
+anything. The exception is a list that is still flinging when the first finger
+lands, which keeps scrolling under the pinch. A gesture during which the app
+navigates, or a render drops the prop, stops without an `:ended`, and the next
+screen gets nothing from it.
+
+On Android these events need the template of mob_new 0.6.38 or later; before
+that Android never sent them. An existing app copies the pieces listed under
+"Upgrading" for 0.6.38 in mob_new's changelog, which also names the older
+bridge changes they build on.
+
+For a picture the user zooms in place, use the image's
+[`zoomable: true`](components.md#image) instead: it follows the fingers without
+a render per movement.
+
 ### Scroll — three tiers
 
 **Tier 1 — raw deltas** (rarely needed; throttle defaults to 30 Hz):
@@ -132,7 +166,6 @@ Override the throttle when you need higher fidelity:
 ```elixir
 scroll(on_scroll: {self(), :feed, throttle: 16})         # 60 Hz
 scroll(on_scroll: {self(), :feed, throttle: 0})          # raw firing rate (escape hatch)
-scroll(on_scroll: {self(), :feed, debounce: 200})        # only after stillness
 scroll(on_scroll: {self(), :feed, throttle: 50, delta: 8})  # 20 Hz + 8px deadzone
 ```
 
@@ -262,13 +295,14 @@ on_scroll: {pid, tag, opts}
 - `throttle: ms` — minimum interval between emissions. Default 33 ms (≈ 30 Hz)
   for scroll, 16 ms (60 Hz) for drag/pinch/rotate, 33 ms for pointer move.
   `0` disables throttling.
-- `debounce: ms` — only emit after `ms` ms of no events. Default 0 (off).
 - `delta: number` — minimum change in x or y (or scale, or degrees) to trigger
   an emit. Default 1 px for scroll/drag, 0.01 (1 %) for pinch, 1° for rotate,
   4 px for pointer.
-- `leading: bool` — emit the first event of a burst. Default `true`.
-- `trailing: bool` — emit the final event after debounce window expires.
-  Default `true` for most events; `false` for `pointer_move`.
+
+`debounce: ms`, `leading: bool` and `trailing: bool` are accepted and checked,
+but neither platform acts on them yet: with `debounce: 200` events still
+arrive at the default throttle. To act once a scroll has come to rest, use
+`on_scroll_settled`.
 
 **Phase-boundary events always fire**, regardless of throttle. So
 `{:scroll, tag, %{phase: :began}}` and `{:scroll, tag, %{phase: :ended}}` are
@@ -297,8 +331,14 @@ Same shape minus `velocity_x`/`velocity_y`.
 ### `{:pinch, tag, payload}` / `{:rotate, tag, payload}`
 ```elixir
 %{scale: 1.25,   velocity: 0.3,  phase: ..., ts: ..., seq: ...}     # pinch
-%{degrees: 45.0, velocity: 0.1,  phase: ..., ts: ..., seq: ...}     # rotate
+%{degrees: 45.0, velocity: 90.0, phase: ..., ts: ..., seq: ...}     # rotate
 ```
+`scale` is the distance between the fingers relative to the start of the
+gesture, so every gesture starts from `1.0`; `degrees` is the turn since the
+start, clockwise positive. Multiply or add them to the value you kept from the
+previous gesture. `velocity` is the change per second, `0.0` at `:began`.
+`phase` is `:began | :dragging | :ended`; on Android a gesture the system
+cancels also ends with `:ended`.
 
 ### `{:pointer_move, tag, payload}`
 ```elixir
@@ -584,18 +624,23 @@ def handle_info({:swipe_right, {:save, id}}, socket), do: ...
 ### Photo viewer with pinch-to-zoom and pan
 
 ```elixir
-image(src: @url,
-      on_pinch: {self(), :zoom},
-      on_drag:  {self(), :pan})
+image(src: @url, zoomable: true, max_zoom: 6.0)   # all native, no events
+```
 
-def handle_info({:pinch, :zoom, %{scale: scale, phase: :ended}}, socket) do
-  # Final zoom level — commit it.
-  {:noreply, assign(socket, :zoom, scale)}
+### Pinch to change a value
+
+```elixir
+box(on_pinch: {self(), :text_size}) do
+  text(@body, text_size: @size * @pinch)
 end
 
-def handle_info({:pinch, :zoom, %{scale: scale, phase: :dragging}}, socket) do
-  # Live update — typically you'd render with this on the way to the final.
-  {:noreply, assign(socket, :live_zoom, scale)}
+def handle_info({:pinch, :text_size, %{scale: scale, phase: :ended}}, socket) do
+  # Commit: the next gesture starts from 1.0 again.
+  {:noreply, assign(socket, size: socket.assigns.size * scale, pinch: 1.0)}
+end
+
+def handle_info({:pinch, :text_size, %{scale: scale}}, socket) do
+  {:noreply, assign(socket, :pinch, scale)}
 end
 ```
 

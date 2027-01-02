@@ -79,8 +79,8 @@ and orthogonal — composition over a fat component library.
 | Per-finger touch | ✅ | ✓ (iOS 18+) | ✓ | `on_touch` prop (MOB-518): each finger's down/move/up/cancel with a pointer id and its position in the node; a finger stays with the node it landed on |
 | Swipe (l/r/u/d) | ✅ | ✓ | ✓ | `on_swipe_left`, etc. |
 | Pan / drag gesture | 🟡 | 🟡 | 🟡 | Tap-based; full pan-responder system (like react-native-gesture-handler) is missing |
-| Pinch / zoom | ❌ | — | — | Plugin candidate; common for image/map views |
-| Rotation gesture | ❌ | — | — | Plugin candidate |
+| Pinch / zoom | ✅ | ✓ | ✓ | `on_pinch` prop; `zoomable: true` on `:image` zooms natively, without events |
+| Rotation gesture | ✅ | ✓ | ✓ | `on_rotate` prop |
 | Hardware keyboard events | ❌ | — | — | `key_press/1` exists for the test harness but not as a user-facing API |
 | Keyboard show/hide events | ❌ | — | — | Missing; commonly needed for keyboard-aware layouts |
 | `<KeyboardAvoidingView>` equivalent | ❌ | — | — | Plugin / core candidate |

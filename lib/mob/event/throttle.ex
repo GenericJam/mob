@@ -9,7 +9,6 @@ defmodule Mob.Event.Throttle do
       on_scroll: {pid, tag}                        # default: 30 Hz throttle
       on_scroll: {pid, tag, throttle: 100}         # 10 Hz
       on_scroll: {pid, tag, throttle: 0}           # raw firing rate (no throttle)
-      on_scroll: {pid, tag, debounce: 200}         # only after 200 ms of stillness
       on_scroll: {pid, tag, throttle: 50, delta: 4} # 20 Hz + 4 px delta threshold
 
   Defaults differ by event type:
@@ -21,6 +20,9 @@ defmodule Mob.Event.Throttle do
   | `:pinch` | 60 Hz (16 ms) | 0.01 (1%) |
   | `:rotate` | 60 Hz (16 ms) | 1° |
   | `:pointer_move` | 30 Hz (33 ms) | 4 px |
+
+  `debounce:`, `leading:` and `trailing:` are parsed and handed to the native
+  side, but neither platform acts on them yet.
 
   ## Resulting native config
 
